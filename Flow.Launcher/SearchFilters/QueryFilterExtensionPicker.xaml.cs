@@ -13,6 +13,9 @@ public partial class QueryFilterExtensionPicker : UserControl
     public static readonly DependencyProperty ChipFillProperty = DependencyProperty.Register(
         nameof(ChipFill), typeof(Brush), typeof(QueryFilterExtensionPicker));
 
+    public static readonly DependencyProperty ChipFillHoverProperty = DependencyProperty.Register(
+        nameof(ChipFillHover), typeof(Brush), typeof(QueryFilterExtensionPicker));
+
     public static readonly DependencyProperty ChipTextProperty = DependencyProperty.Register(
         nameof(ChipText), typeof(Brush), typeof(QueryFilterExtensionPicker));
 
@@ -31,7 +34,10 @@ public partial class QueryFilterExtensionPicker : UserControl
     public static readonly DependencyProperty PanelStrokeProperty = DependencyProperty.Register(
         nameof(PanelStroke), typeof(Brush), typeof(QueryFilterExtensionPicker));
 
-    private static readonly FontFamily IconFont = new("Segoe MDL2 Assets");
+    public static readonly DependencyProperty FieldFillProperty = DependencyProperty.Register(
+        nameof(FieldFill), typeof(Brush), typeof(QueryFilterExtensionPicker));
+
+    private static readonly FontFamily IconFont = new("Segoe Fluent Icons, Segoe MDL2 Assets");
     private readonly List<Button> _tiles = [];
     private QueryFilterItemViewModel _item;
     private QueryFilterCustomExtensions _customExtensions;
@@ -45,6 +51,12 @@ public partial class QueryFilterExtensionPicker : UserControl
     {
         get => (Brush)GetValue(ChipFillProperty);
         set => SetValue(ChipFillProperty, value);
+    }
+
+    public Brush ChipFillHover
+    {
+        get => (Brush)GetValue(ChipFillHoverProperty);
+        set => SetValue(ChipFillHoverProperty, value);
     }
 
     public Brush ChipText
@@ -83,6 +95,12 @@ public partial class QueryFilterExtensionPicker : UserControl
         set => SetValue(PanelStrokeProperty, value);
     }
 
+    public Brush FieldFill
+    {
+        get => (Brush)GetValue(FieldFillProperty);
+        set => SetValue(FieldFillProperty, value);
+    }
+
     public event EventHandler CloseRequested;
 
     internal void ApplyPalette(QueryFilterChipBrushes palette)
@@ -93,12 +111,14 @@ public partial class QueryFilterExtensionPicker : UserControl
         }
 
         ChipFill = palette.Fill;
+        ChipFillHover = palette.FillHover;
         ChipText = palette.Text;
         ChipStroke = palette.Stroke;
         ChipSelectedFill = palette.SelectedFill;
         ChipSelectedText = palette.SelectedText;
         PanelFill = palette.PanelFill;
         PanelStroke = palette.PanelStroke;
+        FieldFill = palette.FieldFill;
         RefreshTiles();
     }
 

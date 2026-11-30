@@ -96,14 +96,20 @@
                                 Name="WindowHeightValue"
                                 Margin="12 8 12 8"
                                 VerticalAlignment="Center"
-                                ui:ControlHelper.Header="{DynamicResource SearchBarHeight}"
                                 AutoToolTipPlacement="TopLeft"
                                 IsMoveToPointEnabled="True"
                                 IsSnapToTickEnabled="True"
                                 Maximum="60"
                                 Minimum="20"
                                 TickFrequency="2"
-                                Value="{Binding WindowHeightSize, Mode=TwoWay}" />
+                                Value="{Binding WindowHeightSize, Mode=TwoWay}">
+                                <ui:ControlHelper.Header>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Color08B}" Text="{Binding Value, ElementName=WindowHeightValue, StringFormat={}{0:0} px}" />
+                                        <TextBlock Text="{DynamicResource SearchBarHeight}" />
+                                    </DockPanel>
+                                </ui:ControlHelper.Header>
+                            </Slider>
                             <Separator
                                 Width="Auto"
                                 BorderThickness="1"
@@ -112,14 +118,20 @@
                                 Name="QueryBoxFontSize"
                                 Margin="12 8 12 0"
                                 VerticalAlignment="Center"
-                                ui:ControlHelper.Header="{DynamicResource queryBoxFont}"
                                 AutoToolTipPlacement="TopLeft"
                                 IsMoveToPointEnabled="True"
                                 IsSnapToTickEnabled="True"
                                 Maximum="{Binding ElementName=WindowHeightValue, Path=Value, UpdateSourceTrigger=PropertyChanged}"
                                 Minimum="10"
                                 TickFrequency="1"
-                                Value="{Binding QueryBoxFontSize, Mode=TwoWay}" />
+                                Value="{Binding QueryBoxFontSize, Mode=TwoWay}">
+                                <ui:ControlHelper.Header>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Color08B}" Text="{Binding Value, ElementName=QueryBoxFontSize, StringFormat={}{0:0} px}" />
+                                        <TextBlock Text="{DynamicResource queryBoxFont}" />
+                                    </DockPanel>
+                                </ui:ControlHelper.Header>
+                            </Slider>
                             <ComboBox
                                 Name="QueryBoxFontComboBox"
                                 Margin="12 4 12 0"
@@ -155,14 +167,20 @@
                                 Name="ItemHeightValue"
                                 Margin="12 8 12 0"
                                 VerticalAlignment="Stretch"
-                                ui:ControlHelper.Header="{DynamicResource ItemHeight}"
                                 AutoToolTipPlacement="TopLeft"
                                 IsMoveToPointEnabled="True"
                                 IsSnapToTickEnabled="True"
                                 Maximum="100"
                                 Minimum="30"
                                 TickFrequency="2"
-                                Value="{Binding ItemHeightSize, Mode=TwoWay}" />
+                                Value="{Binding ItemHeightSize, Mode=TwoWay}">
+                                <ui:ControlHelper.Header>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Color08B}" Text="{Binding Value, ElementName=ItemHeightValue, StringFormat={}{0:0} px}" />
+                                        <TextBlock Text="{DynamicResource ItemHeight}" />
+                                    </DockPanel>
+                                </ui:ControlHelper.Header>
+                            </Slider>
                             <Separator
                                 Width="Auto"
                                 BorderThickness="1"
@@ -171,14 +189,20 @@
                                 Name="ResultItemFontSize"
                                 Margin="12 8 12 0"
                                 VerticalAlignment="Center"
-                                ui:ControlHelper.Header="{DynamicResource resultItemFont}"
                                 AutoToolTipPlacement="TopLeft"
                                 IsMoveToPointEnabled="True"
                                 IsSnapToTickEnabled="True"
                                 Maximum="80"
                                 Minimum="10"
                                 TickFrequency="1"
-                                Value="{Binding ResultItemFontSize, Mode=TwoWay}" />
+                                Value="{Binding ResultItemFontSize, Mode=TwoWay}">
+                                <ui:ControlHelper.Header>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Color08B}" Text="{Binding Value, ElementName=ResultItemFontSize, StringFormat={}{0:0} px}" />
+                                        <TextBlock Text="{DynamicResource resultItemFont}" />
+                                    </DockPanel>
+                                </ui:ControlHelper.Header>
+                            </Slider>
                             <ComboBox
                                 Name="ResultItemFontComboBox"
                                 Margin="12 4 12 0"
@@ -214,14 +238,20 @@
                                 Name="ResultSubItemFontSize"
                                 Margin="12 8 12 0"
                                 VerticalAlignment="Center"
-                                ui:ControlHelper.Header="{DynamicResource resultSubItemFont}"
                                 AutoToolTipPlacement="TopLeft"
                                 IsMoveToPointEnabled="True"
                                 IsSnapToTickEnabled="True"
                                 Maximum="80"
                                 Minimum="6"
                                 TickFrequency="1"
-                                Value="{Binding ResultSubItemFontSize, Mode=TwoWay}" />
+                                Value="{Binding ResultSubItemFontSize, Mode=TwoWay}">
+                                <ui:ControlHelper.Header>
+                                    <DockPanel LastChildFill="True">
+                                        <TextBlock DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Color08B}" Text="{Binding Value, ElementName=ResultSubItemFontSize, StringFormat={}{0:0} px}" />
+                                        <TextBlock Text="{DynamicResource resultSubItemFont}" />
+                                    </DockPanel>
+                                </ui:ControlHelper.Header>
+                            </Slider>
                             <ComboBox
                                 Name="ResultSubItemFontComboBox"
                                 Margin="12 4 12 0"

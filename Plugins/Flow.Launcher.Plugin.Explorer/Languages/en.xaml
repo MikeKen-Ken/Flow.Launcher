@@ -202,16 +202,33 @@
 
     <system:String x:Key="flowlauncher_plugin_everything_click_to_launch_or_install">Click to launch or install Everything</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installing_title">Everything Installation</system:String>
-    <system:String x:Key="flowlauncher_plugin_everything_installing_subtitle">Installing Everything service. Please wait...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_installing_subtitle">Opening Everything downloads page in your browser...</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installationsuccess_subtitle">Successfully installed Everything service</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installationfailed_subtitle">Failed to automatically install Everything service. Please manually install it from https://www.voidtools.com</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_run_service">Click here to start it</system:String>
-    <system:String x:Key="flowlauncher_plugin_everything_installing_select">Unable to find an Everything installation, would you like to manually select a location?{0}{0}Click no and Everything will be automatically installed for you</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_installing_select">Unable to find an Everything installation, would you like to manually select a location?{0}{0}Click No to open the official voidtools download page.</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_enable_content_search">Do you want to enable content search for Everything?</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_enable_content_search_tips">It can be very slow without index (which is only supported in Everything v1.5+)</system:String>
 
     <system:String x:Key="flowlauncher_plugin_everything_not_found">Unable to find Everything.exe</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_install_issue">Failed to install Everything, please install it manually</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_version_label">Everything Version</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_check_update_btn">Check for Updates</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_btn">Upgrade via winget</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_auto_check_updates">Automatically check Everything updates</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_check_interval_hours">Interval (hours):</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_auto_upgrade">Automatically upgrade Everything when available</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_checking_updates">Checking Everything updates via winget...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrading">Upgrading Everything via winget...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_title">Everything Update</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_update_available">Everything {0} is available</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_up_to_date">Everything {0} is up to date</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_success">Everything upgraded to {0}</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_failed">Everything upgrade exited with code {0}</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_winget_unavailable">winget.exe is not available on this system</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_update_check_failed">Failed to retrieve Everything version from winget</system:String>
+    <system:String x:Key="plugin_explorer_folder_item_count">{0} items</system:String>
+    <system:String x:Key="plugin_explorer_folder_item_count_more">{0}+ items</system:String>
 
     <!--  Native Context Menu  -->
     <system:String x:Key="plugin_explorer_native_context_menu_header">Native Context Menu</system:String>

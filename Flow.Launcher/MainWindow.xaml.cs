@@ -717,6 +717,15 @@ namespace Flow.Launcher
             App.API.OpenSettingDialog();
         }
 
+        private void OnCopyPreviewDescriptionClick(object sender, RoutedEventArgs e)
+        {
+            var text = PreviewSubTitle?.Text;
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                App.API.CopyToClipboard(text, showDefaultNotification: true);
+            }
+        }
+
 #pragma warning restore VSTHRD100 // Avoid async void methods
 
         #endregion

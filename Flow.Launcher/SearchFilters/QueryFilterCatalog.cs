@@ -64,7 +64,8 @@ internal static class QueryFilterCatalog
         ["wholeword"] = QueryFilterId.NameMatch,
         ["wholewords"] = QueryFilterId.NameMatch,
         ["ww"] = QueryFilterId.NameMatch,
-        ["case"] = QueryFilterId.CaseSensitive
+        ["case"] = QueryFilterId.CaseSensitive,
+        ["content"] = QueryFilterId.Content
     };
 
     internal static QueryFilterGroup GroupOf(QueryFilterId id) => id switch
@@ -79,13 +80,14 @@ internal static class QueryFilterCatalog
         QueryFilterId.Hidden => QueryFilterGroup.Hidden,
         QueryFilterId.NameMatch => QueryFilterGroup.NameMatch,
         QueryFilterId.CaseSensitive => QueryFilterGroup.CaseSensitive,
+        QueryFilterId.Content => QueryFilterGroup.Content,
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, null)
     };
 
     internal static bool RequiresValue(QueryFilterId id) =>
         id is QueryFilterId.Size or QueryFilterId.DateModified or QueryFilterId.DateCreated
             or QueryFilterId.Extension or QueryFilterId.DateAccessed or QueryFilterId.Path
-            or QueryFilterId.NameMatch;
+            or QueryFilterId.NameMatch or QueryFilterId.Content;
 
     internal static string Format(QueryFilterId id, string value) => id switch
     {
@@ -100,6 +102,7 @@ internal static class QueryFilterCatalog
         QueryFilterId.Hidden => "attrib:H",
         QueryFilterId.NameMatch => $"match:{value}",
         QueryFilterId.CaseSensitive => "case:",
+        QueryFilterId.Content => QueryFilterContentValue.FormatCommand(value),
         _ => throw new ArgumentOutOfRangeException(nameof(id), id, null)
     };
 
@@ -152,6 +155,18 @@ internal static class QueryFilterCatalog
             if (mapped == QueryFilterId.CaseSensitive && value.Length != 0)
             {
                 return false;
+            }
+
+            if (mapped == QueryFilterId.Content)
+            {
+                if (!QueryFilterContentValue.TryNormalize(value, out var content))
+                {
+                    return false;
+                }
+
+                id = mapped;
+                value = content;
+                return true;
             }
 
             if (mapped == QueryFilterId.Path)

@@ -1,0 +1,106 @@
+<UserControl
+    x:Class="Flow.Launcher.SearchFilters.QueryFilterContentPicker"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    Width="340"
+    Focusable="True"
+    PreviewKeyDown="OnPreviewKeyDown"
+    mc:Ignorable="d">
+    <UserControl.Resources>
+        <Style x:Key="ContentPickerButtonStyle" TargetType="Button">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="10 6" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Foreground" Value="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+            <Setter Property="Background" Value="{Binding ChipFill, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border
+                            x:Name="Bd"
+                            Padding="{TemplateBinding Padding}"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{Binding ChipStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                            BorderThickness="1"
+                            CornerRadius="14">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="{Binding ChipFillHover, RelativeSource={RelativeSource AncestorType=UserControl}}" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Border
+        Margin="8 4 10 10"
+        Padding="14 12"
+        Background="{Binding PanelFill, RelativeSource={RelativeSource AncestorType=UserControl}}"
+        BorderBrush="{Binding PanelStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
+        BorderThickness="1"
+        CornerRadius="10">
+        <Border.Effect>
+            <DropShadowEffect
+                BlurRadius="16"
+                Direction="270"
+                Opacity="0.28"
+                ShadowDepth="4"
+                Color="Black" />
+        </Border.Effect>
+        <StackPanel>
+            <TextBlock
+                Margin="0 0 0 8"
+                FontSize="12"
+                FontWeight="SemiBold"
+                Foreground="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                Text="{DynamicResource searchFilter_content_label}" />
+            <DockPanel LastChildFill="True">
+                <Button
+                    x:Name="ApplyButton"
+                    Margin="8 0 0 0"
+                    VerticalAlignment="Center"
+                    Click="OnApplyClick"
+                    Content="{DynamicResource searchFilter_size_apply}"
+                    DockPanel.Dock="Right"
+                    Style="{StaticResource ContentPickerButtonStyle}" />
+                <TextBox
+                    x:Name="ContentBox"
+                    Height="32"
+                    Padding="8 2"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.Name="{DynamicResource searchFilter_content_label}"
+                    Background="{Binding FieldFill, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    BorderBrush="{Binding ChipStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    BorderThickness="1"
+                    CaretBrush="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    Foreground="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                    PreviewKeyDown="OnContentBoxPreviewKeyDown"
+                    TextChanged="OnContentBoxTextChanged" />
+            </DockPanel>
+            <TextBlock
+                x:Name="HintText"
+                Margin="0 6 0 10"
+                FontSize="11"
+                Foreground="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                Opacity="0.78"
+                Text="{DynamicResource searchFilter_content_hint}"
+                TextWrapping="Wrap" />
+            <Button
+                HorizontalAlignment="Left"
+                Click="OnClearClick"
+                Content="{DynamicResource searchFilter_any}"
+                Style="{StaticResource ContentPickerButtonStyle}" />
+        </StackPanel>
+    </Border>
+</UserControl>

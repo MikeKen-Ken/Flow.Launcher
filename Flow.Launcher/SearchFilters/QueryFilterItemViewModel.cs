@@ -22,7 +22,8 @@ public partial class QueryFilterItemViewModel : BaseModel
         UsesSizePicker = id == QueryFilterId.Size;
         UsesFolderPicker = id == QueryFilterId.Path;
         UsesMultiSelect = id == QueryFilterId.Extension;
-        ShowsMenu = HasPresets || UsesSizePicker || UsesFolderPicker;
+        UsesContentPicker = id == QueryFilterId.Content;
+        ShowsMenu = HasPresets || UsesSizePicker || UsesFolderPicker || UsesContentPicker;
         // Labels are applied after language init. Localize uses PublicApi.Instance,
         // which deadlocks if called while IPublicAPI is still being resolved.
     }
@@ -38,6 +39,14 @@ public partial class QueryFilterItemViewModel : BaseModel
     public bool UsesFolderPicker { get; }
 
     public bool UsesMultiSelect { get; }
+
+    public bool UsesContentPicker { get; }
+
+    /// <summary>
+    /// False when the filter would be unsafe in the current query. Only the content filter uses it:
+    /// it needs a folder or extension scope so Everything does not read every file on disk.
+    /// </summary>
+    public bool IsAvailable { get; private set; } = true;
 
     public bool ShowsMenu { get; }
 
@@ -56,7 +65,7 @@ public partial class QueryFilterItemViewModel : BaseModel
     internal void RefreshLabels()
     {
         Label = QueryFilterLabels.Chip(Id);
-        Tooltip = QueryFilterLabels.Tooltip(Id, CurrentValue);
+        Tooltip = QueryFilterLabels.Tooltip(Id, CurrentValue, IsAvailable);
         DisplayText = QueryFilterLabels.Display(Id, Label, CurrentValue, IsSelected);
         foreach (var preset in Presets)
         {
@@ -64,11 +73,17 @@ public partial class QueryFilterItemViewModel : BaseModel
         }
     }
 
+    internal void SyncAvailability(QueryFilterSnapshot snapshot)
+    {
+        IsAvailable = Id != QueryFilterId.Content || QueryFilterContentValue.HasScope(snapshot);
+    }
+
     internal void Sync(QueryFilterSnapshot snapshot)
     {
         IsSelected = snapshot.IsActive(Id);
         CurrentValue = snapshot.GetValue(Id);
-        Tooltip = QueryFilterLabels.Tooltip(Id, CurrentValue);
+        SyncAvailability(snapshot);
+        Tooltip = QueryFilterLabels.Tooltip(Id, CurrentValue, IsAvailable);
         DisplayText = QueryFilterLabels.Display(Id, Label, CurrentValue, IsSelected);
 
         foreach (var preset in Presets)
@@ -129,6 +144,18 @@ public partial class QueryFilterItemViewModel : BaseModel
 
     [RelayCommand]
     private void SetPath(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            _owner.Apply(Id, string.Empty, QueryFilterApplyMode.Clear);
+            return;
+        }
+
+        _owner.Apply(Id, value, QueryFilterApplyMode.Set);
+    }
+
+    [RelayCommand]
+    private void SetContent(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {

@@ -48,6 +48,7 @@ namespace Flow.Launcher.Plugin.Explorer
 
             var sdkDirectory = Path.Combine(Context.CurrentPluginMetadata.PluginDirectory, "EverythingSDK", "x64");
             Settings.EverythingManagerInstance.InitializeApi(sdkDirectory);
+            Settings.EverythingUpdateServiceInstance.StartPeriodicCheck(context);
             return Task.CompletedTask;
         }
 
@@ -56,6 +57,7 @@ namespace Flow.Launcher.Plugin.Explorer
         /// </summary>
         public void Dispose()
         {
+            Settings.EverythingUpdateServiceInstance.Dispose();
             Settings.EverythingManagerInstance.Dispose();
         }
 

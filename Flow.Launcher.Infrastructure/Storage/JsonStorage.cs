@@ -135,7 +135,9 @@ namespace Flow.Launcher.Infrastructure.Storage
             }
             catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                Log.Exception(ClassName, $"Loaded {BackupFilePath} but failed to restore it to {FilePath}", e);
+                // Recoverable: the backup data is already loaded and is used for this session.
+                // Log.Exception rethrows in DEBUG builds, which would abort loading here.
+                Log.Warn(ClassName, $"Loaded {BackupFilePath} but failed to restore it to {FilePath}: {e.Message}");
             }
         }
 

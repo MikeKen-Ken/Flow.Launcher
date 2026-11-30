@@ -47,9 +47,11 @@ public partial class QueryFilterBar : UserControl
         InitializeComponent();
         SizePickerControl.CloseRequested += OnPickerCloseRequested;
         ExtensionPickerControl.CloseRequested += OnPickerCloseRequested;
+        ContentPickerControl.CloseRequested += OnPickerCloseRequested;
         FiltersPopup.Closed += (_, _) => OnPickerClosed();
         SizePickerPopup.Closed += (_, _) => OnPickerClosed();
         ExtensionPickerPopup.Closed += (_, _) => OnPickerClosed();
+        ContentPickerPopup.Closed += (_, _) => OnPickerClosed();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         RefreshPalette();
@@ -164,6 +166,7 @@ public partial class QueryFilterBar : UserControl
         PanelStroke = _palette.PanelStroke;
         SizePickerControl?.ApplyPalette(_palette);
         ExtensionPickerControl?.ApplyPalette(_palette);
+        ContentPickerControl?.ApplyPalette(_palette);
     }
 
     private Color FindSurfaceColor()
@@ -223,6 +226,12 @@ public partial class QueryFilterBar : UserControl
             return;
         }
 
+        if (item.UsesContentPicker)
+        {
+            OpenContentPicker(button, item);
+            return;
+        }
+
         if (!item.HasPresets)
         {
             item.ActivateCommand.Execute(null);
@@ -269,16 +278,28 @@ public partial class QueryFilterBar : UserControl
 
         SizePickerPopup.IsOpen = false;
         ExtensionPickerPopup.IsOpen = false;
+        ContentPickerPopup.IsOpen = false;
         FiltersPopup.IsOpen = true;
         HookPickerOutsideClick(true);
     }
 
     private void OnHistorySearchClick(object sender, RoutedEventArgs e)
     {
-        FiltersPopup.IsOpen = false;
+        CloseAllPopups();
         if (DataContext is QueryFilterBarViewModel bar)
         {
             bar.ToggleHistorySearch();
+        }
+
+        RestoreQueryBoxFocus();
+    }
+
+    private void OnClearAllFiltersClick(object sender, RoutedEventArgs e)
+    {
+        CloseAllPopups();
+        if (DataContext is QueryFilterBarViewModel bar)
+        {
+            bar.ClearAllFilters();
         }
 
         RestoreQueryBoxFocus();
@@ -300,6 +321,7 @@ public partial class QueryFilterBar : UserControl
     {
         SizePickerPopup.IsOpen = false;
         ExtensionPickerPopup.IsOpen = false;
+        ContentPickerPopup.IsOpen = false;
         SizePickerControl.ApplyPalette(_palette);
         SizePickerControl.Bind(item);
         SizePickerPopup.PlacementTarget = button;
@@ -322,6 +344,18 @@ public partial class QueryFilterBar : UserControl
         HookPickerOutsideClick(true);
     }
 
+    private void OpenContentPicker(Button button, QueryFilterItemViewModel item)
+    {
+        SizePickerPopup.IsOpen = false;
+        ExtensionPickerPopup.IsOpen = false;
+        ContentPickerControl.ApplyPalette(_palette);
+        ContentPickerControl.Bind(item);
+        ContentPickerPopup.PlacementTarget = button;
+        ContentPickerPopup.IsOpen = true;
+        HookPickerOutsideClick(true);
+        ContentPickerControl.FocusInput();
+    }
+
     private void HookPickerOutsideClick(bool enable)
     {
         if (Window.GetWindow(this) is not Window window)
@@ -330,10 +364,45 @@ public partial class QueryFilterBar : UserControl
         }
 
         window.PreviewMouseDown -= OnWindowPreviewMouseDownForPicker;
+        window.Deactivated -= OnWindowDeactivatedForPicker;
+        window.IsVisibleChanged -= OnWindowIsVisibleChangedForPicker;
+        window.PreviewKeyDown -= OnWindowPreviewKeyDownForPicker;
         if (enable)
         {
             window.PreviewMouseDown += OnWindowPreviewMouseDownForPicker;
+            window.Deactivated += OnWindowDeactivatedForPicker;
+            window.IsVisibleChanged += OnWindowIsVisibleChangedForPicker;
+            window.PreviewKeyDown += OnWindowPreviewKeyDownForPicker;
         }
+    }
+
+    // Esc while a filter popup is open must only close the popup; otherwise the main window's
+    // Esc binding hides the whole launcher and drops the query.
+    private void OnWindowPreviewKeyDownForPicker(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && AnyPopupOpen)
+        {
+            CloseAllPopups();
+            e.Handled = true;
+        }
+    }
+
+    private void OnWindowDeactivatedForPicker(object sender, EventArgs e) => CloseAllPopups();
+
+    private void OnWindowIsVisibleChangedForPicker(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (e.NewValue is false)
+        {
+            CloseAllPopups();
+        }
+    }
+
+    private void CloseAllPopups()
+    {
+        FiltersPopup.IsOpen = false;
+        SizePickerPopup.IsOpen = false;
+        ExtensionPickerPopup.IsOpen = false;
+        ContentPickerPopup.IsOpen = false;
     }
 
     private void OnWindowPreviewMouseDownForPicker(object sender, MouseButtonEventArgs e)
@@ -358,13 +427,16 @@ public partial class QueryFilterBar : UserControl
             return;
         }
 
-        FiltersPopup.IsOpen = false;
-        SizePickerPopup.IsOpen = false;
-        ExtensionPickerPopup.IsOpen = false;
+        if (ContentPickerPopup.IsOpen && IsInside(ContentPickerControl, source))
+        {
+            return;
+        }
+
+        CloseAllPopups();
     }
 
     private bool AnyPopupOpen =>
-        FiltersPopup.IsOpen || SizePickerPopup.IsOpen || ExtensionPickerPopup.IsOpen;
+        FiltersPopup.IsOpen || SizePickerPopup.IsOpen || ExtensionPickerPopup.IsOpen || ContentPickerPopup.IsOpen;
 
     private void OnPickerClosed()
     {
@@ -476,6 +548,7 @@ public partial class QueryFilterBar : UserControl
     {
         SizePickerPopup.IsOpen = false;
         ExtensionPickerPopup.IsOpen = false;
+        ContentPickerPopup.IsOpen = false;
         RestoreQueryBoxFocus();
     }
 

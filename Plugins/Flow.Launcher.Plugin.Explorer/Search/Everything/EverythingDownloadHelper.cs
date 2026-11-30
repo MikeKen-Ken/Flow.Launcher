@@ -1,7 +1,7 @@
-﻿using Droplex;
-using Flow.Launcher.Plugin.SharedCommands;
+﻿using Flow.Launcher.Plugin.SharedCommands;
 using Microsoft.Win32;
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -11,6 +11,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything;
 
 public static class EverythingDownloadHelper
 {
+    private const string EverythingDownloadsUrl = "https://www.voidtools.com/downloads/";
+
     public static async Task<string> PromptDownloadIfNotInstallAsync(string installedLocation, IPublicAPI api)
     {
         if (!string.IsNullOrEmpty(installedLocation) && installedLocation.FileExists())
@@ -27,7 +29,8 @@ public static class EverythingDownloadHelper
             {
                 var dlg = new System.Windows.Forms.OpenFileDialog
                 {
-                    InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)
+                    InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    Filter = "Everything Executable|Everything*.exe|Executable (*.exe)|*.exe"
                 };
 
                 var result = dlg.ShowDialog();
@@ -44,44 +47,85 @@ public static class EverythingDownloadHelper
         api.ShowMsg(Localize.flowlauncher_plugin_everything_installing_title(),
             Localize.flowlauncher_plugin_everything_installing_subtitle(), "", useMainWindowAsOwner: false);
 
-        await DroplexPackage.Drop(App.Everything1_4_1_1009).ConfigureAwait(false);
+        Process.Start(new ProcessStartInfo(EverythingDownloadsUrl) { UseShellExecute = true });
 
-        api.ShowMsg(Localize.flowlauncher_plugin_everything_installing_title(),
-            Localize.flowlauncher_plugin_everything_installationsuccess_subtitle(), "", useMainWindowAsOwner: false);
-
-        installedLocation = "C:\\Program Files\\Everything\\Everything.exe";
-
-        FilesFolders.OpenPath(installedLocation, (string str) => api.ShowMsgBox(str));
-
-        return installedLocation;
-
+        await Task.CompletedTask;
+        return null;
     }
 
     internal static string GetInstalledPath()
     {
-        using var key = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-        if (key is not null)
-        {
-            foreach (var subKey in key.GetSubKeyNames().Select(keyName => key.OpenSubKey(keyName)))
-            {
-                if (subKey?.GetValue("DisplayName") is not string displayName || !displayName.Contains("Everything"))
-                {
-                    continue;
-                }
-                if (subKey.GetValue("UninstallString") is not string uninstallString)
-                {
-                    continue;
-                }
+        var registryPath = FindFromUninstallRegistry(Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+            ?? FindFromUninstallRegistry(Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")
+            ?? FindFromUninstallRegistry(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
 
-                if (Path.GetDirectoryName(uninstallString) is not { } uninstallDirectory)
-                {
-                    continue;
-                }
-                return Path.Combine(uninstallDirectory, "Everything.exe");
+        if (!string.IsNullOrEmpty(registryPath))
+            return registryPath;
+
+        string[] candidatePaths =
+        [
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything 1.5a", "Everything64.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything 1.5a", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything", "Everything64.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Everything", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Everything", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Everything", "Everything64.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Everything", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop", "apps", "everything", "current", "Everything.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "scoop", "apps", "everything-alpha", "current", "Everything64.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "chocolatey", "bin", "Everything.exe")
+        ];
+
+        return candidatePaths.FirstOrDefault(File.Exists) ?? string.Empty;
+    }
+
+    private static string FindFromUninstallRegistry(RegistryKey root, string subKeyPath)
+    {
+        using var key = root.OpenSubKey(subKeyPath);
+        if (key is null)
+            return null;
+
+        foreach (var keyName in key.GetSubKeyNames())
+        {
+            using var subKey = key.OpenSubKey(keyName);
+            if (subKey?.GetValue("DisplayName") is not string displayName ||
+                !displayName.Contains("Everything", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (subKey.GetValue("InstallLocation") is string installLocation && !string.IsNullOrWhiteSpace(installLocation))
+            {
+                var found = ResolveExecutableInDirectory(installLocation);
+                if (!string.IsNullOrEmpty(found))
+                    return found;
+            }
+
+            if (subKey.GetValue("UninstallString") is not string uninstallString || string.IsNullOrWhiteSpace(uninstallString))
+                continue;
+
+            var cleaned = uninstallString.Trim().Trim('"');
+            if (Path.GetDirectoryName(cleaned) is { } uninstallDirectory)
+            {
+                var found = ResolveExecutableInDirectory(uninstallDirectory);
+                if (!string.IsNullOrEmpty(found))
+                    return found;
             }
         }
 
-        var scoopInstalledPath = Environment.ExpandEnvironmentVariables(@"%userprofile%\scoop\apps\everything\current\Everything.exe");
-        return File.Exists(scoopInstalledPath) ? scoopInstalledPath : string.Empty;
+        return null;
+    }
+
+    private static string ResolveExecutableInDirectory(string directory)
+    {
+        if (!Directory.Exists(directory))
+            return null;
+
+        var exe64 = Path.Combine(directory, "Everything64.exe");
+        if (File.Exists(exe64))
+            return exe64;
+
+        var exe = Path.Combine(directory, "Everything.exe");
+        return File.Exists(exe) ? exe : null;
     }
 }

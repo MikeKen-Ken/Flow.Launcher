@@ -39,6 +39,10 @@
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.4" />
+                                <Setter Property="Cursor" Value="Arrow" />
+                            </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="ChipBorder" Property="Background" Value="{Binding Data.ChipFillHover, Source={StaticResource FilterBrushes}}" />
                             </Trigger>
@@ -55,6 +59,7 @@
         <DataTemplate DataType="{x:Type filters:QueryFilterItemViewModel}">
             <Button
                 Click="OnFilterChipClick"
+                IsEnabled="{Binding DataContext.AreFileFiltersEnabled, ElementName=FilterBar}"
                 Style="{StaticResource SearchFilterChipStyle}"
                 ToolTip="{Binding Tooltip}">
                 <StackPanel Orientation="Horizontal">
@@ -81,6 +86,7 @@
         <DataTemplate DataType="{x:Type filters:QueryFilterQuickExtensionViewModel}">
             <Button
                 Click="OnQuickExtensionClick"
+                IsEnabled="{Binding DataContext.AreFileFiltersEnabled, ElementName=FilterBar}"
                 Style="{StaticResource SearchFilterChipStyle}"
                 ToolTip="{Binding Tooltip}">
                 <TextBlock
@@ -111,6 +117,7 @@
         <DataTemplate DataType="{x:Type filters:QueryFilterMenuState}">
             <Button
                 Click="OnFiltersButtonClick"
+                IsEnabled="{Binding DataContext.AreFileFiltersEnabled, ElementName=FilterBar}"
                 Loaded="OnFiltersButtonLoaded"
                 Style="{StaticResource SearchFilterChipStyle}"
                 ToolTip="{DynamicResource searchFilter_more_tip}">
@@ -125,6 +132,19 @@
                         VerticalAlignment="Center"
                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                         Text="{DynamicResource searchFilter_more}" />
+                    <Border
+                        Margin="5 0 0 0"
+                        Padding="5 0"
+                        VerticalAlignment="Center"
+                        Background="#28000000"
+                        CornerRadius="8"
+                        Visibility="{Binding HasActiveCount, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <TextBlock
+                            FontSize="10"
+                            FontWeight="Bold"
+                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            Text="{Binding ActiveCountText}" />
+                    </Border>
                     <ui:FontIcon
                         Margin="5 0 0 0"
                         VerticalAlignment="Center"
@@ -136,13 +156,36 @@
         </DataTemplate>
     </UserControl.Resources>
     <Grid>
-        <ItemsControl Margin="12 6 12 2" ItemsSource="{Binding BarItems}">
-            <ItemsControl.ItemsPanel>
-                <ItemsPanelTemplate>
-                    <WrapPanel />
-                </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-        </ItemsControl>
+        <DockPanel LastChildFill="True">
+            <Button
+                VerticalAlignment="Top"
+                Margin="0 6 12 2"
+                Click="OnClearAllFiltersClick"
+                DockPanel.Dock="Right"
+                Style="{StaticResource SearchFilterChipStyle}"
+                ToolTip="{DynamicResource searchFilter_clearAll_tip}"
+                Visibility="{Binding ShowClearFilters, Converter={StaticResource BoolToVisibilityConverter}}">
+                <StackPanel Orientation="Horizontal">
+                    <ui:FontIcon
+                        Margin="0 0 5 0"
+                        VerticalAlignment="Center"
+                        FontSize="10"
+                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        Glyph="&#xE711;" />
+                    <TextBlock
+                        VerticalAlignment="Center"
+                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                        Text="{DynamicResource searchFilter_clearAll}" />
+                </StackPanel>
+            </Button>
+            <ItemsControl Margin="12 6 4 2" ItemsSource="{Binding BarItems}">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <WrapPanel />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+            </ItemsControl>
+        </DockPanel>
         <Popup
             x:Name="FiltersPopup"
             AllowsTransparency="True"
@@ -152,12 +195,21 @@
             <Border
                 x:Name="FiltersPanel"
                 MaxWidth="520"
+                Margin="8 4 10 10"
                 Padding="14 12 6 4"
                 DataContext="{Binding DataContext, ElementName=FilterBar}"
                 Background="{Binding Data.PanelFill, Source={StaticResource FilterBrushes}}"
                 BorderBrush="{Binding Data.PanelStroke, Source={StaticResource FilterBrushes}}"
                 BorderThickness="1"
                 CornerRadius="10">
+                <Border.Effect>
+                    <DropShadowEffect
+                        BlurRadius="16"
+                        Direction="270"
+                        Opacity="0.28"
+                        ShadowDepth="4"
+                        Color="Black" />
+                </Border.Effect>
                 <ItemsControl ItemsSource="{Binding PanelFilters}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -180,6 +232,13 @@
             Placement="Bottom"
             StaysOpen="True">
             <filters:QueryFilterExtensionPicker x:Name="ExtensionPickerControl" />
+        </Popup>
+        <Popup
+            x:Name="ContentPickerPopup"
+            AllowsTransparency="True"
+            Placement="Bottom"
+            StaysOpen="True">
+            <filters:QueryFilterContentPicker x:Name="ContentPickerControl" />
         </Popup>
     </Grid>
 </UserControl>

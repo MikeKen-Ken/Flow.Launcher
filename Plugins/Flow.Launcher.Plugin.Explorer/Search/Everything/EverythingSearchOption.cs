@@ -11,6 +11,8 @@
         int MaxCount = 100,
         bool IsFullPathSearch = true,
         bool IsRunCounterEnabled = true,
-        bool UseRegex = false
+        bool UseRegex = false,
+        bool MatchCase = false,
+        bool MatchWholeWord = false
     );
 }

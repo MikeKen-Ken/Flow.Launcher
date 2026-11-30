@@ -67,7 +67,119 @@ internal static class QueryFilterSyntax
         return snapshot;
     }
 
+    internal static bool AnalyzeQueryFilters(
+        string queryText,
+        out bool hasExplorerFilters,
+        out bool isExecutableOnlyExtensionFilter,
+        out string strippedQuery)
+    {
+        hasExplorerFilters = false;
+        isExecutableOnlyExtensionFilter = false;
+        strippedQuery = queryText;
+
+        if (string.IsNullOrWhiteSpace(queryText))
+        {
+            return false;
+        }
+
+        var hasScope = QueryFilterPathValue.TrySplitScope(queryText, out _, out var remainder);
+        var body = hasScope ? remainder : queryText;
+        var searchTokens = new List<string>();
+        var sawNonExecutableFilter = hasScope;
+        var sawExecutableFilter = false;
+        var sawAnyFilter = hasScope;
+
+        foreach (var token in Tokenize(body))
+        {
+            if (QueryFilterCatalog.TryMatch(token, out var id, out var value) && id is not null)
+            {
+                sawAnyFilter = true;
+                if (id.Value == QueryFilterId.Extension)
+                {
+                    var extensions = QueryFilterExtensionValue.Parse(value);
+                    if (extensions.Count > 0 && extensions.All(ext =>
+                        ext.Equals("exe", StringComparison.OrdinalIgnoreCase) ||
+                        ext.Equals("lnk", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        sawExecutableFilter = true;
+                    }
+                    else
+                    {
+                        sawNonExecutableFilter = true;
+                    }
+                }
+                else if (id.Value is not (QueryFilterId.NameMatch or QueryFilterId.CaseSensitive))
+                {
+                    sawNonExecutableFilter = true;
+                }
+            }
+            else
+            {
+                searchTokens.Add(token);
+            }
+        }
+
+        if (!sawAnyFilter)
+        {
+            return false;
+        }
+
+        hasExplorerFilters = sawNonExecutableFilter || sawExecutableFilter;
+        isExecutableOnlyExtensionFilter = sawExecutableFilter && !sawNonExecutableFilter;
+        strippedQuery = string.Join(' ', searchTokens);
+        return hasExplorerFilters;
+    }
+
+    internal static string ClearAll(string queryText)
+    {
+        if (string.IsNullOrWhiteSpace(queryText))
+        {
+            return string.Empty;
+        }
+
+        var body = QueryFilterPathValue.TrySplitScope(queryText, out _, out var remainder)
+            ? remainder
+            : queryText;
+        var searchTokens = new List<string>();
+        foreach (var token in Tokenize(body))
+        {
+            if (!QueryFilterCatalog.TryMatch(token, out var id, out _) || id is null)
+            {
+                searchTokens.Add(token);
+            }
+        }
+
+        return string.Join(' ', searchTokens);
+    }
+
     internal static string Apply(string queryText, QueryFilterId id, string value, QueryFilterApplyMode mode)
+    {
+        if (id == QueryFilterId.Content && mode != QueryFilterApplyMode.Clear && !string.IsNullOrEmpty(value))
+        {
+            // Content search reads every candidate file; refuse to add it to an unscoped query.
+            if (!QueryFilterContentValue.TryNormalize(value, out var content)
+                || !QueryFilterContentValue.HasScope(Parse(queryText)))
+            {
+                return queryText;
+            }
+
+            value = content;
+        }
+
+        var next = ApplyCore(queryText, id, value, mode);
+        if (QueryFilterCatalog.GroupOf(id) is QueryFilterGroup.Path or QueryFilterGroup.Extension)
+        {
+            var snapshot = Parse(next);
+            if (snapshot.IsActive(QueryFilterId.Content) && !QueryFilterContentValue.HasScope(snapshot))
+            {
+                next = ApplyCore(next, QueryFilterId.Content, string.Empty, QueryFilterApplyMode.Clear);
+            }
+        }
+
+        return next;
+    }
+
+    private static string ApplyCore(string queryText, QueryFilterId id, string value, QueryFilterApplyMode mode)
     {
         var hasScope = QueryFilterPathValue.TrySplitScope(queryText, out var existingPath, out var remainder);
         var body = hasScope ? remainder : queryText;

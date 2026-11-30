@@ -42,6 +42,8 @@
     <system:String x:Key="plugin_explorer_previewpanel_date_and_time_format_label">日期和时间格式</system:String>
     <system:String x:Key="plugin_explorer_everything_sort_option">排序选项</system:String>
     <system:String x:Key="plugin_explorer_everything_installed_path">Everything 路径</system:String>
+    <system:String x:Key="plugin_explorer_everything_15_instance_name">Everything 1.5 实例名：</system:String>
+    <system:String x:Key="plugin_explorer_everything_15_instance_name_tooltip">留空以使用默认 Everything 1.5b 实例。仅在运行命名实例时填写，例如使用 Everything 1.5a 时填写 "1.5a"。</system:String>
     <system:String x:Key="plugin_explorer_launch_hidden">隐藏启动</system:String>
     <system:String x:Key="plugin_explorer_editor_path">编辑器路径</system:String>
     <system:String x:Key="plugin_explorer_shell_path">Shell 路径</system:String>
@@ -154,7 +156,11 @@
 
     <!--  Everything  -->
     <system:String x:Key="flowlauncher_plugin_everything_sdk_issue">加载 Everything SDK 失败</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_architecture_check">请确认您的系统是 x86 还是 x64</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_is_not_running">警告：Everything 服务未运行</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_15_unavailable">警告：Everything 1.5 不可用</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_15_resolution">请确保 Everything 正在运行并检查配置的实例名称</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_15_sort_warning">警告：Everything 1.5 不可用。服务可能未运行，或实例名称无效</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_query_error">Everything 插件发生了一个错误（回车拷贝具体错误信息）</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_sort_by">排序依据</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_sort_by_name_ascending">名称 ↑</system:String>
@@ -189,19 +195,38 @@
 
     <system:String x:Key="flowlauncher_plugin_everything_search_fullpath">搜索完整路径</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_enable_run_count">启用文件/文件夹运行计数</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_enable_15_support">使用 Everything 1.5</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_15_restart_required">重启 Flow Launcher 以使更改生效</system:String>
 
     <system:String x:Key="flowlauncher_plugin_everything_click_to_launch_or_install">单击启动或安装 Everything</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installing_title">Everything 安装</system:String>
-    <system:String x:Key="flowlauncher_plugin_everything_installing_subtitle">正在安装 Everything 服务。请稍后...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_installing_subtitle">正在浏览器中打开 Everything 官方下载页...</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installationsuccess_subtitle">成功安装了 Everything 服务</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_installationfailed_subtitle">自动安装 Everything 服务失败。请从 https://www.voidtools.com 手动下载并安装。</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_run_service">单击此处开始</system:String>
-    <system:String x:Key="flowlauncher_plugin_everything_installing_select">无法找到任何 Everything 安装，您想手动选择一个位置吗？{0}{0} 单击 不 将自动为您安装 Everything。</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_installing_select">无法找到任何 Everything 安装，您想手动选择一个位置吗？{0}{0}单击“否”将打开 Everything 官方下载页面。</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_enable_content_search">您想要启用 Everything 的内容搜索功能吗？</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_enable_content_search_tips">如果没有索引，它可能会非常慢（索引仅在 Everything v1.5+ 中支持）</system:String>
 
     <system:String x:Key="flowlauncher_plugin_everything_not_found">找不到 Everything.exe</system:String>
     <system:String x:Key="flowlauncher_plugin_everything_install_issue">安装 Everything 失败，请手动安装</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_version_label">Everything 版本</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_check_update_btn">检查更新</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_btn">通过 winget 升级</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_auto_check_updates">按间隔自动检查 Everything 更新</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_check_interval_hours">检查间隔（小时）：</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_auto_upgrade">发现新版本时自动升级 Everything</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_checking_updates">正在通过 winget 检查 Everything 更新...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrading">正在通过 winget 升级 Everything...</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_title">Everything 更新</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_update_available">发现新版本 Everything {0}</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_up_to_date">当前 Everything {0} 已是最新版本</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_success">Everything 已成功升级至 {0}</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_upgrade_failed">Everything 升级失败（退出码 {0}）</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_winget_unavailable">当前系统未找到 winget.exe</system:String>
+    <system:String x:Key="flowlauncher_plugin_everything_update_check_failed">无法从 winget 获取 Everything 最新版本信息</system:String>
+    <system:String x:Key="plugin_explorer_folder_item_count">{0} 项</system:String>
+    <system:String x:Key="plugin_explorer_folder_item_count_more">{0}+ 项</system:String>
 
     <!--  Native Context Menu  -->
     <system:String x:Key="plugin_explorer_native_context_menu_header">本机上下文菜单</system:String>

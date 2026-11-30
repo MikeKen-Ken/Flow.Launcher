@@ -135,7 +135,28 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
                 case false
                     when CanUseIndexSearchByActionKeywords(activeActionKeywords):
-                    searchResults = Settings.IndexProvider.SearchAsync(searchText, token);
+                    if (Settings.IndexProvider is EverythingSearchManager everythingManager)
+                    {
+                        var needsOversample = precisionQuery.RequiresPostFilter
+                            || Settings.ExcludedFileTypes.Any()
+                            || Settings.IndexSearchExcludedSubdirectoryPaths.Count > 0;
+                        var maxCount = needsOversample
+                            ? Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000)
+                            : Settings.MaxResult;
+                        searchResults = everythingManager.SearchAsync(
+                            searchText,
+                            precisionQuery.CaseSensitive,
+                            precisionQuery.Mode == NameMatchMode.WholeWord,
+                            maxCount,
+                            token);
+                    }
+                    else
+                    {
+                        var providerSearch = string.IsNullOrEmpty(precisionQuery.WindowsIndexSearch)
+                            ? searchText
+                            : precisionQuery.WindowsIndexSearch;
+                        searchResults = Settings.IndexProvider.SearchAsync(providerSearch, token);
+                    }
                     engineName = Enum.GetName(Settings.IndexSearchEngine);
                     break;
                 default:
@@ -145,13 +166,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
 
             var actions = activeActionKeywords.Keys.ToList();
+            var enforceNonEverythingFilters = Settings.IndexProvider is not EverythingSearchManager;
             //Merge Quick Access Link results for non-path searches.
             results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actions));
             try
             {
                 await foreach (var search in searchResults.WithCancellation(token).ConfigureAwait(false))
                 {
-                    if (!SearchPrecisionMatcher.IsMatch(search, precisionQuery))
+                    if (!SearchPrecisionMatcher.IsMatch(search, precisionQuery, enforceNonEverythingFilters))
                         continue;
 
                     if (search.Type == ResultType.File && IsExcludedFile(search))
@@ -160,7 +182,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     if (IsResultTypeFilteredByActionKeyword(search.Type, actions))
                         continue;
 
+                    if (Settings.IndexSearchExcludedSubdirectoryPaths.Any(
+                        excludedPath => FilesFolders.PathContains(excludedPath.Path, search.FullPath, allowEqual: true)))
+                        continue;
+
                     results.Add(ResultManager.CreateResult(query, search));
+
+                    if (results.Count >= Settings.MaxResult)
+                        break;
                 }
             }
             catch (OperationCanceledException)
@@ -175,9 +204,6 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             {
                 throw new SearchException(engineName, e.Message, e);
             }
-
-            results.RemoveWhere(r => Settings.IndexSearchExcludedSubdirectoryPaths.Any(
-                excludedPath => FilesFolders.PathContains(excludedPath.Path, r.SubTitle, allowEqual: true)));
 
             return [.. results];
         }
@@ -239,7 +265,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
             IAsyncEnumerable<SearchResult> directoryResult;
 
-            var recursiveIndicatorIndex = path.IndexOf('>');
+            var recursiveIndicatorIndex = path.IndexOfRecursiveScopeSeparator();
 
             if (recursiveIndicatorIndex > 0 && Settings.PathEnumerationEngine != Settings.PathEnumerationEngineOption.DirectEnumeration)
             {
@@ -263,7 +289,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             {
                 await foreach (var directory in directoryResult.WithCancellation(token).ConfigureAwait(false))
                 {
-                    if (!SearchPrecisionMatcher.IsMatch(directory, precisionQuery))
+                    if (!SearchPrecisionMatcher.IsMatch(directory, precisionQuery, enforceTypeAndExtensions: true))
                         continue;
 
                     results.Add(ResultManager.CreateResult(query, directory));

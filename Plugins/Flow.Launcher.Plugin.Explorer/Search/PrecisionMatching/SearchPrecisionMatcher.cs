@@ -6,9 +6,31 @@ namespace Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 
 internal static class SearchPrecisionMatcher
 {
-    internal static bool IsMatch(SearchResult result, SearchPrecisionQuery query)
+    internal static bool IsMatch(SearchResult result, SearchPrecisionQuery query, bool enforceTypeAndExtensions = false)
     {
-        if (!query.RequiresPostFilter || string.IsNullOrEmpty(result.FullPath))
+        if (string.IsNullOrEmpty(result.FullPath))
+        {
+            return !query.RequiresPostFilter && !enforceTypeAndExtensions;
+        }
+
+        if (enforceTypeAndExtensions)
+        {
+            if (query.RequestedFilesOnly && result.Type != ResultType.File)
+                return false;
+
+            if (query.RequestedFoldersOnly && result.Type != ResultType.Folder)
+                return false;
+
+            if (query.Extensions.Count > 0)
+            {
+                var ext = Path.GetExtension(result.FullPath).TrimStart('.');
+                var comparer = query.CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+                if (!query.Extensions.Contains(ext, comparer))
+                    return false;
+            }
+        }
+
+        if (!query.RequiresPostFilter)
         {
             return true;
         }

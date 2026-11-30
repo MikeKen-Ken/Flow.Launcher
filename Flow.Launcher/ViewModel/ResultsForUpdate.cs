@@ -10,7 +10,8 @@ namespace Flow.Launcher.ViewModel
         Query Query,
         CancellationToken Token,
         bool ReSelectFirstResult = true,
-        bool ShouldClearExistingResults = false)
+        bool ShouldClearExistingResults = false,
+        string RouteKey = null)
     {
         public string ID { get; } = Metadata.ID;
     }

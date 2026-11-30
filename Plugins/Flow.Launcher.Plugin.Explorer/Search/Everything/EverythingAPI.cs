@@ -87,6 +87,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                     yield break;
 
                 EverythingApiDllImport.Everything_SetRegex(preparedOption.UseRegex);
+                EverythingApiDllImport.Everything_SetMatchCase(preparedOption.MatchCase);
+                EverythingApiDllImport.Everything_SetMatchWholeWord(preparedOption.MatchWholeWord);
                 EverythingApiDllImport.Everything_SetSearchW(query.SearchText);
                 EverythingApiDllImport.Everything_SetOffset(preparedOption.Offset);
                 EverythingApiDllImport.Everything_SetMax(preparedOption.MaxCount);

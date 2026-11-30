@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Flow.Launcher.Plugin.SharedCommands;
 
 namespace Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 
@@ -19,7 +20,10 @@ internal sealed record SearchPrecisionQuery(
     IReadOnlyList<string> MatchTerms,
     NameMatchMode Mode,
     bool CaseSensitive,
-    IReadOnlyList<string> Extensions)
+    IReadOnlyList<string> Extensions,
+    bool RequestedFilesOnly = false,
+    bool RequestedFoldersOnly = false,
+    string WindowsIndexSearch = "")
 {
     internal bool RequiresPostFilter =>
         !string.IsNullOrEmpty(MatchText) && (CaseSensitive || Mode != NameMatchMode.Contains);
@@ -47,18 +51,35 @@ internal sealed record SearchPrecisionQuery(
         }
 
         var providerSearch = string.Join(' ', providerTokens);
-        var bodySeparator = providerSearch.IndexOf('>');
+        var bodySeparator = providerSearch.IndexOfRecursiveScopeSeparator();
         var nameBody = bodySeparator >= 0 ? providerSearch[(bodySeparator + 1)..] : providerSearch;
         var nameTokens = new List<string>();
+        var windowsIndexTokens = new List<string>();
         var extensions = new List<string>();
+        var requestedFiles = false;
+        var requestedFolders = false;
 
         foreach (var token in Tokenize(nameBody))
         {
-            if (TryReadExtensions(token, extensions) || IsPropertyFilter(token))
+            if (TryReadExtensions(token, extensions))
+            {
+                requestedFiles = true;
+                continue;
+            }
+
+            if (TryReadTypeFilter(token, out var isFile, out var isFolder))
+            {
+                requestedFiles |= isFile;
+                requestedFolders |= isFolder;
+                continue;
+            }
+
+            if (IsPropertyFilter(token))
             {
                 continue;
             }
 
+            windowsIndexTokens.Add(token);
             nameTokens.Add(Unquote(token));
         }
 
@@ -68,7 +89,30 @@ internal sealed record SearchPrecisionQuery(
             nameTokens,
             mode,
             caseSensitive,
-            extensions.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+            extensions.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            RequestedFilesOnly: requestedFiles && !requestedFolders,
+            RequestedFoldersOnly: requestedFolders && !requestedFiles,
+            WindowsIndexSearch: string.Join(' ', windowsIndexTokens).Trim());
+    }
+
+    private static bool TryReadTypeFilter(string token, out bool isFile, out bool isFolder)
+    {
+        isFile = false;
+        isFolder = false;
+
+        if (token.Equals("file:", StringComparison.OrdinalIgnoreCase) || token.Equals("files:", StringComparison.OrdinalIgnoreCase))
+        {
+            isFile = true;
+            return true;
+        }
+
+        if (token.Equals("folder:", StringComparison.OrdinalIgnoreCase) || token.Equals("folders:", StringComparison.OrdinalIgnoreCase))
+        {
+            isFolder = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool TryReadControl(string token, out NameMatchMode? mode, out bool enablesCase)
@@ -115,7 +159,8 @@ internal sealed record SearchPrecisionQuery(
             || prefix.Equals("dateaccessed", StringComparison.OrdinalIgnoreCase)
             || prefix.Equals("attrib", StringComparison.OrdinalIgnoreCase)
             || prefix.Equals("attributes", StringComparison.OrdinalIgnoreCase)
-            || prefix.Equals("path", StringComparison.OrdinalIgnoreCase);
+            || prefix.Equals("path", StringComparison.OrdinalIgnoreCase)
+            || prefix.Equals("content", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryReadExtensions(string token, ICollection<string> extensions)

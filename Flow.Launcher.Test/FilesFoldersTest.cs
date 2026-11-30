@@ -9,6 +9,18 @@ namespace Flow.Launcher.Test
     
     public class FilesFoldersTest
     {
+        [TestCase(@"C:\Docs\>report", 8)]
+        [TestCase(@"C:\Program Files\>report size:>1mb", 17)]
+        [TestCase(@"\\server\share\>notes", 15)]
+        [TestCase(@"C:\Users\me\Downloads size:>10mb", -1)]
+        [TestCase(@"report size:>1mb", -1)]
+        [TestCase(@"report > notes", -1)]
+        [TestCase(@"", -1)]
+        public void IndexOfRecursiveScopeSeparator_OnlyMatchesAfterAFolderPath(string query, int expected)
+        {
+            Assert.That(query.IndexOfRecursiveScopeSeparator(), Is.EqualTo(expected));
+        }
+
         // Testcases from https://stackoverflow.com/a/31941905/20703207
         // Disk
         [TestCase(@"c:", @"c:\foo", true)]

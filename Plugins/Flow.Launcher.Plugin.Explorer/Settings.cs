@@ -85,11 +85,13 @@ namespace Flow.Launcher.Plugin.Explorer
         public string PreviewPanelTimeFormat { get; set; } = "HH:mm";
 
         private EverythingSearchManager _everythingManagerInstance;
+        private EverythingUpdateService _everythingUpdateServiceInstance;
         private WindowsIndexSearchManager _windowsIndexSearchManager;
 
         #region SearchEngine
 
         internal EverythingSearchManager EverythingManagerInstance => _everythingManagerInstance ??= new EverythingSearchManager(this);
+        internal EverythingUpdateService EverythingUpdateServiceInstance => _everythingUpdateServiceInstance ??= new EverythingUpdateService(this);
         private WindowsIndexSearchManager WindowsIndexSearchManager => _windowsIndexSearchManager ??= new WindowsIndexSearchManager(this);
 
         public IndexSearchEngineOption IndexSearchEngine { get; set; } = IndexSearchEngineOption.WindowsIndex;
@@ -167,6 +169,11 @@ namespace Flow.Launcher.Plugin.Explorer
         // This is only used as a flag to determine whether to show the Everything 1.5 support option in the settings UI, and to determine which instance of Everything API to initialize in the EverythingSearchManager.
         public bool EnableEverything15Support { get; set; } = false;
         public string Everything15InstanceName { get; set; } = string.Empty;
+
+        public bool AutoCheckEverythingUpdates { get; set; } = true;
+        public bool AutoUpgradeEverything { get; set; } = false;
+        public int EverythingUpdateCheckIntervalHours { get; set; } = 24;
+        public DateTime LastEverythingUpdateCheckUtc { get; set; } = DateTime.MinValue;
 
         #endregion
 

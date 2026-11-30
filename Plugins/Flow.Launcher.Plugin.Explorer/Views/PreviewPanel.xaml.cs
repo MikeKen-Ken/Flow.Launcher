@@ -36,6 +36,7 @@ public partial class PreviewPanel : UserControl
     [ObservableProperty]
     private ImageSource _previewImage = new BitmapImage();
 
+    private readonly CancellationTokenSource _cts = new();
     private Settings Settings { get; }
 
     public Visibility FileSizeVisibility => Settings.ShowFileSizeInPreviewPanel
@@ -63,42 +64,117 @@ public partial class PreviewPanel : UserControl
 
         InitializeComponent();
 
-        if (Settings.ShowFileSizeInPreviewPanel)
-        {
-            if (type == ResultType.File)
-            {
-                FileSize = GetFileSize(filePath);
-            }
-            else
-            {
-                _ = Task.Run(() =>
-                {
-                    FileSize = GetFolderSize(filePath);
-                    OnPropertyChanged(nameof(FileSize));
-                }).ConfigureAwait(false);
-            }
-        }
+        Unloaded += (_, _) => _cts.Cancel();
 
-        if (Settings.ShowCreatedDateInPreviewPanel)
-        {
-            CreatedAt = type == ResultType.File ?
-                GetFileCreatedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel) :
-                GetFolderCreatedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-        }
-
-        if (Settings.ShowModifiedDateInPreviewPanel)
-        {
-            LastModifiedAt = type == ResultType.File ? 
-                GetFileLastModifiedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel) :
-                GetFolderLastModifiedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-        }
-
-        _ = LoadImageAsync();
+        _ = LoadMetadataAsync(type, _cts.Token);
+        _ = LoadImageAsync(_cts.Token);
     }
 
-    private async Task LoadImageAsync()
+    private async Task LoadMetadataAsync(ResultType type, CancellationToken token)
     {
-        PreviewImage = await Main.Context.API.LoadImageAsync(FilePath, true).ConfigureAwait(false);
+        if (token.IsCancellationRequested)
+            return;
+
+        string? fileSize = null;
+        string? createdAt = null;
+        string? lastModifiedAt = null;
+
+        await Task.Run(() =>
+        {
+            if (token.IsCancellationRequested)
+                return;
+
+            if (Settings.ShowFileSizeInPreviewPanel)
+            {
+                fileSize = type == ResultType.File
+                    ? GetFileSize(FilePath)
+                    : GetFastFolderSize(Settings, FilePath);
+            }
+
+            if (token.IsCancellationRequested)
+                return;
+
+            if (Settings.ShowCreatedDateInPreviewPanel)
+            {
+                createdAt = type == ResultType.File
+                    ? GetFileCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
+                    : GetFolderCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+            }
+
+            if (token.IsCancellationRequested)
+                return;
+
+            if (Settings.ShowModifiedDateInPreviewPanel)
+            {
+                lastModifiedAt = type == ResultType.File
+                    ? GetFileLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
+                    : GetFolderLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+            }
+        }, token).ConfigureAwait(false);
+
+        if (token.IsCancellationRequested)
+            return;
+
+        if (fileSize is not null)
+            FileSize = fileSize;
+        if (createdAt is not null)
+            CreatedAt = createdAt;
+        if (lastModifiedAt is not null)
+            LastModifiedAt = lastModifiedAt;
+    }
+
+    private async Task LoadImageAsync(CancellationToken token)
+    {
+        if (token.IsCancellationRequested)
+            return;
+
+        var image = await Main.Context.API.LoadImageAsync(FilePath, true).ConfigureAwait(false);
+        if (!token.IsCancellationRequested)
+        {
+            PreviewImage = image;
+        }
+    }
+
+    internal static string GetFastFolderSize(Settings settings, string folderPath)
+    {
+        if (settings.EverythingManagerInstance.TryGetFolderSize(folderPath, out var indexedBytes))
+        {
+            return ResultManager.ToReadableSize((long)Math.Min(indexedBytes, long.MaxValue), 2);
+        }
+
+        return GetTopLevelFolderItemCount(folderPath);
+    }
+
+    internal static string GetTopLevelFolderItemCount(string folderPath)
+    {
+        try
+        {
+            const int maxScan = 1001;
+            var count = Directory.EnumerateFileSystemEntries(folderPath).Take(maxScan).Count();
+            return count >= maxScan
+                ? Localize.plugin_explorer_folder_item_count_more(maxScan - 1)
+                : Localize.plugin_explorer_folder_item_count(count);
+        }
+        catch (FileNotFoundException)
+        {
+            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (UnauthorizedAccessException)
+        {
+            Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (Exception e)
+        {
+            Main.Context.API.LogException(ClassName, $"Failed to count items in folder {folderPath}", e);
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
     }
 
     public static string GetFileSize(string filePath)

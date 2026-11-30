@@ -14,6 +14,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
         private Settings Settings { get; }
         private readonly Lock _syncRoot = new();
         private bool isApiInitialized;
+        private string _sdkDirectory;
         private IEverythingApi api;
 
         public EverythingSearchManager(Settings settings)
@@ -21,30 +22,38 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             Settings = settings;
         }
 
-        public async IAsyncEnumerable<SearchResult> SearchAsync(string search, [EnumeratorCancellation] CancellationToken token)
-        {
-            await EnsureAvailableAsync(token);
+        public IAsyncEnumerable<SearchResult> SearchAsync(string search, CancellationToken token) =>
+            SearchAsync(search, matchCase: false, matchWholeWord: false, maxCount: Settings.MaxResult, token);
 
+        public async IAsyncEnumerable<SearchResult> SearchAsync(
+            string search,
+            bool matchCase,
+            bool matchWholeWord,
+            int maxCount,
+            [EnumeratorCancellation] CancellationToken token)
+        {
             if (token.IsCancellationRequested)
                 yield break;
 
             var option = new EverythingSearchOption(search,
                 Settings.SortOption,
-                MaxCount: Settings.MaxResult,
+                MaxCount: maxCount,
                 IsFullPathSearch: Settings.EverythingSearchFullPath,
-                IsRunCounterEnabled: Settings.EverythingEnableRunCount);
+                IsRunCounterEnabled: Settings.EverythingEnableRunCount,
+                MatchCase: matchCase,
+                MatchWholeWord: matchWholeWord);
 
-            await foreach (var result in api.SearchAsync(option, token))
+            await foreach (var result in ExecuteSearchAsync(option, token))
                 yield return result;
         }
 
         public async IAsyncEnumerable<SearchResult> ContentSearchAsync(string plainSearch, string contentSearch,
             [EnumeratorCancellation] CancellationToken token)
         {
-            await EnsureAvailableAsync(token);
-
             if (!Settings.EnableEverythingContentSearch)
             {
+                await EnsureAvailableAsync(token);
+
                 throw new EngineNotAvailableException(Enum.GetName(Settings.IndexSearchEngineOption.Everything)!,
                     Localize.flowlauncher_plugin_everything_enable_content_search(),
                     Localize.flowlauncher_plugin_everything_enable_content_search_tips(),
@@ -67,14 +76,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                 IsFullPathSearch: Settings.EverythingSearchFullPath,
                 IsRunCounterEnabled: Settings.EverythingEnableRunCount);
 
-            await foreach (var result in api.SearchAsync(option, token))
+            await foreach (var result in ExecuteSearchAsync(option, token))
                 yield return result;
         }
 
         public async IAsyncEnumerable<SearchResult> EnumerateAsync(string path, string search, bool recursive, [EnumeratorCancellation] CancellationToken token)
         {
-            await EnsureAvailableAsync(token);
-
             if (token.IsCancellationRequested)
                 yield break;
 
@@ -86,33 +93,95 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                 IsFullPathSearch: Settings.EverythingSearchFullPath,
                 IsRunCounterEnabled: Settings.EverythingEnableRunCount);
 
-            await foreach (var result in api.SearchAsync(option, token))
+            await foreach (var result in ExecuteSearchAsync(option, token))
                 yield return result;
+        }
+
+        private async IAsyncEnumerable<SearchResult> ExecuteSearchAsync(EverythingSearchOption option, [EnumeratorCancellation] CancellationToken token)
+        {
+            var currentApi = api ?? throw new InvalidOperationException("Everything API is not initialized.");
+            var enumerator = currentApi.SearchAsync(option, token).GetAsyncEnumerator(token);
+            try
+            {
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = await enumerator.MoveNextAsync();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        yield break;
+                    }
+                    catch (Exception ex) when (IsAvailabilityException(ex))
+                    {
+                        throw WrapEngineNotAvailableException(ex);
+                    }
+
+                    if (!hasNext)
+                        yield break;
+
+                    yield return enumerator.Current;
+                }
+            }
+            finally
+            {
+                await enumerator.DisposeAsync();
+            }
         }
 
         public void InitializeApi(string sdkDirectory)
         {
             lock (_syncRoot)
             {
+                _sdkDirectory = sdkDirectory;
                 if (isApiInitialized)
                     return;
 
-                if (Settings.EnableEverything15Support)
-                {
-                    if (!Everything3ApiDllImport.IsLoaded)
-                        Everything3ApiDllImport.Load(sdkDirectory);
-                }
-                else
-                {
-                    if (!EverythingApiDllImport.IsLoaded)
-                        EverythingApiDllImport.Load(sdkDirectory);
-                }
-
-                api = Settings.EnableEverything15Support
-                    ? new EverythingApiV3(Settings.Everything15InstanceName)
-                    : new LegacyEverythingApi();
+                InitializeApiCoreLocked(sdkDirectory);
                 isApiInitialized = true;
             }
+        }
+
+        public void ReloadApi()
+        {
+            lock (_syncRoot)
+            {
+                if (string.IsNullOrEmpty(_sdkDirectory))
+                    return;
+
+                if (api is IDisposable disposable)
+                    disposable.Dispose();
+
+                api = null;
+                InitializeApiCoreLocked(_sdkDirectory);
+                isApiInitialized = true;
+            }
+        }
+
+        private void InitializeApiCoreLocked(string sdkDirectory)
+        {
+            if (Settings.EnableEverything15Support)
+            {
+                if (!Everything3ApiDllImport.IsLoaded)
+                    Everything3ApiDllImport.Load(sdkDirectory);
+            }
+            else
+            {
+                if (!EverythingApiDllImport.IsLoaded)
+                    EverythingApiDllImport.Load(sdkDirectory);
+            }
+
+            api = Settings.EnableEverything15Support
+                ? new EverythingApiV3(Settings.Everything15InstanceName)
+                : new LegacyEverythingApi();
+        }
+
+        public bool TryGetFolderSize(string folderPath, out ulong size)
+        {
+            size = 0;
+            return api?.TryGetFolderSize(folderPath, out size) ?? false;
         }
 
         private async Task EnsureAvailableAsync(CancellationToken token)
@@ -169,10 +238,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             {
                 var installedPath = await EverythingDownloadHelper.PromptDownloadIfNotInstallAsync(Settings.EverythingInstalledPath, Main.Context.API);
 
-                if (installedPath == null)
+                if (string.IsNullOrEmpty(installedPath))
                 {
-                    Main.Context.API.ShowMsgError(Localize.flowlauncher_plugin_everything_not_found());
-                    Main.Context.API.LogError(nameof(EverythingSearchManager), "Unable to find Everything.exe");
                     return false;
                 }
 

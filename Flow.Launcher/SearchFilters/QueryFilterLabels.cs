@@ -15,6 +15,7 @@ internal static class QueryFilterLabels
         QueryFilterId.Hidden => Localize.searchFilter_hidden(),
         QueryFilterId.NameMatch => Localize.searchFilter_nameMatch(),
         QueryFilterId.CaseSensitive => Localize.searchFilter_caseSensitive(),
+        QueryFilterId.Content => Localize.searchFilter_content(),
         _ => id.ToString()
     };
 
@@ -28,8 +29,18 @@ internal static class QueryFilterLabels
         return $"{label}: {Preset(id, value)}";
     }
 
-    internal static string Tooltip(QueryFilterId id, string value)
+    internal static string Tooltip(QueryFilterId id, string value, bool isAvailable = true)
     {
+        if (id == QueryFilterId.Content && !isAvailable)
+        {
+            return Localize.searchFilter_content_needScope();
+        }
+
+        if (id == QueryFilterId.Content && string.IsNullOrEmpty(value))
+        {
+            return Localize.searchFilter_tooltip("content:报价");
+        }
+
         if (id == QueryFilterId.Path && string.IsNullOrEmpty(value))
         {
             return Localize.searchFilter_tooltip(@"C:\folder\>");
@@ -72,6 +83,11 @@ internal static class QueryFilterLabels
         if (id == QueryFilterId.Path)
         {
             return QueryFilterPathValue.ToDisplay(value);
+        }
+
+        if (id == QueryFilterId.Content)
+        {
+            return QueryFilterContentValue.ToDisplay(value);
         }
 
         if (id == QueryFilterId.NameMatch)

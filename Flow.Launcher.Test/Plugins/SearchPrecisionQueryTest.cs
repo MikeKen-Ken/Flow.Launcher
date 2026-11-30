@@ -27,6 +27,33 @@ public class SearchPrecisionQueryTest
         Assert.That(query.MatchText, Is.EqualTo("edge"));
     }
 
+    [Test]
+    public void Parse_DoesNotSplitNameOnComparisonOperator()
+    {
+        var query = SearchPrecisionQuery.Parse("report size:>1mb match:exact");
+
+        Assert.That(query.MatchText, Is.EqualTo("report"));
+        Assert.That(query.WindowsIndexSearch, Is.EqualTo("report"));
+    }
+
+    [Test]
+    public void Parse_SplitsOnScopeEvenWhenBodyHasComparison()
+    {
+        var query = SearchPrecisionQuery.Parse(@"C:\Docs\>report size:>1mb exact:");
+
+        Assert.That(query.MatchText, Is.EqualTo("report"));
+    }
+
+    [Test]
+    public void Parse_KeepsContentFilterForProviderButNotForNameMatching()
+    {
+        var query = SearchPrecisionQuery.Parse("report ext:pdf content:\"季度 报价\" match:exact");
+
+        Assert.That(query.ProviderSearch, Is.EqualTo("report ext:pdf content:\"季度 报价\""));
+        Assert.That(query.MatchText, Is.EqualTo("report"));
+        Assert.That(query.WindowsIndexSearch, Is.EqualTo("report"));
+    }
+
     [TestCase(@"C:\Program Files\Microsoft\Edge.exe", true)]
     [TestCase(@"C:\Program Files\Microsoft\msedge.exe", false)]
     [TestCase(@"C:\Program Files\Microsoft\edge-helper.exe", false)]
@@ -70,5 +97,44 @@ public class SearchPrecisionQueryTest
         var result = new SearchResult { FullPath = path, Type = ResultType.File };
 
         Assert.That(SearchPrecisionMatcher.IsMatch(result, query), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void Parse_ExtractsWindowsIndexSearchAndTypeFlags()
+    {
+        var fileQuery = SearchPrecisionQuery.Parse("report file: ext:pdf dm:today");
+        Assert.That(fileQuery.WindowsIndexSearch, Is.EqualTo("report"));
+        Assert.That(fileQuery.RequestedFilesOnly, Is.True);
+        Assert.That(fileQuery.RequestedFoldersOnly, Is.False);
+
+        var folderQuery = SearchPrecisionQuery.Parse("projects folder:");
+        Assert.That(folderQuery.WindowsIndexSearch, Is.EqualTo("projects"));
+        Assert.That(folderQuery.RequestedFilesOnly, Is.False);
+        Assert.That(folderQuery.RequestedFoldersOnly, Is.True);
+    }
+
+    [Test]
+    public void IsMatch_WhenEnforcingTypeAndExtensions_FiltersFileFolderAndExtension()
+    {
+        var query = SearchPrecisionQuery.Parse("report ext:pdf");
+
+        Assert.That(
+            SearchPrecisionMatcher.IsMatch(
+                new SearchResult { FullPath = @"C:\Docs\report.pdf", Type = ResultType.File },
+                query,
+                enforceTypeAndExtensions: true),
+            Is.True);
+        Assert.That(
+            SearchPrecisionMatcher.IsMatch(
+                new SearchResult { FullPath = @"C:\Docs\report.txt", Type = ResultType.File },
+                query,
+                enforceTypeAndExtensions: true),
+            Is.False);
+        Assert.That(
+            SearchPrecisionMatcher.IsMatch(
+                new SearchResult { FullPath = @"C:\Docs\report.pdf", Type = ResultType.Folder },
+                query,
+                enforceTypeAndExtensions: true),
+            Is.False);
     }
 }

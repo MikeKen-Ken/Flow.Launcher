@@ -53,13 +53,87 @@ public class QueryFilterBarLayoutTest
             var panelOrder = FindButtons(panel).Select(Describe).Where(name => name is not null).ToList();
             Assert.That(panelOrder, Is.EqualTo(new[]
             {
-                "Size", "DateModified", "DateCreated", "DateAccessed", "Hidden"
+                "Size", "DateModified", "DateCreated", "DateAccessed", "Hidden", "Content"
             }));
         }
         finally
         {
             window.Close();
         }
+    }
+
+    [Test]
+    public void ContentPicker_AppliesTextOnceWhenScoped()
+    {
+        var query = "report ext:pdf";
+        var vm = new QueryFilterBarViewModel(new Settings(), () => query, next => query = next);
+        var bar = new QueryFilterBar { DataContext = vm, Width = 720, Height = 160 };
+        var window = new Window { Content = bar, Width = 800, Height = 320, ShowInTaskbar = false };
+
+        try
+        {
+            window.Show();
+            vm.SyncQuickSelection(query);
+            Pump();
+
+            var picker = OpenContentPicker(bar);
+            var box = (TextBox)picker.FindName("ContentBox");
+            var apply = (Button)picker.FindName("ApplyButton");
+            Assert.That(box.IsEnabled, Is.True);
+            Assert.That(apply.IsEnabled, Is.False);
+
+            box.Text = "季度 报价";
+            Assert.That(query, Is.EqualTo("report ext:pdf"), "typing must not touch the query before Apply");
+            Assert.That(apply.IsEnabled, Is.True);
+
+            Click(apply);
+            Pump();
+
+            Assert.That(query, Is.EqualTo("report ext:pdf content:\"季度 报价\""));
+            Assert.That(((Popup)bar.FindName("ContentPickerPopup")).IsOpen, Is.False);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Test]
+    public void ContentPicker_IsReadOnlyWithoutScope()
+    {
+        var query = "report";
+        var vm = new QueryFilterBarViewModel(new Settings(), () => query, next => query = next);
+        var bar = new QueryFilterBar { DataContext = vm, Width = 720, Height = 160 };
+        var window = new Window { Content = bar, Width = 800, Height = 320, ShowInTaskbar = false };
+
+        try
+        {
+            window.Show();
+            vm.SyncQuickSelection(query);
+            Pump();
+
+            var picker = OpenContentPicker(bar);
+
+            Assert.That(((TextBox)picker.FindName("ContentBox")).IsEnabled, Is.False);
+            Assert.That(((Button)picker.FindName("ApplyButton")).IsEnabled, Is.False);
+            Assert.That(query, Is.EqualTo("report"));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static QueryFilterContentPicker OpenContentPicker(QueryFilterBar bar)
+    {
+        Click(FindButtons(bar).Single(button => button.DataContext is QueryFilterMenuState));
+        Pump();
+        var panel = (DependencyObject)bar.FindName("FiltersPanel");
+        Click(FindButtons(panel).Single(button => Describe(button) == "Content"));
+        Pump();
+
+        Assert.That(((Popup)bar.FindName("ContentPickerPopup")).IsOpen, Is.True);
+        return (QueryFilterContentPicker)bar.FindName("ContentPickerControl");
     }
 
     private static void Click(Button button) =>

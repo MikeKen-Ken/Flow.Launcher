@@ -609,6 +609,10 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
@@ -716,6 +720,75 @@
                     TextAlignment="Left"
                     TextWrapping="Wrap"
                     Visibility="{Binding FastSortWarningVisibility, Mode=OneWay}" />
+
+                <TextBlock
+                    Grid.Row="8"
+                    Grid.Column="0"
+                    Margin="{StaticResource SettingPanelItemTopBottomMargin}"
+                    VerticalAlignment="Center"
+                    Foreground="{DynamicResource Color05B}"
+                    Text="{DynamicResource flowlauncher_plugin_everything_version_label}" />
+                <WrapPanel
+                    Grid.Row="8"
+                    Grid.Column="1"
+                    Margin="{StaticResource SettingPanelItemLeftTopBottomMargin}"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal">
+                    <TextBlock
+                        Margin="0 0 12 0"
+                        VerticalAlignment="Center"
+                        FontWeight="SemiBold"
+                        Foreground="{DynamicResource Color05B}"
+                        Text="{Binding EverythingVersionDisplay, Mode=OneWay}" />
+                    <Button
+                        Margin="0 0 8 0"
+                        Command="{Binding CheckEverythingUpdateCommand}"
+                        Content="{DynamicResource flowlauncher_plugin_everything_check_update_btn}"
+                        IsEnabled="{Binding IsEverythingUpdateIdle}" />
+                    <Button
+                        Command="{Binding UpgradeEverythingCommand}"
+                        Content="{DynamicResource flowlauncher_plugin_everything_upgrade_btn}"
+                        IsEnabled="{Binding IsEverythingUpdateIdle}" />
+                </WrapPanel>
+
+                <TextBlock
+                    Grid.Row="9"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    Margin="{StaticResource SettingPanelItemTopBottomMargin}"
+                    Foreground="{DynamicResource Color05B}"
+                    Text="{Binding EverythingUpdateStatusMessage, Mode=OneWay}"
+                    TextWrapping="Wrap" />
+
+                <StackPanel
+                    Grid.Row="10"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    Margin="{StaticResource SettingPanelItemTopBottomMargin}"
+                    Orientation="Horizontal">
+                    <CheckBox
+                        VerticalAlignment="Center"
+                        Content="{DynamicResource flowlauncher_plugin_everything_auto_check_updates}"
+                        IsChecked="{Binding AutoCheckEverythingUpdates}" />
+                    <TextBlock
+                        Margin="16 0 8 0"
+                        VerticalAlignment="Center"
+                        Foreground="{DynamicResource Color05B}"
+                        Text="{DynamicResource flowlauncher_plugin_everything_check_interval_hours}" />
+                    <ComboBox
+                        VerticalAlignment="Center"
+                        ItemsSource="{Binding EverythingUpdateIntervalOptions}"
+                        SelectedItem="{Binding EverythingUpdateCheckIntervalHours}" />
+                </StackPanel>
+
+                <CheckBox
+                    Grid.Row="11"
+                    Grid.Column="0"
+                    Grid.ColumnSpan="2"
+                    Margin="{StaticResource SettingPanelItemTopBottomMargin}"
+                    HorizontalAlignment="Left"
+                    Content="{DynamicResource flowlauncher_plugin_everything_auto_upgrade}"
+                    IsChecked="{Binding AutoUpgradeEverything}" />
             </Grid>
         </Expander>
 

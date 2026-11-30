@@ -12,7 +12,8 @@ internal enum QueryFilterId
     DateAccessed,
     Hidden,
     NameMatch,
-    CaseSensitive
+    CaseSensitive,
+    Content
 }
 
 internal enum QueryFilterGroup
@@ -26,7 +27,8 @@ internal enum QueryFilterGroup
     DateAccessed,
     Hidden,
     NameMatch,
-    CaseSensitive
+    CaseSensitive,
+    Content
 }
 
 internal enum QueryFilterApplyMode

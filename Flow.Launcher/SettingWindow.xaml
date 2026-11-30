@@ -10,7 +10,7 @@
     Title="{DynamicResource flowlauncher_settings}"
     Width="{Binding SettingWindowWidth, Mode=TwoWay}"
     Height="{Binding SettingWindowHeight, Mode=TwoWay}"
-    MinWidth="940"
+    MinWidth="760"
     MinHeight="600"
     d:DataContext="{d:DesignInstance vm:SettingWindowViewModel}"
     Closed="OnClosed"
@@ -59,12 +59,14 @@
                     Background="{DynamicResource Color01B}"
                     IsBackButtonVisible="Collapsed"
                     IsBackEnabled="False"
-                    IsPaneToggleButtonVisible="False"
+                    CompactModeThresholdWidth="820"
+                    ExpandedModeThresholdWidth="920"
+                    IsPaneToggleButtonVisible="True"
                     IsSettingsVisible="False"
                     IsTabStop="False"
                     Loaded="NavView_Loaded"
                     OpenPaneLength="240"
-                    PaneDisplayMode="Left"
+                    PaneDisplayMode="Auto"
                     SelectionChanged="NavigationView_SelectionChanged">
                     <ui:NavigationView.HeaderTemplate>
                         <DataTemplate>
@@ -141,7 +143,7 @@
 
                         <ui:NavigationViewItem x:Name="ImportExport" Content="{DynamicResource importExport}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:FontIcon Glyph="&#xE8C6;" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE895;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 

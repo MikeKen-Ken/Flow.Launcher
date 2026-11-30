@@ -41,9 +41,16 @@ public class ContextMenuResponsivenessTest
     [OneTimeSetUp]
     public void InitializeTranslations()
     {
-        var services = new Mock<IServiceProvider>();
-        services.Setup(p => p.GetService(typeof(IPublicAPI))).Returns(() => App.API);
-        Ioc.Default.ConfigureServices(services.Object);
+        try
+        {
+            var services = new Mock<IServiceProvider>();
+            services.Setup(p => p.GetService(typeof(IPublicAPI))).Returns(() => App.API);
+            Ioc.Default.ConfigureServices(services.Object);
+        }
+        catch (InvalidOperationException)
+        {
+            // Another test fixture already configured the process-wide Ioc container.
+        }
     }
 
     [SetUp]

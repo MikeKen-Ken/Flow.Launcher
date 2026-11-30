@@ -64,7 +64,7 @@ namespace Flow.Launcher.ViewModel
                 var newResultsCount = MaxResults;
                 if (IsPreviewOn)
                 {
-                    newResultsCount = (int)Math.Ceiling(380 / _settings.ItemHeightSize);
+                    newResultsCount = (int)Math.Ceiling(240 / _settings.ItemHeightSize);
                     if (newResultsCount < MaxResults)
                     {
                         newResultsCount = MaxResults;
@@ -308,8 +308,6 @@ namespace Flow.Launcher.ViewModel
 
         public class ResultCollection : List<ResultViewModel>, INotifyCollectionChanged
         {
-            private long editTime = 0;
-
             public event NotifyCollectionChangedEventHandler CollectionChanged;
 
             protected void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
@@ -321,25 +319,13 @@ namespace Flow.Launcher.ViewModel
             {
                 AddRange(resultViews);
 
-                // can return because the list will be cleared next time updated, which include a reset event
+                // Do not leave rows from a cancelled query in the list; the view is notified below either way.
                 if (token.IsCancellationRequested)
-                    return;
+                    Clear();
 
                 // manually update event
                 // wpf use DirectX / double buffered already, so just reset all won't cause ui flickering
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-            }
-
-            private void AddAll(List<ResultViewModel> Items, CancellationToken token = default)
-            {
-                for (int i = 0; i < Items.Count; i++)
-                {
-                    var item = Items[i];
-                    if (token.IsCancellationRequested)
-                        return;
-                    Add(item);
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, item, i));
-                }
             }
 
             public void RemoveAll(int Capacity = 512)
@@ -361,31 +347,21 @@ namespace Flow.Launcher.ViewModel
                 if (Count == 0 && newItems.Count == 0)
                     return;
 
-                if (editTime < 10 || newItems.Count < 30)
+                Clear();
+
+                // After results are removed, we need to check the token cancellation
+                // so that we will not add new items from the cancelled queries.
+                // The view still has to learn that the old rows are gone.
+                if (token.IsCancellationRequested)
                 {
-                    if (Count != 0) RemoveAll(newItems.Count);
-
-                    // After results are removed, we need to check the token cancellation
-                    // so that we will not add new items from the cancelled queries
-                    if (token.IsCancellationRequested) return;
-
-                    AddAll(newItems, token);
-                    editTime++;
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                    return;
                 }
-                else
+
+                BulkAddAll(newItems, token);
+                if (Capacity > 8000 && newItems.Count < 3000)
                 {
-                    Clear();
-
-                    // After results are removed, we need to check the token cancellation
-                    // so that we will not add new items from the cancelled queries
-                    if (token.IsCancellationRequested) return;
-
-                    BulkAddAll(newItems, token);
-                    if (Capacity > 8000 && newItems.Count < 3000)
-                    {
-                        Capacity = newItems.Count;
-                    }
-                    editTime++;
+                    Capacity = newItems.Count;
                 }
             }
         }

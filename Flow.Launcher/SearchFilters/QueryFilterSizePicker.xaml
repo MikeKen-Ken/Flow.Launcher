@@ -50,11 +50,20 @@
         </Style>
     </UserControl.Resources>
     <Border
+        Margin="8 4 10 10"
         Padding="14 12"
         Background="{Binding PanelFill, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderBrush="{Binding PanelStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderThickness="1"
         CornerRadius="10">
+        <Border.Effect>
+            <DropShadowEffect
+                BlurRadius="16"
+                Direction="270"
+                Opacity="0.28"
+                ShadowDepth="4"
+                Color="Black" />
+        </Border.Effect>
         <StackPanel>
             <DockPanel Margin="0 0 0 2">
                 <TextBlock

@@ -28,7 +28,7 @@
     Style="{DynamicResource BaseListboxStyle}"
     VirtualizingPanel.ScrollUnit="Item"
     VirtualizingStackPanel.IsVirtualizing="True"
-    VirtualizingStackPanel.VirtualizationMode="Standard"
+    VirtualizingStackPanel.VirtualizationMode="Recycling"
     Visibility="{Binding Visibility}"
     mc:Ignorable="d">
     <!--  IsSynchronizedWithCurrentItem: http://stackoverflow.com/a/7833798/2833083  -->
@@ -92,7 +92,11 @@
                             Margin="0 0 8 0"
                             LastChildFill="False">
                             <Button
-                                Padding="8 4"
+                                x:Name="DeleteHistoryButton"
+                                Width="26"
+                                Height="26"
+                                Margin="0 0 2 0"
+                                Padding="0"
                                 HorizontalAlignment="Right"
                                 VerticalAlignment="Center"
                                 Background="Transparent"
@@ -100,11 +104,50 @@
                                 Cursor="Hand"
                                 DockPanel.Dock="Right"
                                 Focusable="False"
+                                Foreground="{DynamicResource Color04B}"
                                 Tag="DeleteHistory"
                                 ToolTip="{DynamicResource searchFilter_history_remove}"
                                 Visibility="{Binding ShowHistoryPresentation}">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="Opacity" Value="0.22" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border
+                                                        x:Name="DeleteBd"
+                                                        Background="{TemplateBinding Background}"
+                                                        CornerRadius="13"
+                                                        SnapsToDevicePixels="True">
+                                                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter TargetName="DeleteBd" Property="Background" Value="#28808080" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter TargetName="DeleteBd" Property="Background" Value="#40808080" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
+                                                <Setter Property="Opacity" Value="0.78" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsMouseOver}" Value="True">
+                                                <Setter Property="Opacity" Value="0.78" />
+                                            </DataTrigger>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter Property="Opacity" Value="1.0" />
+                                            </Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
                                 <TextBlock
-                                    FontSize="16"
+                                    Margin="0 -1 0 0"
+                                    FontSize="15"
                                     Text="&#x00D7;" />
                             </Button>
                             <StackPanel
@@ -261,6 +304,7 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock
+                                    x:Name="HistoryPluginNameText"
                                     Grid.Column="0"
                                     MaxWidth="125"
                                     Margin="0 0 8 0"
@@ -285,13 +329,14 @@
                                     Grid.Column="2"
                                     MinWidth="20"
                                     VerticalAlignment="Center"
-                                    FontFamily="Consolas"
+                                    FontFamily="Cascadia Mono, Consolas"
                                     FontSize="{Binding Settings.ResultSubItemFontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                     Foreground="{DynamicResource HistoryCommandForeground}"
                                     Text="{Binding HistoryCommand}"
                                     TextTrimming="CharacterEllipsis"
                                     ToolTip="{Binding HistoryCommand}" />
                                 <TextBlock
+                                    x:Name="HistoryExecutedTimeText"
                                     Grid.Column="3"
                                     Margin="8 0 0 0"
                                     VerticalAlignment="Center"
@@ -311,6 +356,8 @@
                     <Setter TargetName="Bullet" Property="Style" Value="{DynamicResource ItemBulletSelectedStyle}" />
                     <Setter TargetName="Title" Property="Style" Value="{DynamicResource ItemTitleSelectedStyle}" />
                     <Setter TargetName="SubTitle" Property="Style" Value="{DynamicResource ItemSubTitleSelectedStyle}" />
+                    <Setter TargetName="HistoryPluginNameText" Property="Style" Value="{DynamicResource ItemSubTitleSelectedStyle}" />
+                    <Setter TargetName="HistoryExecutedTimeText" Property="Style" Value="{DynamicResource ItemSubTitleSelectedStyle}" />
                     <Setter TargetName="Hotkey" Property="Style" Value="{DynamicResource ItemHotkeySelectedStyle}" />
                     <Setter TargetName="HotkeyBG" Property="Style" Value="{DynamicResource ItemHotkeyBGSelectedStyle}" />
                     <Setter TargetName="GlyphIcon" Property="Style" Value="{DynamicResource ItemGlyphSelectedStyle}" />
@@ -351,6 +398,13 @@
                                 <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ItemSelectedBackgroundColor}" />
                                 <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource ItemSelectedBackgroundColor}" />
                             </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions>
+                                    <Condition Property="IsMouseOver" Value="True" />
+                                    <Condition Property="IsSelected" Value="False" />
+                                </MultiTrigger.Conditions>
+                                <Setter TargetName="Bd" Property="Background" Value="#12808080" />
+                            </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>

@@ -239,4 +239,147 @@ public class QueryFilterSyntaxTest
 
         Assert.That(snapshot.IsActive(QueryFilterId.CaseSensitive), Is.False);
     }
+
+    [Test]
+    public void AnalyzeQueryFilters_DetectsExecutableOnlyAndExplorerOnlyFilters()
+    {
+        var exeResult = QueryFilterSyntax.AnalyzeQueryFilters(
+            "chrome ext:exe",
+            out var hasExplorerExe,
+            out var isExeOnly,
+            out var strippedExe);
+
+        Assert.That(exeResult, Is.True);
+        Assert.That(hasExplorerExe, Is.True);
+        Assert.That(isExeOnly, Is.True);
+        Assert.That(strippedExe, Is.EqualTo("chrome"));
+
+        var pngResult = QueryFilterSyntax.AnalyzeQueryFilters(
+            "vacation file: ext:png",
+            out var hasExplorerPng,
+            out var isPngExeOnly,
+            out var strippedPng);
+
+        Assert.That(pngResult, Is.True);
+        Assert.That(hasExplorerPng, Is.True);
+        Assert.That(isPngExeOnly, Is.False);
+        Assert.That(strippedPng, Is.EqualTo("vacation"));
+
+        var plainResult = QueryFilterSyntax.AnalyzeQueryFilters(
+            "hello world",
+            out var hasPlain,
+            out _,
+            out _);
+
+        Assert.That(plainResult, Is.False);
+        Assert.That(hasPlain, Is.False);
+    }
+
+    [Test]
+    public void Parse_DoesNotTreatSizeComparisonAsPathScope()
+    {
+        var snapshot = QueryFilterSyntax.Parse(@"C:\Users\me\Downloads size:>10mb");
+
+        Assert.That(snapshot.IsActive(QueryFilterId.Path), Is.False);
+        Assert.That(snapshot.GetValue(QueryFilterId.Size), Is.EqualTo(">10mb"));
+    }
+
+    [Test]
+    public void ToggleSameSize_AfterRawPath_RemovesItInsteadOfDuplicating()
+    {
+        var result = QueryFilterSyntax.Apply(@"C:\Users\me\Downloads size:>10mb", QueryFilterId.Size, ">10mb", QueryFilterApplyMode.Toggle);
+
+        Assert.That(result, Is.EqualTo(@"C:\Users\me\Downloads"));
+    }
+
+    [Test]
+    public void Parse_KeepsPathScopeWhenBodyHasComparison()
+    {
+        var snapshot = QueryFilterSyntax.Parse(@"C:\Docs\>report size:>1mb");
+
+        Assert.That(snapshot.GetValue(QueryFilterId.Path), Is.EqualTo(@"C:\Docs"));
+        Assert.That(snapshot.GetValue(QueryFilterId.Size), Is.EqualTo(">1mb"));
+    }
+
+    [Test]
+    public void SetContent_WithPathScope_AppendsContentToken()
+    {
+        var result = QueryFilterSyntax.Apply(@"C:\Docs\>report", QueryFilterId.Content, "报价", QueryFilterApplyMode.Set);
+
+        Assert.That(result, Is.EqualTo(@"C:\Docs\>report content:报价"));
+    }
+
+    [Test]
+    public void SetContent_WithSpaces_QuotesValueAndParsesBack()
+    {
+        var result = QueryFilterSyntax.Apply("ext:docx", QueryFilterId.Content, "  季度 报价 ", QueryFilterApplyMode.Set);
+        var snapshot = QueryFilterSyntax.Parse(result);
+
+        Assert.That(result, Is.EqualTo("ext:docx content:\"季度 报价\""));
+        Assert.That(snapshot.IsActive(QueryFilterId.Content), Is.True);
+        Assert.That(snapshot.GetValue(QueryFilterId.Content), Is.EqualTo("季度 报价"));
+    }
+
+    [Test]
+    public void SetContent_ReplacesPreviousContent()
+    {
+        var result = QueryFilterSyntax.Apply("ext:md content:old", QueryFilterId.Content, "new", QueryFilterApplyMode.Set);
+
+        Assert.That(result, Is.EqualTo("ext:md content:new"));
+    }
+
+    [Test]
+    public void SetContent_WithoutPathOrExtension_LeavesQueryUnchanged()
+    {
+        var result = QueryFilterSyntax.Apply("report file:", QueryFilterId.Content, "报价", QueryFilterApplyMode.Set);
+
+        Assert.That(result, Is.EqualTo("report file:"));
+    }
+
+    [Test]
+    public void ClearPath_DropsContentWhenNoScopeRemains()
+    {
+        var result = QueryFilterSyntax.Apply(@"C:\Docs\>report content:报价", QueryFilterId.Path, string.Empty, QueryFilterApplyMode.Clear);
+
+        Assert.That(result, Is.EqualTo("report"));
+    }
+
+    [Test]
+    public void ClearPath_KeepsContentWhenExtensionStillScopes()
+    {
+        var result = QueryFilterSyntax.Apply(@"C:\Docs\>report ext:pdf content:报价", QueryFilterId.Path, string.Empty, QueryFilterApplyMode.Clear);
+
+        Assert.That(result, Is.EqualTo("report ext:pdf content:报价"));
+    }
+
+    [Test]
+    public void ClearExtension_DropsContentWhenNoScopeRemains()
+    {
+        var result = QueryFilterSyntax.Apply("report ext:pdf content:报价", QueryFilterId.Extension, string.Empty, QueryFilterApplyMode.Clear);
+
+        Assert.That(result, Is.EqualTo("report"));
+    }
+
+    [Test]
+    public void Parse_IgnoresEmptyContentToken()
+    {
+        var snapshot = QueryFilterSyntax.Parse("report content:");
+
+        Assert.That(snapshot.IsActive(QueryFilterId.Content), Is.False);
+    }
+
+    [Test]
+    public void AnalyzeQueryFilters_TreatsContentAsExplorerFilter()
+    {
+        var result = QueryFilterSyntax.AnalyzeQueryFilters(
+            "report ext:pdf content:报价",
+            out var hasExplorerFilters,
+            out var isExecutableOnly,
+            out var stripped);
+
+        Assert.That(result, Is.True);
+        Assert.That(hasExplorerFilters, Is.True);
+        Assert.That(isExecutableOnly, Is.False);
+        Assert.That(stripped, Is.EqualTo("report"));
+    }
 }

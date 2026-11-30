@@ -380,6 +380,32 @@ namespace Flow.Launcher.Plugin.SharedCommands
             return false;
         }
 
+        /// <summary>
+        /// Returns the index of the '>' that separates a recursive search scope from its body
+        /// (for example <c>C:\Docs\&gt;report</c>), or -1 when the query has no such scope.
+        /// A '>' that belongs to a filter value such as <c>size:&gt;10mb</c> is not a separator:
+        /// Windows paths cannot contain ':' after the drive designator, so a later ':' in the
+        /// candidate prefix means the '>' is part of the body.
+        /// </summary>
+        public static int IndexOfRecursiveScopeSeparator(this string query)
+        {
+            if (string.IsNullOrEmpty(query))
+                return -1;
+
+            var index = query.IndexOf('>');
+            if (index <= 0)
+                return -1;
+
+            var prefix = query[..index].Trim();
+            if (prefix.Contains('%'))
+                prefix = Environment.ExpandEnvironmentVariables(prefix);
+
+            if (!prefix.IsLocationPathString() || prefix.IndexOf(':', 2) >= 0)
+                return -1;
+
+            return index;
+        }
+
         ///<summary>
         /// Gets the previous level directory from a path string.
         /// Checks that previous level directory exists and returns it 

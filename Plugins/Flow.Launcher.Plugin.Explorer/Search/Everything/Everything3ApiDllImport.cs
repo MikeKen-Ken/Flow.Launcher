@@ -62,6 +62,17 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         [DllImport(Dll)]
         [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool Everything3_SetSearchMatchCase(IntPtr searchState, bool matchCase);
+
+        [DllImport(Dll)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static extern bool Everything3_SetSearchMatchWholeWords(IntPtr searchState, bool matchWholeWords);
+
+        [DllImport(Dll, CharSet = CharSet.Unicode)]
+        internal static extern ulong Everything3_GetFolderSizeFromFilenameW(IntPtr client, string filename);
+
+        [DllImport(Dll)]
+        [return: MarshalAs(UnmanagedType.Bool)]
         internal static extern bool Everything3_SetSearchHideResultOmissions(IntPtr searchState, bool hideResultOmissions);
 
         [DllImport(Dll)]

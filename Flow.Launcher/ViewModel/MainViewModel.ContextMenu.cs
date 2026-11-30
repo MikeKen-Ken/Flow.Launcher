@@ -85,6 +85,7 @@ public partial class MainViewModel
             ContextMenu.Clear();
             ContextMenu.SelectedItem = null;
             ContextMenu.AddResults(results, id);
+            NotifyUiStatusChanged();
         }
         catch (Exception exception)
         {
@@ -93,6 +94,7 @@ public partial class MainViewModel
             ResetContextMenuSession();
             ContextMenu.Clear();
             ContextMenu.SelectedItem = null;
+            NotifyUiStatusChanged();
             App.API.LogException(ClassName, "Unable to load context menu", exception);
         }
     }

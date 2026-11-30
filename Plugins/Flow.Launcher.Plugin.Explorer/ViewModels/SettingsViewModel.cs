@@ -6,6 +6,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Forms;
 using CommunityToolkit.Mvvm.Input;
@@ -28,16 +29,10 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
         public IReadOnlyList<EnumBindingModel<Settings.ContentIndexSearchEngineOption>> ContentIndexSearchEngines { get; set; }
         public IReadOnlyList<EnumBindingModel<Settings.PathEnumerationEngineOption>> PathEnumerationEngines { get; set; }
 
-        // Cache when initializing
-        private readonly bool InitialUsingEverything15;
-        private readonly string InitialEverything15InstanceName;
-
         public SettingsViewModel(PluginInitContext context, Settings settings)
         {
             Context = context;
             Settings = settings;
-            InitialUsingEverything15 = settings.EnableEverything15Support;
-            InitialEverything15InstanceName = settings.Everything15InstanceName;
             InitializeEngineSelection();
             InitializeActionKeywordModels();
         }
@@ -652,7 +647,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                 }
                 catch (IPCErrorException)
                 {
-                    return InitialUsingEverything15
+                    return Settings.EnableEverything15Support
                         ? Localize.flowlauncher_plugin_everything_15_sort_warning()
                         : Localize.flowlauncher_plugin_everything_is_not_running();
                 }
@@ -682,6 +677,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                     return;
 
                 Settings.EnableEverything15Support = value;
+                Settings.EverythingManagerInstance.ReloadApi();
 
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(FastSortWarningVisibility));
@@ -690,9 +686,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
             }
         }
 
-        public bool Everything15RestartRequired =>
-            Settings.EnableEverything15Support != InitialUsingEverything15 ||
-            (Settings.EnableEverything15Support && Settings.Everything15InstanceName != InitialEverything15InstanceName);
+        public bool Everything15RestartRequired => false;
 
         public string Everything15InstanceName
         {
@@ -708,12 +702,144 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
 
                 if (EnableEverything15Support)
                 {
+                    Settings.EverythingManagerInstance.ReloadApi();
                     OnPropertyChanged(nameof(FastSortWarningVisibility));
                     OnPropertyChanged(nameof(SortOptionWarningMessage));
                     OnPropertyChanged(nameof(Everything15RestartRequired));
                 }
 
                 OnPropertyChanged();
+            }
+        }
+
+        public string EverythingVersionDisplay
+        {
+            get
+            {
+                var path = Settings.EverythingUpdateServiceInstance.GetInstalledBinaryPath();
+                var version = EverythingUpdateService.GetInstalledVersion(path);
+                return string.IsNullOrEmpty(version)
+                    ? Localize.flowlauncher_plugin_everything_not_found()
+                    : version;
+            }
+        }
+
+        private string _everythingUpdateStatusMessage = string.Empty;
+
+        public string EverythingUpdateStatusMessage
+        {
+            get => _everythingUpdateStatusMessage;
+            set
+            {
+                if (_everythingUpdateStatusMessage == value) return;
+                _everythingUpdateStatusMessage = value;
+                OnPropertyChanged();
+            }
+        }
+
+        private bool _isEverythingUpdateBusy;
+
+        public bool IsEverythingUpdateBusy
+        {
+            get => _isEverythingUpdateBusy;
+            set
+            {
+                if (_isEverythingUpdateBusy == value) return;
+                _isEverythingUpdateBusy = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsEverythingUpdateIdle));
+            }
+        }
+
+        public bool IsEverythingUpdateIdle => !IsEverythingUpdateBusy;
+
+        public bool AutoCheckEverythingUpdates
+        {
+            get => Settings.AutoCheckEverythingUpdates;
+            set
+            {
+                if (Settings.AutoCheckEverythingUpdates == value) return;
+                Settings.AutoCheckEverythingUpdates = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public bool AutoUpgradeEverything
+        {
+            get => Settings.AutoUpgradeEverything;
+            set
+            {
+                if (Settings.AutoUpgradeEverything == value) return;
+                Settings.AutoUpgradeEverything = value;
+                OnPropertyChanged();
+            }
+        }
+
+        public IReadOnlyList<int> EverythingUpdateIntervalOptions { get; } = [6, 12, 24, 72, 168];
+
+        public int EverythingUpdateCheckIntervalHours
+        {
+            get => Settings.EverythingUpdateCheckIntervalHours;
+            set
+            {
+                var clamped = Math.Clamp(value, 1, 720);
+                if (Settings.EverythingUpdateCheckIntervalHours == clamped) return;
+                Settings.EverythingUpdateCheckIntervalHours = clamped;
+                OnPropertyChanged();
+            }
+        }
+
+        [RelayCommand]
+        private async Task CheckEverythingUpdateAsync()
+        {
+            if (IsEverythingUpdateBusy) return;
+            IsEverythingUpdateBusy = true;
+            EverythingUpdateStatusMessage = Localize.flowlauncher_plugin_everything_checking_updates();
+            try
+            {
+                var result = await Settings.EverythingUpdateServiceInstance.CheckForUpdateAsync();
+                OnPropertyChanged(nameof(EverythingVersionDisplay));
+                if (!result.IsSuccess)
+                {
+                    EverythingUpdateStatusMessage = result.ErrorMessage;
+                }
+                else if (result.IsUpdateAvailable)
+                {
+                    EverythingUpdateStatusMessage = Localize.flowlauncher_plugin_everything_update_available(result.AvailableVersion);
+                }
+                else
+                {
+                    EverythingUpdateStatusMessage = Localize.flowlauncher_plugin_everything_up_to_date(result.InstalledVersion);
+                }
+            }
+            finally
+            {
+                IsEverythingUpdateBusy = false;
+            }
+        }
+
+        [RelayCommand]
+        private async Task UpgradeEverythingAsync()
+        {
+            if (IsEverythingUpdateBusy) return;
+            IsEverythingUpdateBusy = true;
+            EverythingUpdateStatusMessage = Localize.flowlauncher_plugin_everything_upgrading();
+            try
+            {
+                var result = await Settings.EverythingUpdateServiceInstance.UpgradeAsync();
+                OnPropertyChanged(nameof(EverythingInstalledPath));
+                OnPropertyChanged(nameof(EverythingVersionDisplay));
+                OnPropertyChanged(nameof(EnableEverything15Support));
+                OnPropertyChanged(nameof(FastSortWarningVisibility));
+                OnPropertyChanged(nameof(SortOptionWarningMessage));
+
+                EverythingUpdateStatusMessage = result.Success
+                    ? Localize.flowlauncher_plugin_everything_upgrade_success(result.InstalledVersion)
+                    : result.ErrorMessage;
+            }
+            finally
+            {
+                IsEverythingUpdateBusy = false;
             }
         }
 

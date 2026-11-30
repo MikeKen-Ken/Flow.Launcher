@@ -42,11 +42,13 @@ namespace Flow.Launcher.ViewModel
         private static readonly string ClassName = nameof(MainViewModel);
 
         private Query _lastQuery;
+        private string _lastRouteKey;
         private bool _previousIsHomeQuery;
         private readonly ConcurrentDictionary<Guid, Query> _progressQueryDict = new(); // Used for QueryResultAsync
         private Query _updateQuery; // Used for ResultsUpdated
         private string _queryTextBeforeLeaveResults;
         private string _ignoredQueryText; // Used to ignore query text change when switching between context menu and query results
+        private bool _preserveQueryTextInHistory;
 
         private ResultsQuerySelection _selectionBeforeContextMenu;
 
@@ -122,6 +124,10 @@ namespace Flow.Launcher.ViewModel
                         break;
                     case nameof(Settings.PreviewHotkey):
                         OnPropertyChanged(nameof(PreviewHotkey));
+                        OnPropertyChanged(nameof(FooterHintText));
+                        break;
+                    case nameof(Settings.Language):
+                        NotifyUiStatusChanged();
                         break;
                     case nameof(Settings.AutoCompleteHotkey):
                         OnPropertyChanged(nameof(AutoCompleteHotkey));
@@ -201,6 +207,14 @@ namespace Flow.Launcher.ViewModel
 
             Results.PropertyChanged += OnResultsPropertyChanged;
             History.PropertyChanged += OnHistoryPropertyChanged;
+            ContextMenu.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(ResultsViewModel.Visibility))
+                    NotifyUiStatusChanged();
+            };
+            Results.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
+            History.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
+            ContextMenu.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
 
             RegisterViewUpdate();
             _ = RegisterClockAndDateUpdateAsync();
@@ -230,11 +244,15 @@ namespace Flow.Launcher.ViewModel
             {
                 var queue = new Dictionary<string, ResultsForUpdate>();
                 var channelReader = resultUpdateChannel.Reader;
+                long lastFlush = 0;
 
                 // it is not supposed to be false because it won't be complete
                 while (await channelReader.WaitToReadAsync())
                 {
-                    await Task.Delay(20);
+                    var sinceLastFlush = lastFlush == 0
+                        ? TimeSpan.MaxValue
+                        : System.Diagnostics.Stopwatch.GetElapsedTime(lastFlush);
+                    await Task.Delay(ResultBatchWindow.DelayAfter(sinceLastFlush));
                     while (channelReader.TryRead(out var item))
                     {
                         if (!item.Token.IsCancellationRequested)
@@ -242,8 +260,10 @@ namespace Flow.Launcher.ViewModel
                             // Indicate if to clear existing results so to show only ones from plugins with action keywords
                             var query = item.Query;
                             var currentIsHomeQuery = query.IsHomeQuery;
-                            var shouldClearExistingResults = ShouldClearExistingResultsForQuery(query, currentIsHomeQuery);
+                            var shouldClearExistingResults = ShouldClearExistingResultsForQuery(query, currentIsHomeQuery, item.RouteKey);
                             _lastQuery = item.Query;
+                            if (item.RouteKey is not null)
+                                _lastRouteKey = item.RouteKey;
                             _previousIsHomeQuery = currentIsHomeQuery;
 
                             // If the queue already has the item, we need to pass the shouldClearExistingResults flag
@@ -262,6 +282,7 @@ namespace Flow.Launcher.ViewModel
 
                     UpdateResultView(queue.Values);
                     queue.Clear();
+                    lastFlush = System.Diagnostics.Stopwatch.GetTimestamp();
                 }
 
                 if (!_disposed)
@@ -352,7 +373,23 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         private void ToggleHistorySearch()
         {
-            SelectedResults = HistorySelected() ? Results : History;
+            if (HistorySelected())
+            {
+                SelectResults(Results, preserveQueryText: _preserveQueryTextInHistory || !string.IsNullOrEmpty(QueryText));
+                return;
+            }
+
+            SelectResults(History, preserveQueryText: true);
+            if (History.Results.Count > 0)
+            {
+                History.SelectedIndex = 0;
+                History.SelectedItem = History.Results[0];
+            }
+            else
+            {
+                History.SelectedItem = null;
+                PreviewSelectedItem = null;
+            }
         }
 
         [RelayCommand]
@@ -861,9 +898,14 @@ namespace Flow.Launcher.ViewModel
             get => _queryText;
             set
             {
+                if (_queryText != value)
+                {
+                    _hasCompletedQueryForCurrentText = false;
+                }
                 _queryText = value;
                 QueryFilters?.SyncFromQuery(value);
                 OnPropertyChanged();
+                NotifyUiStatusChanged();
             }
         }
 
@@ -986,58 +1028,74 @@ namespace Flow.Launcher.ViewModel
         private ResultsViewModel SelectedResults
         {
             get => _selectedResults;
-            set
+            set => SelectResults(value);
+        }
+
+        private void SelectResults(ResultsViewModel value, bool? preserveQueryText = null)
+        {
+            var isReturningFromQueryResults = QueryResultsSelected();
+            var isReturningFromContextMenu = ContextMenuSelected();
+            var isReturningFromHistory = HistorySelected();
+            var shouldPreserveQueryText = value == History
+                ? preserveQueryText ?? false
+                : value == Results && isReturningFromHistory && (preserveQueryText ?? _preserveQueryTextInHistory);
+
+            if (_selectedResults != value)
+                ResetContextMenuSession();
+            _selectedResults = value;
+            if (QueryResultsSelected())
             {
-                var isReturningFromQueryResults = QueryResultsSelected();
-                var isReturningFromContextMenu = ContextMenuSelected();
-                var isReturningFromHistory = HistorySelected();
-                if (_selectedResults != value)
-                    ResetContextMenuSession();
-                _selectedResults = value;
-                if (QueryResultsSelected())
+                _preserveQueryTextInHistory = false;
+                Results.Visibility = Visibility.Visible;
+                ContextMenu.Visibility = Visibility.Collapsed;
+                History.Visibility = Visibility.Collapsed;
+
+                // QueryText setter (used in ChangeQueryText) runs the query again, resetting the selected
+                // result from the one that was selected before going into the context menu to the first result.
+                // The code below correctly restores QueryText and puts the text caret at the end without
+                // running the query again when returning from the context menu.
+                if (isReturningFromContextMenu)
                 {
-                    Results.Visibility = Visibility.Visible;
-                    ContextMenu.Visibility = Visibility.Collapsed;
-                    History.Visibility = Visibility.Collapsed;
-
-                    // QueryText setter (used in ChangeQueryText) runs the query again, resetting the selected
-                    // result from the one that was selected before going into the context menu to the first result.
-                    // The code below correctly restores QueryText and puts the text caret at the end without
-                    // running the query again when returning from the context menu.
-                    if (isReturningFromContextMenu)
-                    {
-                        _queryText = _queryTextBeforeLeaveResults;
-                        // When executing OnPropertyChanged, QueryTextBox_TextChanged1 and Query will be called
-                        // So we need to ignore it so that we will not call Query again
-                        _ignoredQueryText = _queryText;
-                        OnPropertyChanged(nameof(QueryText));
-                        QueryTextCursorMovedToEnd = true;
-                    }
-                    else
-                    {
-                        ChangeQueryText(_queryTextBeforeLeaveResults);
-                    }
-
-                    // If we are returning from history and we have not set select item yet,
-                    // we need to clear the preview selected item
-                    if (isReturningFromHistory && _selectedItemFromQueryResults.HasValue && (!_selectedItemFromQueryResults.Value))
-                    {
-                        PreviewSelectedItem = null;
-                    }
+                    _queryText = _queryTextBeforeLeaveResults;
+                    // When executing OnPropertyChanged, QueryTextBox_TextChanged1 and Query will be called
+                    // So we need to ignore it so that we will not call Query again
+                    _ignoredQueryText = _queryText;
+                    OnPropertyChanged(nameof(QueryText));
+                    QueryTextCursorMovedToEnd = true;
+                }
+                else if (shouldPreserveQueryText)
+                {
+                    Query(false);
                 }
                 else
                 {
-                    Results.Visibility = Visibility.Collapsed;
-                    if (HistorySelected())
-                    {
-                        ContextMenu.Visibility = Visibility.Collapsed;
-                        History.Visibility = Visibility.Visible;
-                    }
-                    else
-                    {
-                        ContextMenu.Visibility = Visibility.Visible;
-                        History.Visibility = Visibility.Collapsed;
-                    }
+                    ChangeQueryText(_queryTextBeforeLeaveResults);
+                }
+
+                // If we are returning from history and we have not set select item yet,
+                // we need to clear the preview selected item
+                if (isReturningFromHistory && _selectedItemFromQueryResults.HasValue && (!_selectedItemFromQueryResults.Value))
+                {
+                    PreviewSelectedItem = null;
+                }
+            }
+            else
+            {
+                _preserveQueryTextInHistory = HistorySelected() && shouldPreserveQueryText;
+                Results.Visibility = Visibility.Collapsed;
+                if (HistorySelected())
+                {
+                    ContextMenu.Visibility = Visibility.Collapsed;
+                    History.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    ContextMenu.Visibility = Visibility.Visible;
+                    History.Visibility = Visibility.Collapsed;
+                }
+
+                if (!shouldPreserveQueryText)
+                {
                     if (isReturningFromQueryResults)
                     {
                         _queryTextBeforeLeaveResults = QueryText;
@@ -1048,24 +1106,25 @@ namespace Flow.Launcher.ViewModel
                     // so we need manually call Query()
                     // http://stackoverflow.com/posts/25895769/revisions
                     QueryText = string.Empty;
-
-                    // When we are changing query because selected results are changed to history or context menu,
-                    // we should not delay the query
-                    Query(false);
-
-                    if (HistorySelected())
-                    {
-                        // If we are returning from query results and we have not set select item yet,
-                        // we need to clear the preview selected item
-                        if (isReturningFromQueryResults && _selectedItemFromQueryResults.HasValue && _selectedItemFromQueryResults.Value)
-                        {
-                            PreviewSelectedItem = null;
-                        }
-                    }
                 }
 
-                QueryFilters?.SyncHistorySearch(HistorySelected());
+                // When we are changing query because selected results are changed to history or context menu,
+                // we should not delay the query
+                Query(false);
+
+                if (HistorySelected())
+                {
+                    // If we are returning from query results and we have not set select item yet,
+                    // we need to clear the preview selected item
+                    if (isReturningFromQueryResults && _selectedItemFromQueryResults.HasValue && _selectedItemFromQueryResults.Value)
+                    {
+                        PreviewSelectedItem = null;
+                    }
+                }
             }
+
+            QueryFilters?.SyncHistorySearch(HistorySelected());
+            NotifyUiStatusChanged();
         }
 
         public Visibility ShowCustomizedPreview
@@ -1097,6 +1156,7 @@ namespace Flow.Launcher.ViewModel
             {
                 _placeholderText = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(EffectivePlaceholderText));
             }
         }
 
@@ -1198,6 +1258,9 @@ namespace Flow.Launcher.ViewModel
                     }
 
                     break;
+                case nameof(Results.Visibility):
+                    NotifyUiStatusChanged();
+                    break;
             }
         }
 
@@ -1218,6 +1281,9 @@ namespace Flow.Launcher.ViewModel
                             $"Error updating preview on history selection: {e}");
                     }
 
+                    break;
+                case nameof(History.Visibility):
+                    NotifyUiStatusChanged();
                     break;
             }
         }
@@ -1494,6 +1560,8 @@ namespace Flow.Launcher.ViewModel
             {
                 History.AddResults(results, id);
             }
+
+            NotifyUiStatusChanged();
         }
 
         private List<Result> GetHistoryItems(
@@ -1609,6 +1677,10 @@ namespace Flow.Launcher.ViewModel
 
             // Create a Guid for this update session so that we can filter out in progress checking
             var updateGuid = Guid.NewGuid();
+            Query programFilterQuery = null;
+            string routeKey = null;
+            const string explorerPluginId = "572be03c74c642baae319fc283e561a8";
+            const string programPluginId = "791FC278BA414111B8D1886DFE447410";
 
             try
             {
@@ -1633,6 +1705,7 @@ namespace Flow.Launcher.ViewModel
                 query.IsReQuery = isReQuery;
 
                 ICollection<PluginPair> plugins = Array.Empty<PluginPair>();
+
                 if (currentIsHomeQuery)
                 {
                     if (Settings.ShowHomePage)
@@ -1648,17 +1721,71 @@ namespace Flow.Launcher.ViewModel
                 {
                     plugins = PluginManager.ValidPluginsForQuery(query, currentIsDialogJump);
 
+                    if (!currentIsDialogJump &&
+                        string.IsNullOrEmpty(query.ActionKeyword) &&
+                        QueryFilterSyntax.AnalyzeQueryFilters(
+                            query.TrimmedQuery,
+                            out var hasExplorerFilters,
+                            out var isExecutableOnlyExtensionFilter,
+                            out var strippedQuery) &&
+                        hasExplorerFilters)
+                    {
+                        var explorerPlugin = plugins.FirstOrDefault(p =>
+                            string.Equals(p.Metadata.ID, explorerPluginId, StringComparison.OrdinalIgnoreCase) &&
+                            !p.Metadata.Disabled);
+
+                        if (explorerPlugin is not null)
+                        {
+                            if (isExecutableOnlyExtensionFilter && !string.IsNullOrWhiteSpace(strippedQuery))
+                            {
+                                var programPlugin = plugins.FirstOrDefault(p =>
+                                    string.Equals(p.Metadata.ID, programPluginId, StringComparison.OrdinalIgnoreCase) &&
+                                    !p.Metadata.Disabled);
+
+                                if (programPlugin is not null)
+                                {
+                                    programFilterQuery = QueryBuilder.Build(
+                                        strippedQuery,
+                                        strippedQuery.Trim(),
+                                        new Dictionary<string, List<PluginPair>>());
+                                    programFilterQuery.IsReQuery = query.IsReQuery;
+                                    plugins = [explorerPlugin, programPlugin];
+                                }
+                                else
+                                {
+                                    plugins = [explorerPlugin];
+                                }
+                            }
+                            else
+                            {
+                                plugins = [explorerPlugin];
+                            }
+                        }
+                    }
+
+                    routeKey = ResultClearPolicy.RouteOf(plugins);
+
                     if (plugins.Count == 1)
                     {
-                        PluginIconPath = plugins.Single().Metadata.IcoPath;
-                        PluginIconSource = await App.API.LoadImageAsync(PluginIconPath);
+                        var iconPath = plugins.Single().Metadata.IcoPath;
+                        PluginIconPath = iconPath;
                         SearchIconVisibility = Visibility.Hidden;
+                        _ = LoadPluginIconAsync(iconPath, currentCancellationToken);
                     }
                     else
                     {
                         PluginIconPath = null;
                         PluginIconSource = null;
                         SearchIconVisibility = Visibility.Visible;
+                    }
+                }
+
+                async Task LoadPluginIconAsync(string iconPath, CancellationToken token)
+                {
+                    var icon = await App.API.LoadImageAsync(iconPath);
+                    if (!token.IsCancellationRequested && PluginIconPath == iconPath)
+                    {
+                        PluginIconSource = icon;
                     }
                 }
 
@@ -1712,6 +1839,9 @@ namespace Flow.Launcher.ViewModel
                 }
                 else
                 {
+                    _isQueryInFlight = true;
+                    _hasCompletedQueryForCurrentText = false;
+                    NotifyUiStatusChanged();
                     tasks = plugins.Select(plugin => plugin.Metadata.Disabled switch
                     {
                         false => QueryTaskAsync(plugin, currentCancellationToken),
@@ -1739,12 +1869,26 @@ namespace Flow.Launcher.ViewModel
                 {
                     // update to hidden if this is still the current query
                     ProgressBarVisibility = Visibility.Hidden;
+                    _isQueryInFlight = false;
+                    if (!currentIsHomeQuery && Results.Results.Count == 0)
+                    {
+                        await Task.Delay(50, currentCancellationToken);
+                    }
+                    if (!currentCancellationToken.IsCancellationRequested)
+                    {
+                        _hasCompletedQueryForCurrentText = !currentIsHomeQuery;
+                        NotifyUiStatusChanged();
+                    }
                 }
             }
             finally
             {
                 // this ensures the query is removed from the progress tracking dictionary when this query is canceled or completes
                 _progressQueryDict.Remove(updateGuid, out _);
+                if (_progressQueryDict.IsEmpty)
+                {
+                    _isQueryInFlight = false;
+                }
             }
 
             // Local function
@@ -1779,14 +1923,20 @@ namespace Flow.Launcher.ViewModel
                 }
 
                 // Since it is wrapped within a ThreadPool Thread, the synchronous context is null
-                // Task.Yield will force it to run in ThreadPool
+                // Task.Yield will force it to run in ThreadPool, so a plugin whose query starts with
+                // synchronous work (e.g. Everything IPC) cannot block the other plugins from starting.
                 await Task.Yield();
 
+                var pluginQuery = programFilterQuery is not null &&
+                    string.Equals(plugin.Metadata.ID, programPluginId, StringComparison.OrdinalIgnoreCase)
+                    ? programFilterQuery
+                    : query;
+
                 IReadOnlyList<Result> results = currentIsDialogJump ?
-                    await PluginManager.QueryDialogJumpForPluginAsync(plugin, query, token) :
+                    await PluginManager.QueryDialogJumpForPluginAsync(plugin, pluginQuery, token) :
                         currentIsHomeQuery ?
-                            await PluginManager.QueryHomeForPluginAsync(plugin, query, token) :
-                            await PluginManager.QueryForPluginAsync(plugin, query, token);
+                            await PluginManager.QueryHomeForPluginAsync(plugin, pluginQuery, token) :
+                            await PluginManager.QueryForPluginAsync(plugin, pluginQuery, token);
 
                 if (token.IsCancellationRequested) return;
 
@@ -1814,7 +1964,7 @@ namespace Flow.Launcher.ViewModel
                 App.API.LogDebug(ClassName, $"Update results for plugin <{plugin.Metadata.Name}>");
 
                 if (!_resultsUpdateChannelWriter.TryWrite(new ResultsForUpdate(resultsCopy, plugin.Metadata, query,
-                    token, reSelect)))
+                    token, reSelect, RouteKey: routeKey)))
                 {
                     App.API.LogError(ClassName, "Unable to add item to Result Update Queue");
                 }
@@ -1932,23 +2082,24 @@ namespace Flow.Launcher.ViewModel
         /// <param name="query">The current query.</param>
         /// <param name="currentIsHomeQuery">A flag indicating if the current query is a home query.</param>
         /// <returns>True if the existing results should be cleared, false otherwise.</returns>
-        private bool ShouldClearExistingResultsForQuery(Query query, bool currentIsHomeQuery)
+        private bool ShouldClearExistingResultsForQuery(Query query, bool currentIsHomeQuery, string routeKey)
         {
-            // If previous or current results are from home query, we need to clear them
-            if (_previousIsHomeQuery || currentIsHomeQuery)
+            // Home query, action keyword and plugin route changes all mean that some old results
+            // would never be replaced by a new batch, so they have to be cleared.
+            var shouldClear = ResultClearPolicy.ShouldClear(
+                _previousIsHomeQuery,
+                currentIsHomeQuery,
+                _lastQuery?.ActionKeyword,
+                query?.ActionKeyword,
+                _lastRouteKey,
+                routeKey);
+
+            if (shouldClear)
             {
                 App.API.LogDebug(ClassName, $"Existing results should be cleared for query");
-                return true;
             }
 
-            // If the last and current query are not home query type, we need to check the action keyword
-            if (_lastQuery?.ActionKeyword != query?.ActionKeyword)
-            {
-                App.API.LogDebug(ClassName, $"Existing results should be cleared for query");
-                return true;
-            }
-
-            return false;
+            return shouldClear;
         }
 
         /// <summary>

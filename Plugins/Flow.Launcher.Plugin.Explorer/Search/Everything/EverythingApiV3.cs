@@ -149,6 +149,37 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
         }
 
+        public bool TryGetFolderSize(string folderPath, out ulong size)
+        {
+            size = 0;
+            if (string.IsNullOrEmpty(folderPath))
+                return false;
+
+            if (!_semaphore.Wait(TimeSpan.FromMilliseconds(50)))
+                return false;
+
+            try
+            {
+                if (!EverythingClientConnected())
+                    return false;
+
+                var result = Everything3ApiDllImport.Everything3_GetFolderSizeFromFilenameW(_client, folderPath);
+                if (result == ulong.MaxValue)
+                    return false;
+
+                size = result;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
+        }
+
         public bool IsFastSortOption(EverythingSortOption sortOption)
         {
             if (!_semaphore.Wait(TimeSpan.FromSeconds(1)))
@@ -205,6 +236,16 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                     Everything3ApiDllImport.Everything3_SetSearchRegex(searchState, option.UseRegex));
                 CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchMatchPath),
                     Everything3ApiDllImport.Everything3_SetSearchMatchPath(searchState, option.IsFullPathSearch));
+                if (option.MatchCase)
+                {
+                    CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchMatchCase),
+                        Everything3ApiDllImport.Everything3_SetSearchMatchCase(searchState, true));
+                }
+                if (option.MatchWholeWord)
+                {
+                    CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchMatchWholeWords),
+                        Everything3ApiDllImport.Everything3_SetSearchMatchWholeWords(searchState, true));
+                }
                 CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchTextW),
                     Everything3ApiDllImport.Everything3_SetSearchTextW(searchState, query.SearchText));
                 CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchHideResultOmissions),

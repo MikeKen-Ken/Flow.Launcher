@@ -66,14 +66,14 @@ internal static class QueryFilterPathValue
         }
 
         var text = queryText.TrimStart();
-        var index = text.IndexOf('>');
+        var index = text.IndexOfRecursiveScopeSeparator();
         if (index <= 0)
         {
             return false;
         }
 
         var rawPath = text[..index].TrimEnd();
-        if (!rawPath.IsLocationPathString() || !TryNormalize(rawPath, out path))
+        if (!TryNormalize(rawPath, out path))
         {
             return false;
         }
