@@ -8,7 +8,7 @@ using Flow.Launcher.Plugin;
 
 namespace Flow.Launcher.SearchFilters;
 
-public class QueryFilterBarViewModel : BaseModel
+public class QueryFilterBarViewModel : BaseModel, IDisposable
 {
     private readonly Settings _settings;
     private readonly Func<string> _getQuery;
@@ -35,8 +35,10 @@ public class QueryFilterBarViewModel : BaseModel
         HistorySearch = new QueryFilterHistorySearchState();
         BarItems = BuildBarItems(filters, QuickExtensions, HistorySearch, Menu);
 
-        _settings.PropertyChanged += OnSettingsChanged;
+        _settings.PropertyChanged += HandleSettingsChanged;
     }
+
+    private bool _disposed;
 
     public ObservableCollection<QueryFilterItemViewModel> Filters { get; }
 
@@ -174,7 +176,7 @@ public class QueryFilterBarViewModel : BaseModel
         }
     }
 
-    private void OnSettingsChanged(object sender, PropertyChangedEventArgs e)
+    private void HandleSettingsChanged(object sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(Settings.ShowSearchFilterBar))
         {
@@ -215,6 +217,18 @@ public class QueryFilterBarViewModel : BaseModel
         }
 
         return new QueryFilterItemViewModel(this, id, glyph, presets);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        if (_settings != null)
+        {
+            _settings.PropertyChanged -= HandleSettingsChanged;
+        }
     }
 }
 

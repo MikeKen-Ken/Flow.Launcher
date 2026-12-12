@@ -64,23 +64,18 @@ namespace Flow.Launcher.Core.Plugin
         /// <summary>
         /// Matches an action keyword without requiring the same letter case.
         /// The returned keyword is the registered spelling, so later exact comparisons still succeed.
-        /// An exact registered keyword that belongs only to disabled plugins stays unmatched.
+        /// An exact registered keyword that belongs only to disabled plugins falls through to case-insensitive matching.
         /// </summary>
         private static bool TryGetActionKeyword(
             Dictionary<string, List<PluginPair>> nonGlobalPlugins,
             string possibleActionKeyword,
             out string actionKeyword)
         {
-            if (nonGlobalPlugins.TryGetValue(possibleActionKeyword, out var exactPairs))
+            if (nonGlobalPlugins.TryGetValue(possibleActionKeyword, out var exactPairs) &&
+                HasAnyEnabledPlugin(exactPairs))
             {
-                if (HasAnyEnabledPlugin(exactPairs))
-                {
-                    actionKeyword = possibleActionKeyword;
-                    return true;
-                }
-
-                actionKeyword = string.Empty;
-                return false;
+                actionKeyword = possibleActionKeyword;
+                return true;
             }
 
             foreach (var pair in nonGlobalPlugins)

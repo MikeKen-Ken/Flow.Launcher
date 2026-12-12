@@ -75,6 +75,13 @@ namespace Flow.Launcher.Plugin.Sys
                 IcoPath = "Images\\theme_selector.png",
                 Glyph = new GlyphInfo("/Resources/#Segoe Fluent Icons", "\ue790"),
                 Score = score,
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "sys.theme-select",
+                    Label = Localize.flowlauncher_plugin_sys_theme_selector_cmd(),
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = c =>
                 {
                     if (Main.Context.API.SetCurrentTheme(theme))

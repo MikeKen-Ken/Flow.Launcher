@@ -181,13 +181,19 @@ public class LastOpenedHistoryResult : Result
 
     /// <summary>
     /// Compares this stored entry with a result that is about to be recorded.
-    /// Context-menu actions stay separate from opening the same result.
+    /// Context-menu actions and elevated shortcut runs stay separate from opening the same result.
     /// </summary>
-    internal bool Matches(Result r, bool incomingFromContextMenu)
+    internal bool Matches(Result r, bool incomingFromContextMenu, bool incomingRunAsAdministrator = false)
     {
         var actionId = r.HistoryAction?.Id ?? string.Empty;
         var storedActionId = Provenance?.ActionId ?? string.Empty;
         var storedFromContextMenu = Provenance?.FromContextMenu == true;
+        var storedRunAsAdministrator = Provenance?.RunAsAdministrator == true;
+
+        if (incomingRunAsAdministrator != storedRunAsAdministrator)
+        {
+            return false;
+        }
 
         if (incomingFromContextMenu || storedFromContextMenu)
         {

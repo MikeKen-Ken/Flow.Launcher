@@ -84,7 +84,10 @@ namespace Flow.Launcher.Plugin
             {
                 _pluginDirectory = value;
                 ExecuteFilePath = Path.Combine(value, ExecuteFileName);
-                IcoPath = Path.Combine(value, IcoPath);
+                if (!string.IsNullOrEmpty(IcoPath) && !string.IsNullOrEmpty(value))
+                {
+                    IcoPath = Path.Combine(value, IcoPath);
+                }
             }
         }
 

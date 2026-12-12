@@ -27,6 +27,7 @@ namespace Flow.Launcher.Infrastructure
             string Translation,
             TranslationMapping Map);
 
+        private const int MaxCacheSize = 16384;
         private readonly Lock _configurationLock = new();
         private readonly Settings _settings;
         private PinyinConfiguration _configuration;
@@ -238,6 +239,11 @@ namespace Flow.Launcher.Infrastructure
                     if (_configuration.Revision != configuration.Revision)
                     {
                         continue;
+                    }
+
+                    if (_pinyinCache.Count >= MaxCacheSize && !_pinyinCache.ContainsKey(content))
+                    {
+                        _pinyinCache.Clear();
                     }
 
                     _pinyinCache[content] = new CachedTranslation(configuration.Revision, result.translation, result.map);

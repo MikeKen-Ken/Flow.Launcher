@@ -5,8 +5,8 @@ namespace Flow.Launcher.Core
 {
     /// <summary>
     /// GitHub release assets redirect to S3 / release-assets hosts that are often
-    /// unreachable without a working proxy. Public prefix mirrors are tried only
-    /// after the original GitHub URL fails.
+    /// unreachable without a working proxy. Public prefix mirrors are tried first
+    /// for eligible release URLs before falling back to the original GitHub URL.
     /// </summary>
     internal static class GitHubReleaseMirrors
     {

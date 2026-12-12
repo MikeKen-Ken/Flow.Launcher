@@ -38,27 +38,7 @@ namespace Flow.Launcher.Plugin.SharedCommands
 
             try
             {
-                DirectoryInfo[] dirs = dir.GetDirectories();
-                // If the destination directory doesn't exist, create it.
-                if (!Directory.Exists(targetPath))
-                {
-                    Directory.CreateDirectory(targetPath);
-                }
-
-                // Get the files in the directory and copy them to the new location.
-                FileInfo[] files = dir.GetFiles();
-                foreach (FileInfo file in files)
-                {
-                    string temppath = Path.Combine(targetPath, file.Name);
-                    file.CopyTo(temppath, false);
-                }
-
-                // Recursively copy subdirectories by calling itself on each subdirectory until there are no more to copy
-                foreach (DirectoryInfo subdir in dirs)
-                {
-                    string temppath = Path.Combine(targetPath, subdir.Name);
-                    CopyAll(subdir.FullName, temppath, messageBoxExShow);
-                }
+                CopyDirectoryRecursive(sourcePath, targetPath);
             }
             catch (Exception)
             {
@@ -68,9 +48,43 @@ namespace Flow.Launcher.Plugin.SharedCommands
                 messageBoxExShow ??= MessageBox.Show;
                 messageBoxExShow(string.Format("Copying path {0} has failed, it will now be deleted for consistency", targetPath));
                 RemoveFolderIfExists(targetPath, messageBoxExShow);
+                throw;
 #endif
             }
+        }
 
+        private static void CopyDirectoryRecursive(string sourcePath, string targetPath)
+        {
+            DirectoryInfo dir = new DirectoryInfo(sourcePath);
+
+            if (!dir.Exists)
+            {
+                throw new DirectoryNotFoundException(
+                    "Source directory does not exist or could not be found: "
+                    + sourcePath);
+            }
+
+            DirectoryInfo[] dirs = dir.GetDirectories();
+            // If the destination directory doesn't exist, create it.
+            if (!Directory.Exists(targetPath))
+            {
+                Directory.CreateDirectory(targetPath);
+            }
+
+            // Get the files in the directory and copy them to the new location.
+            FileInfo[] files = dir.GetFiles();
+            foreach (FileInfo file in files)
+            {
+                string temppath = Path.Combine(targetPath, file.Name);
+                file.CopyTo(temppath, false);
+            }
+
+            // Recursively copy subdirectories by calling itself on each subdirectory until there are no more to copy
+            foreach (DirectoryInfo subdir in dirs)
+            {
+                string temppath = Path.Combine(targetPath, subdir.Name);
+                CopyDirectoryRecursive(subdir.FullName, temppath);
+            }
         }
 
         /// <summary>
@@ -291,7 +305,9 @@ namespace Flow.Launcher.Plugin.SharedCommands
             try
             {
                 if (LocationExists(fileOrFolderPath) || FileExists(fileOrFolderPath))
-                    Process.Start(psi);
+                {
+                    using var _ = Process.Start(psi);
+                }
             }
             catch (Exception)
             {
@@ -323,7 +339,9 @@ namespace Flow.Launcher.Plugin.SharedCommands
             try
             {
                 if (FileExists(filePath))
-                    Process.Start(psi);
+                {
+                    using var _ = Process.Start(psi);
+                }
             }
             catch (Exception)
             {

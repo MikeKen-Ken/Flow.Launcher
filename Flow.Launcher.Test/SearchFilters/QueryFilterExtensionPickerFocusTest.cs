@@ -51,5 +51,7 @@ public class QueryFilterExtensionPickerFocusTest
         }
     }
 
+#pragma warning disable VSTHRD001
     private static void Pump() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
+#pragma warning restore VSTHRD001
 }

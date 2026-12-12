@@ -4,5 +4,6 @@
     <AccelerateBuildsInVisualStudio>true</AccelerateBuildsInVisualStudio>
     <!-- Workaround https://github.com/dotnet/runtime/issues/109682 -->
     <CETCompat>false</CETCompat>
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
   </PropertyGroup>
 </Project>

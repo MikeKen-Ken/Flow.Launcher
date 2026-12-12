@@ -91,12 +91,15 @@ namespace Flow.Launcher.Core.Configuration
         public void MoveUserDataFolder(string fromLocation, string toLocation)
         {
             FilesFolders.CopyAll(fromLocation, toLocation, (s) => PublicApi.Instance.ShowMsgBox(s));
-            VerifyUserDataAfterMove(fromLocation, toLocation);
+            if (!VerifyUserDataAfterMove(fromLocation, toLocation))
+            {
+                throw new IOException($"Failed to verify moved user data from {fromLocation} to {toLocation}");
+            }
         }
 
-        public void VerifyUserDataAfterMove(string fromLocation, string toLocation)
+        public bool VerifyUserDataAfterMove(string fromLocation, string toLocation)
         {
-            FilesFolders.VerifyBothFolderFilesEqual(fromLocation, toLocation, (s) => PublicApi.Instance.ShowMsgBox(s));
+            return FilesFolders.VerifyBothFolderFilesEqual(fromLocation, toLocation, (s) => PublicApi.Instance.ShowMsgBox(s));
         }
 
         public void CreateShortcuts()

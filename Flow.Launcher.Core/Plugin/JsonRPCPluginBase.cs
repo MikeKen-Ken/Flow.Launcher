@@ -56,7 +56,7 @@ namespace Flow.Launcher.Core.Plugin
 
         protected List<Result> ParseResults(JsonRPCQueryResponseModel queryResponseModel)
         {
-            if (queryResponseModel.Result == null) return null;
+            if (queryResponseModel?.Result == null) return null;
 
             if (!string.IsNullOrEmpty(queryResponseModel.DebugMessage))
             {

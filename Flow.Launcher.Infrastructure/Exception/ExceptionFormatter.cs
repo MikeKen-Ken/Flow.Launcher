@@ -112,47 +112,54 @@ namespace Flow.Launcher.Infrastructure.Exception
                 var result = new List<string>();
                 using (RegistryKey ndpKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\"))
                 {
-                    foreach (string versionKeyName in ndpKey.GetSubKeyNames())
+                    if (ndpKey != null)
                     {
-                        if (versionKeyName.StartsWith("v"))
+                        foreach (string versionKeyName in ndpKey.GetSubKeyNames())
                         {
-                            RegistryKey versionKey = ndpKey.OpenSubKey(versionKeyName);
-                            string name = (string)versionKey.GetValue("Version", "");
-                            string sp = versionKey.GetValue("SP", "").ToString();
-                            string install = versionKey.GetValue("Install", "").ToString();
-                            if (install != "")
-                                if (sp != "" && install == "1")
-                                    result.Add(string.Format("{0} {1} SP{2}", versionKeyName, name, sp));
-                                else
-                                    result.Add(string.Format("{0} {1}", versionKeyName, name));
+                            if (versionKeyName.StartsWith("v"))
+                            {
+                                using RegistryKey versionKey = ndpKey.OpenSubKey(versionKeyName);
+                                if (versionKey == null)
+                                    continue;
 
-                            if (name != "")
-                            {
-                                continue;
-                            }
-                            foreach (string subKeyName in versionKey.GetSubKeyNames())
-                            {
-                                RegistryKey subKey = versionKey.OpenSubKey(subKeyName);
-                                name = (string)subKey.GetValue("Version", "");
-                                if (name != "")
-                                    sp = subKey.GetValue("SP", "").ToString();
-                                install = subKey.GetValue("Install", "").ToString();
+                                string name = (string)versionKey.GetValue("Version", "");
+                                string sp = versionKey.GetValue("SP", "").ToString();
+                                string install = versionKey.GetValue("Install", "").ToString();
                                 if (install != "")
-                                {
                                     if (sp != "" && install == "1")
-                                        result.Add(string.Format("{0} {1} {2} SP{3}", versionKeyName, subKeyName, name, sp));
-                                    else if (install == "1")
-                                        result.Add(string.Format("{0} {1} {2}", versionKeyName, subKeyName, name));
+                                        result.Add(string.Format("{0} {1} SP{2}", versionKeyName, name, sp));
+                                    else
+                                        result.Add(string.Format("{0} {1}", versionKeyName, name));
+
+                                if (name != "")
+                                {
+                                    continue;
                                 }
+                                foreach (string subKeyName in versionKey.GetSubKeyNames())
+                                {
+                                    using RegistryKey subKey = versionKey.OpenSubKey(subKeyName);
+                                    if (subKey == null)
+                                        continue;
 
+                                    name = (string)subKey.GetValue("Version", "");
+                                    if (name != "")
+                                        sp = subKey.GetValue("SP", "").ToString();
+                                    install = subKey.GetValue("Install", "").ToString();
+                                    if (install != "")
+                                    {
+                                        if (sp != "" && install == "1")
+                                            result.Add(string.Format("{0} {1} {2} SP{3}", versionKeyName, subKeyName, name, sp));
+                                        else if (install == "1")
+                                            result.Add(string.Format("{0} {1} {2}", versionKeyName, subKeyName, name));
+                                    }
+                                }
                             }
-
                         }
                     }
                 }
                 using (RegistryKey ndpKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full\"))
                 {
-                    int releaseKey = (int)ndpKey.GetValue("Release");
+                    if (ndpKey?.GetValue("Release") is int releaseKey)
                     {
                         if (releaseKey == 378389)
                             result.Add("v4.5");

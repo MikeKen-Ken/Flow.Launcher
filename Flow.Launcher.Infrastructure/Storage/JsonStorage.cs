@@ -1,7 +1,8 @@
-﻿using System;
+using System;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Infrastructure.Logger;
 using Flow.Launcher.Plugin;
@@ -24,9 +25,13 @@ namespace Flow.Launcher.Infrastructure.Storage
         public const string DirectoryName = Constant.Settings;
         public const string FileSuffix = ".json";
 
+        private readonly SemaphoreSlim _saveLock = new(1, 1);
+
         protected string FilePath { get; init; } = null!;
 
         private string TempFilePath => $"{FilePath}.tmp";
+
+        private string CreateTempFilePath() => $"{FilePath}.{Guid.NewGuid():N}.tmp";
 
         private string BackupFilePath => $"{FilePath}.bak";
 
@@ -70,7 +75,14 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             if (File.Exists(FilePath))
             {
-                serialized = await File.ReadAllTextAsync(FilePath);
+                try
+                {
+                    serialized = await File.ReadAllTextAsync(FilePath);
+                }
+                catch (IOException e)
+                {
+                    Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
+                }
             }
 
             if (!string.IsNullOrEmpty(serialized))
@@ -111,7 +123,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                 await using var source = File.OpenRead(BackupFilePath);
                 data = await JsonSerializer.DeserializeAsync<T>(source) ?? default;
             }
-            catch (JsonException)
+            catch (System.Exception e) when (e is JsonException or IOException)
             {
                 return default;
             }
@@ -147,7 +159,14 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             if (File.Exists(FilePath))
             {
-                serialized = File.ReadAllText(FilePath);
+                try
+                {
+                    serialized = File.ReadAllText(FilePath);
+                }
+                catch (IOException e)
+                {
+                    Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
+                }
             }
 
             if (!string.IsNullOrEmpty(serialized))
@@ -193,7 +212,7 @@ namespace Flow.Launcher.Infrastructure.Storage
 
                 return data;
             }
-            catch (JsonException)
+            catch (System.Exception e) when (e is JsonException or IOException)
             {
                 return default;
             }
@@ -212,41 +231,76 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public void Save()
         {
-            // User may delete the directory, so we need to check it
-            FilesFolders.ValidateDirectory(DirectoryPath);
+            _saveLock.Wait();
+            var tempFilePath = CreateTempFilePath();
+            try
+            {
+                // User may delete the directory, so we need to check it
+                FilesFolders.ValidateDirectory(DirectoryPath);
 
-            var serialized = JsonSerializer.Serialize(Data,
-                new JsonSerializerOptions { WriteIndented = true });
+                var serialized = JsonSerializer.Serialize(Data,
+                    new JsonSerializerOptions { WriteIndented = true });
 
-            File.WriteAllText(TempFilePath, serialized);
+                File.WriteAllText(tempFilePath, serialized);
 
-            AtomicWriteSetting();
+                AtomicWriteSetting(tempFilePath);
+            }
+            finally
+            {
+                CleanupTempFile(tempFilePath);
+                _saveLock.Release();
+            }
         }
 
         public async Task SaveAsync()
         {
-            // User may delete the directory, so we need to check it
-            FilesFolders.ValidateDirectory(DirectoryPath);
-
-            await using (var tempOutput = new FileStream(TempFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+            await _saveLock.WaitAsync();
+            var tempFilePath = CreateTempFilePath();
+            try
             {
-                await JsonSerializer.SerializeAsync(tempOutput, Data,
-                    new JsonSerializerOptions { WriteIndented = true });
-            }
+                // User may delete the directory, so we need to check it
+                FilesFolders.ValidateDirectory(DirectoryPath);
 
-            AtomicWriteSetting();
+                await using (var tempOutput = new FileStream(tempFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    await JsonSerializer.SerializeAsync(tempOutput, Data,
+                        new JsonSerializerOptions { WriteIndented = true });
+                }
+
+                AtomicWriteSetting(tempFilePath);
+            }
+            finally
+            {
+                CleanupTempFile(tempFilePath);
+                _saveLock.Release();
+            }
         }
 
-        private void AtomicWriteSetting()
+        private void AtomicWriteSetting(string tempFilePath)
         {
             if (!File.Exists(FilePath))
             {
-                File.Move(TempFilePath, FilePath);
+                File.Move(tempFilePath, FilePath, overwrite: true);
             }
             else
             {
                 var finalFilePath = new FileInfo(FilePath).LinkTarget ?? FilePath;
-                File.Replace(TempFilePath, finalFilePath, BackupFilePath);
+                File.Replace(tempFilePath, finalFilePath, BackupFilePath);
+            }
+        }
+
+        private static void CleanupTempFile(string tempFilePath)
+        {
+            try
+            {
+                if (File.Exists(tempFilePath))
+                {
+                    File.Delete(tempFilePath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp file
             }
         }
     }

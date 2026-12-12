@@ -57,17 +57,27 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 &iidIShellWindows,
                 out var shellWindowsObj);
 
-            if (result.Failed) return;
+            if (result.Failed || shellWindowsObj is null) return;
 
-            var shellWindows = (IShellWindows)shellWindowsObj;
-
-            // Enumerate the shell windows
-            var count = shellWindows.Count;
-            for (var i = 0; i < count; i++)
+            try
             {
-                if (!action(shellWindows.Item(i)))
+                var shellWindows = (IShellWindows)shellWindowsObj;
+
+                // Enumerate the shell windows
+                var count = shellWindows.Count;
+                for (var i = 0; i < count; i++)
                 {
-                    return;
+                    if (!action(shellWindows.Item(i)))
+                    {
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                if (Marshal.IsComObject(shellWindowsObj))
+                {
+                    Marshal.ReleaseComObject(shellWindowsObj);
                 }
             }
         }

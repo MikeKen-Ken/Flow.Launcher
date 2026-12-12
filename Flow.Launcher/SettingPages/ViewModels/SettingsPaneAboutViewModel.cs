@@ -266,23 +266,26 @@ public partial class SettingsPaneAboutViewModel : BaseModel
             }
         });
 
-        logDirectory.EnumerateDirectories("*", SearchOption.TopDirectoryOnly)
-            // Do not clean log files of current version
-            .Where(dir => !Constant.Version.Equals(dir.Name))
-            .ToList()
-            .ForEach(dir =>
-            {
-                try
+        if (logDirectory.Exists)
+        {
+            logDirectory.EnumerateDirectories("*", SearchOption.TopDirectoryOnly)
+                // Do not clean log files of current version
+                .Where(dir => !Constant.Version.Equals(dir.Name))
+                .ToList()
+                .ForEach(dir =>
                 {
-                    // Log folders are the last level of folders
-                    dir.Delete(recursive: false);
-                }
-                catch (Exception e)
-                {
-                    App.API.LogException(ClassName, $"Failed to delete log directory: {dir.Name}", e);
-                    success = false;
-                }
-            });
+                    try
+                    {
+                        // Log folders are the last level of folders
+                        dir.Delete(recursive: false);
+                    }
+                    catch (Exception e)
+                    {
+                        App.API.LogException(ClassName, $"Failed to delete log directory: {dir.Name}", e);
+                        success = false;
+                    }
+                });
+        }
 
         OnPropertyChanged(nameof(LogFolderSize));
 
@@ -296,7 +299,11 @@ public partial class SettingsPaneAboutViewModel : BaseModel
 
     private static List<FileInfo> GetLogFiles(string version = "")
     {
-        return GetLogDir(version).EnumerateFiles("*", SearchOption.AllDirectories).ToList();
+        var dir = GetLogDir(version);
+        if (!dir.Exists)
+            return [];
+
+        return dir.EnumerateFiles("*", SearchOption.AllDirectories).ToList();
     }
 
     private bool ClearCacheFolder()
@@ -371,7 +378,11 @@ public partial class SettingsPaneAboutViewModel : BaseModel
 
     private static List<FileInfo> GetCacheFiles()
     {
-        return GetCacheDir().EnumerateFiles("*", SearchOption.AllDirectories).ToList();
+        var dir = GetCacheDir();
+        if (!dir.Exists)
+            return [];
+
+        return dir.EnumerateFiles("*", SearchOption.AllDirectories).ToList();
     }
 
     private static string BytesToReadableString(long bytes)

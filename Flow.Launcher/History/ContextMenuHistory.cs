@@ -42,6 +42,14 @@ public static class ContextMenuHistory
         };
     }
 
+    private static readonly (string Suffix, string[] Labels)[] LegacyActionAliases =
+    [
+        (".run-as-administrator", ["Run as administrator", "Run As Admin", "以管理员身份运行", "以系統管理員身分執行"]),
+        (".run-as-different-user", ["Run as different user", "以其他用户身份运行", "以其他使用者身分執行"]),
+        (".open-containing-folder", ["Open containing folder", "打开文件所在文件夹", "打开所在文件夹", "開啟檔案位置", "開啟所在資料夾"]),
+        (".open-with", ["Open With", "打开方式", "開啟檔案"]),
+    ];
+
     /// <summary>
     /// Finds the menu row that matches a saved context-menu action.
     /// </summary>
@@ -51,6 +59,7 @@ public static class ContextMenuHistory
             return null;
 
         var actionId = provenance.ActionId ?? string.Empty;
+        var legacyTitle = string.Empty;
         if (!string.IsNullOrEmpty(actionId))
         {
             var byPluginId = menuItems.FirstOrDefault(item =>
@@ -60,20 +69,59 @@ public static class ContextMenuHistory
 
             if (actionId.StartsWith(ActionIdPrefix, StringComparison.Ordinal))
             {
-                var title = actionId[ActionIdPrefix.Length..];
-                var byTitle = menuItems.FirstOrDefault(item =>
-                    string.Equals(item.Title, title, StringComparison.Ordinal));
+                legacyTitle = actionId[ActionIdPrefix.Length..];
+                var byTitle = FindByTitle(menuItems, legacyTitle);
                 if (byTitle != null)
                     return byTitle;
             }
         }
 
         var label = provenance.ActionLabel ?? string.Empty;
-        if (string.IsNullOrEmpty(label))
-            return null;
+        if (!string.IsNullOrEmpty(label))
+        {
+            var byLabel = FindByTitle(menuItems, label);
+            if (byLabel != null)
+                return byLabel;
+        }
 
-        return menuItems.FirstOrDefault(item =>
-            string.Equals(item.Title, label, StringComparison.Ordinal));
+        return FindByCanonicalAlias(menuItems, legacyTitle, label);
+    }
+
+    private static Result FindByTitle(IReadOnlyList<Result> menuItems, string title)
+    {
+        return menuItems.FirstOrDefault(item => string.Equals(item.Title, title, StringComparison.Ordinal))
+            ?? menuItems.FirstOrDefault(item => string.Equals(item.Title, title, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static Result FindByCanonicalAlias(IReadOnlyList<Result> menuItems, string legacyTitle, string label)
+    {
+        foreach (var candidate in new[] { legacyTitle, label })
+        {
+            var normalized = NormalizeMenuLabel(candidate);
+            if (string.IsNullOrEmpty(normalized))
+                continue;
+
+            foreach (var (suffix, aliases) in LegacyActionAliases)
+            {
+                if (!aliases.Any(alias => string.Equals(alias, normalized, StringComparison.OrdinalIgnoreCase)))
+                    continue;
+
+                var bySuffix = menuItems.FirstOrDefault(item =>
+                    item.HistoryAction?.Id?.EndsWith(suffix, StringComparison.Ordinal) == true);
+                if (bySuffix != null)
+                    return bySuffix;
+            }
+        }
+
+        return null;
+    }
+
+    private static string NormalizeMenuLabel(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return string.Empty;
+
+        return value.Replace("&", string.Empty, StringComparison.Ordinal).Trim();
     }
 
     private static HistoryActionDescriptor Describe(Result menuItem)

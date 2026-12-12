@@ -133,6 +133,38 @@ namespace Flow.Launcher.Core.Plugin
             return ExecuteAsync(start, token);
         }
 
+        protected static ProcessStartInfo CreateStartInfo(
+            ProcessStartInfo template,
+            int jsonArgIndex,
+            string serializedRequest,
+            bool copyEnvironment = false)
+        {
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = template.FileName,
+                WorkingDirectory = template.WorkingDirectory,
+                UseShellExecute = template.UseShellExecute,
+                CreateNoWindow = template.CreateNoWindow,
+                RedirectStandardOutput = template.RedirectStandardOutput,
+                RedirectStandardError = template.RedirectStandardError
+            };
+
+            if (copyEnvironment)
+            {
+                foreach (var kvp in template.Environment)
+                {
+                    startInfo.Environment[kvp.Key] = kvp.Value;
+                }
+            }
+
+            for (var i = 0; i < template.ArgumentList.Count; i++)
+            {
+                startInfo.ArgumentList.Add(i == jsonArgIndex ? serializedRequest : template.ArgumentList[i]);
+            }
+
+            return startInfo;
+        }
+
         protected string Execute(ProcessStartInfo startInfo)
         {
             try
@@ -141,12 +173,14 @@ namespace Flow.Launcher.Core.Plugin
                 if (process == null) return string.Empty;
 
                 using var standardOutput = process.StandardOutput;
+                using var standardError = process.StandardError;
+                var errorTask = standardError.ReadToEndAsync();
                 var result = standardOutput.ReadToEnd();
+                var error = errorTask.GetAwaiter().GetResult();
+                process.WaitForExit();
 
                 if (string.IsNullOrEmpty(result))
                 {
-                    using var standardError = process.StandardError;
-                    var error = standardError.ReadToEnd();
                     if (!string.IsNullOrEmpty(error))
                     {
                         Context.API.LogError(ClassName, error);
@@ -155,6 +189,11 @@ namespace Flow.Launcher.Core.Plugin
 
                     Context.API.LogError(ClassName, "Empty standard output and standard error.");
                     return string.Empty;
+                }
+
+                if (!string.IsNullOrEmpty(error))
+                {
+                    Context.API.LogWarn(ClassName, error);
                 }
 
                 return result;
@@ -189,7 +228,6 @@ namespace Flow.Launcher.Core.Plugin
                 {
                     if (!process.HasExited)
                         process.Kill();
-                    sourceBuffer.Dispose();
                 }
                 catch (Exception e)
                 {
@@ -206,8 +244,22 @@ namespace Flow.Launcher.Core.Plugin
             }
             catch (OperationCanceledException)
             {
+                try
+                {
+                    await Task.WhenAll(sourceCopyTask, errorCopyTask);
+                }
+                catch
+                {
+                    // Ignore cancellation/stream errors before disposing buffers
+                }
+
                 await sourceBuffer.DisposeAsync();
                 return Stream.Null;
+            }
+            catch
+            {
+                await sourceBuffer.DisposeAsync();
+                throw;
             }
 
             switch (sourceBuffer.Length, errorBuffer.Length)
@@ -217,7 +269,9 @@ namespace Flow.Launcher.Core.Plugin
                     Context.API.LogWarn(ClassName, errorMessage);
                     break;
                 case (_, not 0):
-                    throw new InvalidDataException(Encoding.UTF8.GetString(errorBuffer.ToArray())); // The process has exited with an error message
+                    var errorText = Encoding.UTF8.GetString(errorBuffer.ToArray());
+                    await sourceBuffer.DisposeAsync();
+                    throw new InvalidDataException(errorText); // The process has exited with an error message
             }
 
             sourceBuffer.Seek(0, SeekOrigin.Begin);

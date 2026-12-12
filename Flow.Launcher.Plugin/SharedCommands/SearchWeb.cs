@@ -63,7 +63,7 @@ namespace Flow.Launcher.Plugin.SharedCommands
             var browserArguments = (browserExecutableName == "iexplore.exe" ? "" : "--new-window ")
                                    + (inPrivate ? $"{privateArg} " : "")
                                    + (string.IsNullOrWhiteSpace(extraArgs) ? "" : $"{extraArgs} ")
-                                   + url;
+                                   + $"\"{url?.Replace("\"", "%22")}\"";
 
             var psi = new ProcessStartInfo
             {
@@ -81,7 +81,7 @@ namespace Flow.Launcher.Plugin.SharedCommands
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo
+                    using var _ = Process.Start(new ProcessStartInfo
                     {
                         FileName = url,
                         UseShellExecute = true
@@ -112,7 +112,7 @@ namespace Flow.Launcher.Plugin.SharedCommands
                     psi.FileName = browserPath;
                     psi.Arguments = (inPrivate ? $"{privateArg} " : "")
                                     + (string.IsNullOrWhiteSpace(extraArgs) ? "" : $"{extraArgs} ")
-                                    + url;
+                                    + $"\"{url?.Replace("\"", "%22")}\"";
                 }
                 else
                 {
@@ -126,7 +126,7 @@ namespace Flow.Launcher.Plugin.SharedCommands
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo
+                    using var _ = Process.Start(new ProcessStartInfo
                     {
                         FileName = url,
                         UseShellExecute = true

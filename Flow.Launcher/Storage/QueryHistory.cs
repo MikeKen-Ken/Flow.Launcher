@@ -57,7 +57,7 @@ namespace Flow.Launcher.Storage
         /// <param name="result">The result to add to history. Must have a non-empty <see cref="Result.OriginQuery"/>.<see cref="Query.TrimmedQuery"/>.</param>
         /// <param name="fromContextMenu">True when <paramref name="result"/> describes a context-menu action on a source result.</param>
         /// <returns><see langword="true"/> when stored history changed.</returns>
-        public bool Add(Result result, bool fromContextMenu = false)
+        public bool Add(Result result, bool fromContextMenu = false, bool runAsAdministrator = false)
         {
             // Display copies have an empty plugin ID and may carry the home query.
             // Refresh their stored source without saving the presentation fields.
@@ -78,18 +78,13 @@ namespace Flow.Launcher.Storage
 
             var pluginMetadata = PluginManager.GetPluginForId(result.PluginID)?.Metadata;
 
-            // Maintain the max history limit
-            if (LastOpenedHistoryItems.Count > _maxHistory)
-            {
-                LastOpenedHistoryItems.RemoveAt(0);
-            }
-
             // If the last item is the same as the current result, just update the timestamp and the icon path
             if (LastOpenedHistoryItems.Count > 0 &&
-                TryGetLastOpenedHistoryResult(result, fromContextMenu, out var existingHistoryItem))
+                TryGetLastOpenedHistoryResult(result, fromContextMenu, runAsAdministrator, out var existingHistoryItem))
             {
                 existingHistoryItem.Provenance = HistoryProvenance.Capture(result, pluginMetadata);
                 existingHistoryItem.Provenance.FromContextMenu = fromContextMenu;
+                existingHistoryItem.Provenance.RunAsAdministrator = runAsAdministrator;
 
                 if (existingHistoryItem.IcoPath != result.IcoPath)
                     existingHistoryItem.IcoPath = result.IcoPath;
@@ -102,9 +97,21 @@ namespace Flow.Launcher.Storage
             }
             else
             {
+                // Maintain the max history limit before inserting a new entry
+                while (LastOpenedHistoryItems.Count >= _maxHistory)
+                {
+                    LastOpenedHistoryItems.RemoveAt(0);
+                }
+
                 var historyItem = new LastOpenedHistoryResult(result, pluginMetadata);
                 historyItem.Provenance.FromContextMenu = fromContextMenu;
+                historyItem.Provenance.RunAsAdministrator = runAsAdministrator;
                 LastOpenedHistoryItems.Add(historyItem);
+            }
+
+            while (LastOpenedHistoryItems.Count > _maxHistory)
+            {
+                LastOpenedHistoryItems.RemoveAt(0);
             }
 
             return true;
@@ -145,16 +152,23 @@ namespace Flow.Launcher.Storage
                 item.Title == historyItem.Title
                 && item.SubTitle == historyItem.SubTitle
                 && item.PluginID == historyItem.PluginID
-                && item.RecordKey == historyItem.RecordKey);
+                && item.RecordKey == historyItem.RecordKey
+                && (item.Provenance?.RunAsAdministrator == true) == (historyItem.Provenance?.RunAsAdministrator == true)
+                && (item.Provenance?.FromContextMenu == true) == (historyItem.Provenance?.FromContextMenu == true)
+                && string.Equals(item.Provenance?.ActionId ?? string.Empty, historyItem.Provenance?.ActionId ?? string.Empty, StringComparison.Ordinal));
         }
 
         /// <summary>
         /// Attempts to find an existing <see cref="LastOpenedHistoryResult"/> in <see cref="LastOpenedHistoryItems"/>
         /// that is considered equal to the supplied <paramref name="result"/>.
         /// </summary>
-        private bool TryGetLastOpenedHistoryResult(Result result, bool fromContextMenu, out LastOpenedHistoryResult historyItem)
+        private bool TryGetLastOpenedHistoryResult(
+            Result result,
+            bool fromContextMenu,
+            bool runAsAdministrator,
+            out LastOpenedHistoryResult historyItem)
         {
-            historyItem = LastOpenedHistoryItems.FirstOrDefault(x => x.Matches(result, fromContextMenu));
+            historyItem = LastOpenedHistoryItems.FirstOrDefault(x => x.Matches(result, fromContextMenu, runAsAdministrator));
             return historyItem is not null;
         }
 

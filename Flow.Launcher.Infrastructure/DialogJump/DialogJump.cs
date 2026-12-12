@@ -90,6 +90,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
         private static readonly Lock _autoSwitchedDialogsLock = new();
 
         private static HWINEVENTHOOK _moveSizeHook = HWINEVENTHOOK.Null;
+        private static readonly Lock _moveSizeHookLock = new();
         private static readonly WINEVENTPROC _moveProc = MoveSizeCallBack;
 
         private static readonly SemaphoreSlim _foregroundChangeLock = new(1, 1);
@@ -166,31 +167,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 }
 
                 // Unhook events
-                if (!_foregroundChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_foregroundChangeHook);
-                    _foregroundChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_locationChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_locationChangeHook);
-                    _locationChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_destroyChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_destroyChangeHook);
-                    _destroyChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_hideChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_hideChangeHook);
-                    _hideChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_dialogEndChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_dialogEndChangeHook);
-                    _dialogEndChangeHook = HWINEVENTHOOK.Null;
-                }
+                UnhookWinEvents();
 
                 // Hook events
                 _foregroundChangeHook = PInvoke.SetWinEventHook(
@@ -240,6 +217,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                     _hideChangeHook.IsNull ||
                     _dialogEndChangeHook.IsNull)
                 {
+                    UnhookWinEvents();
                     Log.Error(ClassName, "Failed to enable DialogJump");
                     return;
                 }
@@ -247,15 +225,17 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             else
             {
                 // Remove explorer windows
-                foreach (var explorer in _dialogJumpExplorers.Keys)
+                lock (_lastExplorerLock)
                 {
-                    _dialogJumpExplorers[explorer] = null;
-                }
-
-                // Remove dialog windows
-                foreach (var dialog in _dialogJumpDialogs.Keys)
-                {
-                    _dialogJumpDialogs[dialog] = null;
+                    foreach (var explorer in _dialogJumpExplorers.Keys)
+                    {
+                        if (_dialogJumpExplorers.TryGetValue(explorer, out var oldExplorerWindow))
+                        {
+                            _dialogJumpExplorers[explorer] = null;
+                            oldExplorerWindow?.Dispose();
+                        }
+                    }
+                    _lastExplorer = null;
                 }
 
                 // Remove dialog window handle
@@ -269,6 +249,16 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                     }
                 }
 
+                // Remove dialog windows
+                foreach (var dialog in _dialogJumpDialogs.Keys)
+                {
+                    if (_dialogJumpDialogs.TryGetValue(dialog, out var oldDialogWindow))
+                    {
+                        _dialogJumpDialogs[dialog] = null;
+                        oldDialogWindow?.Dispose();
+                    }
+                }
+
                 // Remove auto switched dialogs
                 lock (_autoSwitchedDialogsLock)
                 {
@@ -276,31 +266,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 }
 
                 // Unhook events
-                if (!_foregroundChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_foregroundChangeHook);
-                    _foregroundChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_locationChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_locationChangeHook);
-                    _locationChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_destroyChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_destroyChangeHook);
-                    _destroyChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_hideChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_hideChangeHook);
-                    _hideChangeHook = HWINEVENTHOOK.Null;
-                }
-                if (!_dialogEndChangeHook.IsNull)
-                {
-                    PInvoke.UnhookWinEvent(_dialogEndChangeHook);
-                    _dialogEndChangeHook = HWINEVENTHOOK.Null;
-                }
+                UnhookWinEvents();
 
                 // Stop drag move timer
                 _dragMoveTimer?.Stop();
@@ -332,6 +298,11 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                         var explorerWindow = explorer.Plugin.CheckExplorerWindow(hWnd);
                         if (explorerWindow != null)
                         {
+                            if (_dialogJumpExplorers.TryGetValue(explorer, out var oldExplorerWindow) &&
+                                !ReferenceEquals(oldExplorerWindow, explorerWindow))
+                            {
+                                oldExplorerWindow?.Dispose();
+                            }
                             _dialogJumpExplorers[explorer] = explorerWindow;
                             _lastExplorer = explorer;
                             found = true;
@@ -353,7 +324,18 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
         public static string GetActiveExplorerPath()
         {
-            return RefreshLastExplorer() ? _dialogJumpExplorers[_lastExplorer].GetExplorerPath() : string.Empty;
+            lock (_lastExplorerLock)
+            {
+                if (!RefreshLastExplorer() ||
+                    _lastExplorer == null ||
+                    !_dialogJumpExplorers.TryGetValue(_lastExplorer, out var explorer) ||
+                    explorer == null)
+                {
+                    return string.Empty;
+                }
+
+                return explorer.GetExplorerPath() ?? string.Empty;
+            }
         }
 
         #endregion
@@ -400,14 +382,17 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
                         if (dialogWindowHandle == HWND.Null) return;
 
-                        if (!_moveSizeHook.IsNull)
+                        lock (_moveSizeHookLock)
                         {
-                            PInvoke.UnhookWinEvent(_moveSizeHook);
-                            _moveSizeHook = HWINEVENTHOOK.Null;
-                        }
+                            if (!_moveSizeHook.IsNull)
+                            {
+                                PInvoke.UnhookWinEvent(_moveSizeHook);
+                                _moveSizeHook = HWINEVENTHOOK.Null;
+                            }
 
-                        // Call _moveProc when the window is moved or resized
-                        SetMoveProc(dialogWindowHandle);
+                            // Call _moveProc when the window is moved or resized
+                            SetMoveProc(dialogWindowHandle);
+                        }
                     }
                 }
             }
@@ -446,10 +431,47 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             _dragMoveTimer?.Stop();
 
             // Unhook move size event
-            if (!_moveSizeHook.IsNull)
+            UnhookMoveSizeHook();
+        }
+
+        private static void UnhookWinEvents()
+        {
+            if (!_foregroundChangeHook.IsNull)
             {
-                PInvoke.UnhookWinEvent(_moveSizeHook);
-                _moveSizeHook = HWINEVENTHOOK.Null;
+                PInvoke.UnhookWinEvent(_foregroundChangeHook);
+                _foregroundChangeHook = HWINEVENTHOOK.Null;
+            }
+            if (!_locationChangeHook.IsNull)
+            {
+                PInvoke.UnhookWinEvent(_locationChangeHook);
+                _locationChangeHook = HWINEVENTHOOK.Null;
+            }
+            if (!_destroyChangeHook.IsNull)
+            {
+                PInvoke.UnhookWinEvent(_destroyChangeHook);
+                _destroyChangeHook = HWINEVENTHOOK.Null;
+            }
+            if (!_hideChangeHook.IsNull)
+            {
+                PInvoke.UnhookWinEvent(_hideChangeHook);
+                _hideChangeHook = HWINEVENTHOOK.Null;
+            }
+            if (!_dialogEndChangeHook.IsNull)
+            {
+                PInvoke.UnhookWinEvent(_dialogEndChangeHook);
+                _dialogEndChangeHook = HWINEVENTHOOK.Null;
+            }
+        }
+
+        private static void UnhookMoveSizeHook()
+        {
+            lock (_moveSizeHookLock)
+            {
+                if (!_moveSizeHook.IsNull)
+                {
+                    PInvoke.UnhookWinEvent(_moveSizeHook);
+                    _moveSizeHook = HWINEVENTHOOK.Null;
+                }
             }
         }
 
@@ -498,7 +520,15 @@ namespace Flow.Launcher.Infrastructure.DialogJump
         {
             if (hwnd.IsNull) return;
 
-            await _foregroundChangeLock.WaitAsync();
+            try
+            {
+                await _foregroundChangeLock.WaitAsync();
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
             try
             {
                 // Check if it is a file dialog window
@@ -616,6 +646,11 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                                 if (explorerWindow != null)
                                 {
                                     Log.Debug(ClassName, $"Explorer window: {hwnd}");
+                                    if (_dialogJumpExplorers.TryGetValue(explorer, out var oldExplorerWindow) &&
+                                        !ReferenceEquals(oldExplorerWindow, explorerWindow))
+                                    {
+                                        oldExplorerWindow?.Dispose();
+                                    }
                                     _dialogJumpExplorers[explorer] = explorerWindow;
                                     _lastExplorer = explorer;
                                     break;
@@ -635,7 +670,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
             finally
             {
-                _foregroundChangeLock.Release();
+                try
+                {
+                    _foregroundChangeLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Ignored during shutdown
+                }
             }
         }
 
@@ -827,7 +869,11 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             string path;
             lock (_lastExplorerLock)
             {
-                path = _dialogJumpExplorers[_lastExplorer]?.GetExplorerPath();
+                if (_lastExplorer == null || !_dialogJumpExplorers.TryGetValue(_lastExplorer, out var explorer) || explorer == null)
+                {
+                    return false;
+                }
+                path = explorer.GetExplorerPath();
             }
 
             // Check path null or empty
@@ -941,6 +987,18 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 // Update dialog window if found
                 if (dialogWindow != null)
                 {
+                    if (existingDialogWindow != null && !ReferenceEquals(existingDialogWindow, dialogWindow))
+                    {
+                        bool inUseByActiveDialog;
+                        lock (_dialogWindowLock)
+                        {
+                            inUseByActiveDialog = ReferenceEquals(_dialogWindow, existingDialogWindow);
+                        }
+                        if (!inUseByActiveDialog)
+                        {
+                            existingDialogWindow.Dispose();
+                        }
+                    }
                     _dialogJumpDialogs[dialog] = dialogWindow;
                     return dialogWindow;
                 }
@@ -1048,36 +1106,8 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             _initialized = false;
 
             // Unhook events
-            if (!_foregroundChangeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_foregroundChangeHook);
-                _foregroundChangeHook = HWINEVENTHOOK.Null;
-            }
-            if (!_locationChangeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_locationChangeHook);
-                _locationChangeHook = HWINEVENTHOOK.Null;
-            }
-            if (!_moveSizeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_moveSizeHook);
-                _moveSizeHook = HWINEVENTHOOK.Null;
-            }
-            if (!_destroyChangeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_destroyChangeHook);
-                _destroyChangeHook = HWINEVENTHOOK.Null;
-            }
-            if (!_hideChangeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_hideChangeHook);
-                _hideChangeHook = HWINEVENTHOOK.Null;
-            }
-            if (!_dialogEndChangeHook.IsNull)
-            {
-                PInvoke.UnhookWinEvent(_dialogEndChangeHook);
-                _dialogEndChangeHook = HWINEVENTHOOK.Null;
-            }
+            UnhookWinEvents();
+            UnhookMoveSizeHook();
 
             // Dispose explorers
             foreach (var explorer in _dialogJumpExplorers.Keys)

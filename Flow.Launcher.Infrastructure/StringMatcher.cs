@@ -64,6 +64,9 @@ namespace Flow.Launcher.Infrastructure
                 return new MatchResult(false, UserSettingSearchPrecision);
 
             query = query.Trim();
+            if (string.IsNullOrEmpty(query))
+                return new MatchResult(false, UserSettingSearchPrecision);
+
             TranslationMapping translationMapping = null;
             if (_alphabet is not null && _alphabet.ShouldTranslate(query))
             {
@@ -110,15 +113,15 @@ namespace Flow.Launcher.Infrastructure
             for (var compareStringIndex = 0; compareStringIndex < stringToCompare.Length; compareStringIndex++)
             {
                 // If acronyms matching successfully finished, this gets the remaining not matched acronyms for score calculation
-                if (currentAcronymQueryIndex >= query.Length && acronymsMatched == query.Length)
+                if (currentAcronymQueryIndex >= queryToCompare.Length && acronymsMatched == queryToCompare.Length)
                 {
                     if (IsAcronymCount(stringToCompare, compareStringIndex))
                         acronymsTotalCount++;
                     continue;
                 }
 
-                if (currentAcronymQueryIndex >= query.Length ||
-                    currentAcronymQueryIndex >= query.Length && allQuerySubstringsMatched)
+                if (currentAcronymQueryIndex >= queryToCompare.Length ||
+                    currentAcronymQueryIndex >= queryToCompare.Length && allQuerySubstringsMatched)
                     break;
 
                 char compareChar = stringToCompare[compareStringIndex];

@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -13,7 +14,7 @@ using Flow.Launcher.Plugin;
 
 namespace Flow.Launcher.ViewModel
 {
-    public class ResultsViewModel : BaseModel
+    public class ResultsViewModel : BaseModel, IDisposable
     {
         #region Private Fields
 
@@ -24,6 +25,7 @@ namespace Flow.Launcher.ViewModel
         private readonly object _collectionLock = new();
         private readonly Settings _settings;
         private readonly MainViewModel _mainVM;
+        private bool _disposed;
         private int MaxResults => _settings?.MaxResultsToShow ?? 6;
 
         public ResultsViewModel()
@@ -36,19 +38,24 @@ namespace Flow.Launcher.ViewModel
         {
             _settings = settings;
             _mainVM = mainVM;
-            _settings.PropertyChanged += (s, e) =>
+            if (_settings != null)
             {
-                switch (e.PropertyName)
-                {
-                    case nameof(_settings.MaxResultsToShow):
-                        OnPropertyChanged(nameof(MaxHeight));
-                        break;
-                    case nameof(_settings.ItemHeightSize):
-                        OnPropertyChanged(nameof(ItemHeightSize));
-                        OnPropertyChanged(nameof(MaxHeight));
-                        break;
-                }
-            };
+                _settings.PropertyChanged += HandleSettingsPropertyChanged;
+            }
+        }
+
+        private void HandleSettingsPropertyChanged(object s, PropertyChangedEventArgs e)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(_settings.MaxResultsToShow):
+                    OnPropertyChanged(nameof(MaxHeight));
+                    break;
+                case nameof(_settings.ItemHeightSize):
+                    OnPropertyChanged(nameof(ItemHeightSize));
+                    OnPropertyChanged(nameof(MaxHeight));
+                    break;
+            }
         }
 
         #endregion
@@ -240,7 +247,12 @@ namespace Flow.Launcher.ViewModel
         private List<ResultViewModel> NewResults(List<Result> newRawResults, string resultId)
         {
             if (newRawResults.Count == 0)
-                return Results;
+            {
+                lock (_collectionLock)
+                {
+                    return [.. Results];
+                }
+            }
 
             var newResults = newRawResults.Select(r => new ResultViewModel(r, _settings));
 
@@ -255,7 +267,10 @@ namespace Flow.Launcher.ViewModel
             if (!resultsForUpdates.Any())
             {
                 App.API.LogDebug(ClassName, "No results for updates, returning existing results");
-                return Results;
+                lock (_collectionLock)
+                {
+                    return [.. Results];
+                }
             }
 
             var newResults = resultsForUpdates.SelectMany(u => u.Results, (u, r) => new ResultViewModel(r, _settings));
@@ -305,6 +320,25 @@ namespace Flow.Launcher.ViewModel
         }
 
         #endregion
+
+        protected virtual void Dispose(bool disposing)
+        {
+            if (!_disposed)
+            {
+                if (disposing && _settings != null)
+                {
+                    _settings.PropertyChanged -= HandleSettingsPropertyChanged;
+                }
+
+                _disposed = true;
+            }
+        }
+
+        public void Dispose()
+        {
+            Dispose(disposing: true);
+            GC.SuppressFinalize(this);
+        }
 
         public class ResultCollection : List<ResultViewModel>, INotifyCollectionChanged
         {

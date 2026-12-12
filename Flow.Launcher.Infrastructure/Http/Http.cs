@@ -55,8 +55,18 @@ namespace Flow.Launcher.Infrastructure.Http
             private get => proxy;
             set
             {
+                if (proxy != null)
+                {
+                    proxy.PropertyChanged -= UpdateProxy;
+                }
+
                 proxy = value;
-                proxy.PropertyChanged += UpdateProxy;
+
+                if (proxy != null)
+                {
+                    proxy.PropertyChanged += UpdateProxy;
+                }
+
                 UpdateProxy(ProxyProperty.Enabled);
             }
         }
@@ -70,7 +80,7 @@ namespace Flow.Launcher.Infrastructure.Http
         {
             try
             {
-                if (string.IsNullOrEmpty(Proxy.Server) || (property == ProxyProperty.Enabled && !Proxy.Enabled))
+                if (Proxy == null || string.IsNullOrEmpty(Proxy.Server) || (property == ProxyProperty.Enabled && !Proxy.Enabled))
                 {
                     WebProxy.Address = null;
                     WebProxy.Credentials = null;
@@ -115,6 +125,7 @@ namespace Flow.Launcher.Infrastructure.Http
 
         public static async Task DownloadAsync([NotNull] string url, [NotNull] string filePath, Action<double> reportProgress = null, CancellationToken token = default)
         {
+            var fileCreated = false;
             try
             {
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
@@ -128,6 +139,7 @@ namespace Flow.Launcher.Infrastructure.Http
                     {
                         await using var contentStream = await response.Content.ReadAsStreamAsync(token);
                         await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
+                        fileCreated = true;
 
                         var buffer = new byte[8192];
                         long totalRead = 0;
@@ -143,10 +155,8 @@ namespace Flow.Launcher.Infrastructure.Http
 
                             progressValue = totalRead * 100.0 / totalBytes;
 
-                            if (token.IsCancellationRequested)
-                                return;
-                            else
-                                reportProgress(progressValue);
+                            token.ThrowIfCancellationRequested();
+                            reportProgress(progressValue);
                         }
 
                         if (progressValue < 100)
@@ -155,6 +165,7 @@ namespace Flow.Launcher.Infrastructure.Http
                     else
                     {
                         await using var fileStream = new FileStream(filePath, FileMode.Create);
+                        fileCreated = true;
                         await response.Content.CopyToAsync(fileStream, token);
                     }
                 }
@@ -163,9 +174,28 @@ namespace Flow.Launcher.Infrastructure.Http
                     throw new HttpRequestException($"Error code <{response.StatusCode}> returned from <{url}>");
                 }
             }
-            catch (HttpRequestException e)
+            catch (System.Exception e)
             {
-                Log.Exception(ClassName, "Http Request Error", e, "DownloadAsync");
+                if (fileCreated)
+                {
+                    try
+                    {
+                        if (File.Exists(filePath))
+                        {
+                            File.Delete(filePath);
+                        }
+                    }
+                    catch (System.Exception deleteEx)
+                    {
+                        Log.Warn(ClassName, $"Failed to delete incomplete download file <{filePath}>: {deleteEx.Message}");
+                    }
+                }
+
+                if (e is HttpRequestException httpEx)
+                {
+                    Log.Exception(ClassName, "Http Request Error", httpEx, "DownloadAsync");
+                }
+
                 throw;
             }
         }
@@ -241,14 +271,7 @@ namespace Flow.Launcher.Infrastructure.Http
         /// </summary>
         public static async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, HttpCompletionOption completionOption = HttpCompletionOption.ResponseContentRead, CancellationToken token = default)
         {
-            try
-            {
-                return await client.SendAsync(request, completionOption, token);
-            }
-            catch (System.Exception)
-            {
-                return new HttpResponseMessage(HttpStatusCode.InternalServerError);
-            }
+            return await client.SendAsync(request, completionOption, token);
         }
 
         public static async Task<string> GetStringAsync(string url, CancellationToken token = default)

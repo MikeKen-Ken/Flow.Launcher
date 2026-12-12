@@ -14,6 +14,7 @@ using Flow.Launcher.Core.Resource;
 using Flow.Launcher.Core.ImportExport;
 using Flow.Launcher.Helper;
 using Flow.Launcher.Infrastructure;
+using Flow.Launcher.Infrastructure.Hotkey;
 using Flow.Launcher.Infrastructure.Http;
 using Flow.Launcher.Infrastructure.Image;
 using Flow.Launcher.Infrastructure.Logger;
@@ -52,6 +53,7 @@ namespace Flow.Launcher
 
         // To prevent two disposals running at the same time.
         private static readonly object _disposingLock = new();
+        private static readonly CancellationTokenSource _backgroundUpdatesCts = new();
 
         #endregion
 
@@ -356,13 +358,30 @@ namespace Flow.Launcher
             {
                 if (_settings.AutoUpdates)
                 {
+                    CancellationToken token;
+                    try
+                    {
+                        token = _backgroundUpdatesCts.Token;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return;
+                    }
+
                     // check update every 5 hours
-                    var timer = new PeriodicTimer(TimeSpan.FromHours(5));
+                    using var timer = new PeriodicTimer(TimeSpan.FromHours(5));
                     await Ioc.Default.GetRequiredService<Updater>().UpdateAppAsync();
 
-                    while (await timer.WaitForNextTickAsync())
-                        // check updates on startup
-                        await Ioc.Default.GetRequiredService<Updater>().UpdateAppAsync();
+                    try
+                    {
+                        while (await timer.WaitForNextTickAsync(token))
+                            // check updates on startup
+                            await Ioc.Default.GetRequiredService<Updater>().UpdateAppAsync();
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected when application is shutting down
+                    }
                 }
             });
         }
@@ -374,8 +393,18 @@ namespace Flow.Launcher
             {
                 if (_settings.AutoUpdatePlugins)
                 {
+                    CancellationToken token;
+                    try
+                    {
+                        token = _backgroundUpdatesCts.Token;
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return;
+                    }
+
                     // check plugin updates every 5 hour
-                    var timer = new PeriodicTimer(TimeSpan.FromHours(5));
+                    using var timer = new PeriodicTimer(TimeSpan.FromHours(5));
                     await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
                     {
                         await Current.Dispatcher.InvokeAsync(async () =>
@@ -388,19 +417,26 @@ namespace Flow.Launcher
                         }).Task.Unwrap();
                     });
 
-                    while (await timer.WaitForNextTickAsync())
-                        // check updates on startup
-                        await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
-                        {
-                            await Current.Dispatcher.InvokeAsync(async () =>
+                    try
+                    {
+                        while (await timer.WaitForNextTickAsync(token))
+                            // check updates on startup
+                            await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
                             {
-                                var pluginUpdateWindow = new PluginUpdateWindow(plugins);
-                                if (pluginUpdateWindow.ShowDialog() is true)
+                                await Current.Dispatcher.InvokeAsync(async () =>
                                 {
-                                    await pluginUpdateWindow.UpdatePluginsAsync();
-                                }
-                            }).Task.Unwrap();
-                        });
+                                    var pluginUpdateWindow = new PluginUpdateWindow(plugins);
+                                    if (pluginUpdateWindow.ShowDialog() is true)
+                                    {
+                                        await pluginUpdateWindow.UpdatePluginsAsync();
+                                    }
+                                }).Task.Unwrap();
+                            });
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        // Expected when application is shutting down
+                    }
                 }
             });
         }
@@ -474,7 +510,7 @@ namespace Flow.Launcher
                 // If we call Environment.Exit(0), the application dispose will be called before _mainWindow.Close()
                 // Accessing _mainWindow?.Dispatcher will cause the application stuck
                 // So here we need to check it and just return so that we will not acees _mainWindow?.Dispatcher
-                if (!_mainWindow.CanClose)
+                if (_mainWindow != null && !_mainWindow.CanClose)
                 {
                     return;
                 }
@@ -488,11 +524,14 @@ namespace Flow.Launcher
 
                 if (disposing)
                 {
+                    _backgroundUpdatesCts.Cancel();
+                    _backgroundUpdatesCts.Dispose();
                     // Dispose needs to be called on the main Windows thread,
                     // since some resources owned by the thread need to be disposed.
                     _mainWindow?.Dispatcher.Invoke(_mainWindow.Dispose);
                     _mainVM?.Dispose();
                     DialogJump.Dispose();
+                    GlobalHotkey.DisposeHook();
                     _internationalization.Dispose();
                 }
 

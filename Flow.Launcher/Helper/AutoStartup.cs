@@ -62,16 +62,14 @@ public class AutoStartup
             {
                 // Check if the action is the same as the current executable path
                 // If not, we need to unschedule and reschedule the task
-                if (task.Definition.Actions.FirstOrDefault() is Microsoft.Win32.TaskScheduler.Action taskAction)
+                var action = (task.Definition.Actions.FirstOrDefault() as Microsoft.Win32.TaskScheduler.Action)?.ToString()?.Trim();
+                var needsRecreation = !string.Equals(action, Constant.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                    || task.Definition.Settings.Priority != ProcessPriorityClass.Normal
+                    || task.Definition.Principal.RunLevel == TaskRunLevel.Highest;
+                if (needsRecreation)
                 {
-                    var action = taskAction.ToString().Trim();
-                    var needsRecreation = !action.Equals(Constant.ExecutablePath, StringComparison.OrdinalIgnoreCase)
-                        || task.Definition.Settings.Priority != ProcessPriorityClass.Normal;
-                    if (needsRecreation)
-                    {
-                        UnscheduleLogonTask();
-                        ScheduleLogonTask();
-                    }
+                    UnscheduleLogonTask();
+                    ScheduleLogonTask();
                 }
 
                 return true;
@@ -176,7 +174,8 @@ public class AutoStartup
     {
         using var td = TaskService.Instance.NewTask();
         td.RegistrationInfo.Description = LogonTaskDesc;
-        td.Triggers.Add(new LogonTrigger { UserId = WindowsIdentity.GetCurrent().Name, Delay = TimeSpan.FromSeconds(2) });
+        using var identity = WindowsIdentity.GetCurrent();
+        td.Triggers.Add(new LogonTrigger { UserId = identity.Name, Delay = TimeSpan.FromSeconds(2) });
         td.Actions.Add(Constant.ExecutablePath);
 
         // Stay at the default limited run level. Highest starts Flow as administrator,

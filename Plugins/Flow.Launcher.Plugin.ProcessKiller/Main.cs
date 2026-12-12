@@ -43,11 +43,15 @@ namespace Flow.Launcher.Plugin.ProcessKiller
         {
             var menuOptions = new List<Result>();
             var processPath = result.SubTitle;
+            if (string.IsNullOrWhiteSpace(processPath))
+            {
+                return menuOptions;
+            }
 
             // get all non-system processes whose file path matches that of the given result (processPath)
             var similarProcesses = processHelper.GetSimilarProcesses(processPath);
 
-            if (similarProcesses.Any())
+            if (similarProcesses.Count > 0)
             {
                 menuOptions.Add(new Result
                 {
@@ -62,12 +66,9 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                     },
                     Action = _ =>
                     {
-                        foreach (var p in similarProcesses)
-                        {
-                            ProcessHelper.TryKill(p);
-                        }
-
-                        return true;
+                        var killedAll = KillProcesses(similarProcesses);
+                        Context.API.ReQuery();
+                        return killedAll;
                     },
                     IcoPath = processPath
                 });
@@ -169,7 +170,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             foreach (var pr in processlist)
             {
                 var p = pr.Process;
-                var path = ProcessHelper.TryGetProcessFilename(p);
+                var path = p.Path;
                 results.Add(new Result()
                 {
                     IcoPath = path,
@@ -178,8 +179,8 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                     SubTitle = path,
                     TitleHighlightData = pr.TitleMatch?.MatchData,
                     Score = pr.Score,
-                    ContextData = p.ProcessName,
-                    AutoCompleteText = $"{Context.CurrentPluginMetadata.ActionKeyword}{Plugin.Query.TermSeparator}{p.ProcessName}",
+                    ContextData = p.Name,
+                    AutoCompleteText = $"{Context.CurrentPluginMetadata.ActionKeyword}{Plugin.Query.TermSeparator}{p.Name}",
                     HistoryAction = new HistoryActionDescriptor
                     {
                         Id = "process.kill-one",
@@ -189,10 +190,10 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                     },
                     Action = (c) =>
                     {
-                        ProcessHelper.TryKill(p);
+                        var killed = KillProcesses([p]);
                         // Re-query to refresh process list
                         Context.API.ReQuery();
-                        return true;
+                        return killed;
                     }
                 });
             }
@@ -205,7 +206,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             var firstResult = sortedResults.FirstOrDefault(x => !string.IsNullOrEmpty(x.SubTitle));
             if (processlist.Count > 1 && !string.IsNullOrEmpty(searchTerm) && sortedResults.All(r => r.SubTitle == firstResult?.SubTitle))
             {
-                sortedResults.Insert(1, new Result()
+                sortedResults.Insert(0, new Result()
                 {
                     IcoPath = firstResult?.IcoPath,
                     Title = Localize.flowlauncher_plugin_processkiller_kill_all(firstResult?.ContextData),
@@ -220,18 +221,41 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                     },
                     Action = (c) =>
                     {
-                        foreach (var p in processlist)
-                        {
-                            ProcessHelper.TryKill(p.Process);
-                        }
+                        var killedAll = KillProcesses(processlist.Select(x => x.Process));
                         // Re-query to refresh process list
                         Context.API.ReQuery();
-                        return true;
+                        return killedAll;
                     }
                 });
             }
 
             return sortedResults;
+        }
+
+        private static bool KillProcesses(IEnumerable<ProcessSnapshot> targets)
+        {
+            string firstError = null;
+            var failedCount = 0;
+
+            foreach (var target in targets)
+            {
+                if (!ProcessHelper.TryKill(target.Id, target.Name, out var error))
+                {
+                    failedCount++;
+                    firstError ??= $"{target.Name} ({target.Id}): {error}";
+                }
+            }
+
+            if (failedCount > 0)
+            {
+                var message = failedCount == 1
+                    ? firstError
+                    : $"{firstError} (+{failedCount - 1})";
+                Context.API.ShowMsgError(Localize.flowlauncher_plugin_processkiller_plugin_name(), message);
+                return false;
+            }
+
+            return true;
         }
 
         public Control CreateSettingPanel()

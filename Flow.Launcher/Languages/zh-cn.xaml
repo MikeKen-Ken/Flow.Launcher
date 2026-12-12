@@ -412,6 +412,7 @@
     <system:String x:Key="searchFilter_content_label">文件内容包含</system:String>
     <system:String x:Key="searchFilter_content_hint">只读取已选目录或扩展名范围内的文件，范围越小越快。</system:String>
     <system:String x:Key="searchFilter_content_needScope">请先用「目录」或「扩展名」缩小范围，避免读取全盘文件。</system:String>
+    <system:String x:Key="searchFilter_content_example">content:报价</system:String>
     <system:String x:Key="searchFilter_match_exact">精确匹配</system:String>
     <system:String x:Key="searchFilter_match_prefix">开头匹配</system:String>
     <system:String x:Key="searchFilter_match_suffix">结尾匹配</system:String>

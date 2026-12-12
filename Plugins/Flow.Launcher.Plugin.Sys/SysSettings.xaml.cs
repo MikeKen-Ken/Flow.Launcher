@@ -36,6 +36,7 @@ namespace Flow.Launcher.Plugin.Sys
 
         public void OnEditCommandKeywordClick(object sender, RoutedEventArgs e)
         {
+            if (_settings.SelectedCommand is null) return;
             var commandKeyword = new CommandKeywordSettingWindow(_settings.SelectedCommand);
             commandKeyword.ShowDialog();
         }

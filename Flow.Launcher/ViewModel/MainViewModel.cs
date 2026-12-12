@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
@@ -75,6 +76,8 @@ namespace Flow.Launcher.ViewModel
         };
 
         private bool _taskbarShownByFlow = false;
+        private CancellationTokenSource _clockCts;
+        private PeriodicTimer _clockTimer;
 
         private sealed record ResultsQuerySelection(
             ResultsViewModel Source,
@@ -94,82 +97,7 @@ namespace Flow.Launcher.ViewModel
             _ignoredQueryText = null; // null as invalid value
 
             Settings = Ioc.Default.GetRequiredService<Settings>();
-            Settings.PropertyChanged += (_, args) =>
-            {
-                switch (args.PropertyName)
-                {
-                    case nameof(Settings.WindowSize):
-                        OnPropertyChanged(nameof(MainWindowWidth));
-                        break;
-                    case nameof(Settings.WindowHeightSize):
-                        OnPropertyChanged(nameof(MainWindowHeight));
-                        break;
-                    case nameof(Settings.QueryBoxFontSize):
-                        OnPropertyChanged(nameof(QueryBoxFontSize));
-                        break;
-                    case nameof(Settings.ItemHeightSize):
-                        OnPropertyChanged(nameof(ItemHeightSize));
-                        break;
-                    case nameof(Settings.ResultItemFontSize):
-                        OnPropertyChanged(nameof(ResultItemFontSize));
-                        break;
-                    case nameof(Settings.ResultSubItemFontSize):
-                        OnPropertyChanged(nameof(ResultSubItemFontSize));
-                        break;
-                    case nameof(Settings.AlwaysStartEn):
-                        OnPropertyChanged(nameof(StartWithEnglishMode));
-                        break;
-                    case nameof(Settings.OpenResultModifiers):
-                        OnPropertyChanged(nameof(OpenResultCommandModifiers));
-                        break;
-                    case nameof(Settings.PreviewHotkey):
-                        OnPropertyChanged(nameof(PreviewHotkey));
-                        OnPropertyChanged(nameof(FooterHintText));
-                        break;
-                    case nameof(Settings.Language):
-                        NotifyUiStatusChanged();
-                        break;
-                    case nameof(Settings.AutoCompleteHotkey):
-                        OnPropertyChanged(nameof(AutoCompleteHotkey));
-                        break;
-                    case nameof(Settings.CycleHistoryUpHotkey):
-                        OnPropertyChanged(nameof(CycleHistoryUpHotkey));
-                        break;
-                    case nameof(Settings.CycleHistoryDownHotkey):
-                        OnPropertyChanged(nameof(CycleHistoryDownHotkey));
-                        break;
-                    case nameof(Settings.AutoCompleteHotkey2):
-                        OnPropertyChanged(nameof(AutoCompleteHotkey2));
-                        break;
-                    case nameof(Settings.SelectNextItemHotkey):
-                        OnPropertyChanged(nameof(SelectNextItemHotkey));
-                        break;
-                    case nameof(Settings.SelectNextItemHotkey2):
-                        OnPropertyChanged(nameof(SelectNextItemHotkey2));
-                        break;
-                    case nameof(Settings.SelectPrevItemHotkey):
-                        OnPropertyChanged(nameof(SelectPrevItemHotkey));
-                        break;
-                    case nameof(Settings.SelectPrevItemHotkey2):
-                        OnPropertyChanged(nameof(SelectPrevItemHotkey2));
-                        break;
-                    case nameof(Settings.SelectNextPageHotkey):
-                        OnPropertyChanged(nameof(SelectNextPageHotkey));
-                        break;
-                    case nameof(Settings.SelectPrevPageHotkey):
-                        OnPropertyChanged(nameof(SelectPrevPageHotkey));
-                        break;
-                    case nameof(Settings.OpenContextMenuHotkey):
-                        OnPropertyChanged(nameof(OpenContextMenuHotkey));
-                        break;
-                    case nameof(Settings.SettingWindowHotkey):
-                        OnPropertyChanged(nameof(SettingWindowHotkey));
-                        break;
-                    case nameof(Settings.OpenHistoryHotkey):
-                        OnPropertyChanged(nameof(OpenHistoryHotkey));
-                        break;
-                }
-            };
+            Settings.PropertyChanged += HandleSettingsPropertyChanged;
 
             _historyItemsStorage = new FlowLauncherJsonStorage<History>();
             _history = _historyItemsStorage.Load();
@@ -205,16 +133,12 @@ namespace Flow.Launcher.ViewModel
 
             ResultAreaColumn = Settings.AlwaysPreview ? ResultAreaColumnPreviewShown : ResultAreaColumnPreviewHidden;
 
-            Results.PropertyChanged += OnResultsPropertyChanged;
-            History.PropertyChanged += OnHistoryPropertyChanged;
-            ContextMenu.PropertyChanged += (_, args) =>
-            {
-                if (args.PropertyName == nameof(ResultsViewModel.Visibility))
-                    NotifyUiStatusChanged();
-            };
-            Results.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
-            History.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
-            ContextMenu.Results.CollectionChanged += (_, _) => NotifyUiStatusChanged();
+            Results.PropertyChanged += HandleResultsPropertyChanged;
+            History.PropertyChanged += HandleHistoryPropertyChanged;
+            ContextMenu.PropertyChanged += HandleContextMenuPropertyChanged;
+            Results.Results.CollectionChanged += HandleResultsCollectionChanged;
+            History.Results.CollectionChanged += HandleResultsCollectionChanged;
+            ContextMenu.Results.CollectionChanged += HandleResultsCollectionChanged;
 
             RegisterViewUpdate();
             _ = RegisterClockAndDateUpdateAsync();
@@ -349,14 +273,22 @@ namespace Flow.Launcher.ViewModel
 
         private async Task RegisterClockAndDateUpdateAsync()
         {
-            var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-            // ReSharper disable once MethodSupportsCancellation
-            while (await timer.WaitForNextTickAsync().ConfigureAwait(false))
+            _clockCts = new CancellationTokenSource();
+            _clockTimer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            var token = _clockCts.Token;
+            try
             {
-                if (Settings.UseClock)
-                    ClockText = DateTime.Now.ToString(Settings.TimeFormat, CultureInfo.CurrentCulture);
-                if (Settings.UseDate)
-                    DateText = DateTime.Now.ToString(Settings.DateFormat, CultureInfo.CurrentCulture);
+                while (await _clockTimer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                {
+                    if (Settings.UseClock)
+                        ClockText = DateTime.Now.ToString(Settings.TimeFormat, CultureInfo.CurrentCulture);
+                    if (Settings.UseDate)
+                        DateText = DateTime.Now.ToString(Settings.DateFormat, CultureInfo.CurrentCulture);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected on dispose
             }
         }
 
@@ -431,7 +363,7 @@ namespace Flow.Launcher.ViewModel
             var selectedResults = SelectedResults;
             var selectedIndex = selectedResults?.SelectedIndex ?? 0;
 
-            if (_history.Remove(storedHistoryItem) == 0)
+            if (_history.Remove(storedHistoryItem, removeAllMatchingResults: Settings.HistoryStyle == HistoryStyle.LastOpened) == 0)
                 return;
 
             _historyItemsStorage.Save();
@@ -687,9 +619,12 @@ namespace Flow.Launcher.ViewModel
             // which triggers a home query that reads history before _history.Add would have been called.
             // Record query results and refresh selected history entries before the next home query.
             // Context-menu commands are saved as an action on the result they belong to.
+            // not null means pressing modifier key + number, should ignore the modifier key
+            var specialKeyState = index is not null ? SpecialKeyState.Default : GlobalHotkey.CheckModifiers();
             if (queryResultsSelected || HistorySelected())
             {
-                if (_history.Add(result))
+                var runAsAdministrator = queryResultsSelected && HistoryReplay.IsElevatedShortcut(result, specialKeyState);
+                if (_history.Add(result, runAsAdministrator: runAsAdministrator))
                     _historyItemsStorage.Save();
                 lastHistoryIndex = 1;
             }
@@ -723,8 +658,7 @@ namespace Flow.Launcher.ViewModel
             {
                 hideWindow = await result.ExecuteAsync(new ActionContext
                 {
-                    // not null means pressing modifier key + number, should ignore the modifier key
-                    SpecialKeyState = index is not null ? SpecialKeyState.Default : GlobalHotkey.CheckModifiers()
+                    SpecialKeyState = specialKeyState
                 }).ConfigureAwait(false);
             }
 
@@ -1240,7 +1174,95 @@ namespace Flow.Launcher.ViewModel
 
         #endregion
 
-        private async void OnResultsPropertyChanged(object sender, PropertyChangedEventArgs args)
+        private void HandleSettingsPropertyChanged(object sender, PropertyChangedEventArgs args)
+        {
+            switch (args.PropertyName)
+            {
+                case nameof(Settings.WindowSize):
+                    OnPropertyChanged(nameof(MainWindowWidth));
+                    break;
+                case nameof(Settings.WindowHeightSize):
+                    OnPropertyChanged(nameof(MainWindowHeight));
+                    break;
+                case nameof(Settings.QueryBoxFontSize):
+                    OnPropertyChanged(nameof(QueryBoxFontSize));
+                    break;
+                case nameof(Settings.ItemHeightSize):
+                    OnPropertyChanged(nameof(ItemHeightSize));
+                    break;
+                case nameof(Settings.ResultItemFontSize):
+                    OnPropertyChanged(nameof(ResultItemFontSize));
+                    break;
+                case nameof(Settings.ResultSubItemFontSize):
+                    OnPropertyChanged(nameof(ResultSubItemFontSize));
+                    break;
+                case nameof(Settings.AlwaysStartEn):
+                    OnPropertyChanged(nameof(StartWithEnglishMode));
+                    break;
+                case nameof(Settings.OpenResultModifiers):
+                    OnPropertyChanged(nameof(OpenResultCommandModifiers));
+                    break;
+                case nameof(Settings.PreviewHotkey):
+                    OnPropertyChanged(nameof(PreviewHotkey));
+                    OnPropertyChanged(nameof(FooterHintText));
+                    break;
+                case nameof(Settings.Language):
+                    NotifyUiStatusChanged();
+                    break;
+                case nameof(Settings.AutoCompleteHotkey):
+                    OnPropertyChanged(nameof(AutoCompleteHotkey));
+                    break;
+                case nameof(Settings.CycleHistoryUpHotkey):
+                    OnPropertyChanged(nameof(CycleHistoryUpHotkey));
+                    break;
+                case nameof(Settings.CycleHistoryDownHotkey):
+                    OnPropertyChanged(nameof(CycleHistoryDownHotkey));
+                    break;
+                case nameof(Settings.AutoCompleteHotkey2):
+                    OnPropertyChanged(nameof(AutoCompleteHotkey2));
+                    break;
+                case nameof(Settings.SelectNextItemHotkey):
+                    OnPropertyChanged(nameof(SelectNextItemHotkey));
+                    break;
+                case nameof(Settings.SelectNextItemHotkey2):
+                    OnPropertyChanged(nameof(SelectNextItemHotkey2));
+                    break;
+                case nameof(Settings.SelectPrevItemHotkey):
+                    OnPropertyChanged(nameof(SelectPrevItemHotkey));
+                    break;
+                case nameof(Settings.SelectPrevItemHotkey2):
+                    OnPropertyChanged(nameof(SelectPrevItemHotkey2));
+                    break;
+                case nameof(Settings.SelectNextPageHotkey):
+                    OnPropertyChanged(nameof(SelectNextPageHotkey));
+                    break;
+                case nameof(Settings.SelectPrevPageHotkey):
+                    OnPropertyChanged(nameof(SelectPrevPageHotkey));
+                    break;
+                case nameof(Settings.OpenContextMenuHotkey):
+                    OnPropertyChanged(nameof(OpenContextMenuHotkey));
+                    break;
+                case nameof(Settings.SettingWindowHotkey):
+                    OnPropertyChanged(nameof(SettingWindowHotkey));
+                    break;
+                case nameof(Settings.OpenHistoryHotkey):
+                    OnPropertyChanged(nameof(OpenHistoryHotkey));
+                    break;
+            }
+        }
+
+        private void HandleContextMenuPropertyChanged(object sender, PropertyChangedEventArgs args)
+        {
+            if (args.PropertyName == nameof(ResultsViewModel.Visibility))
+                NotifyUiStatusChanged();
+        }
+
+        private void HandleResultsCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
+        {
+            NotifyUiStatusChanged();
+        }
+
+        private async void HandleResultsPropertyChanged(object sender, PropertyChangedEventArgs args)
         {
             switch (args.PropertyName)
             {
@@ -1264,7 +1286,7 @@ namespace Flow.Launcher.ViewModel
             }
         }
 
-        private async void OnHistoryPropertyChanged(object sender, PropertyChangedEventArgs args)
+        private async void HandleHistoryPropertyChanged(object sender, PropertyChangedEventArgs args)
         {
             switch (args.PropertyName)
             {
@@ -1575,14 +1597,15 @@ namespace Flow.Launcher.ViewModel
 
             foreach (var item in historyItems)
             {
-                // Query style normally shows only the search text. A context-menu command
-                // still needs the file name and the command label, in either history style.
+                // Query style normally shows only the search text. A context-menu command or elevated run
+                // still needs the file name and action label, in either history style.
                 var replayContextMenu = item.Provenance?.FromContextMenu == true;
+                var replayElevated = item.Provenance?.RunAsAdministrator == true;
                 var copiedItem = item.DeepCopyForHistoryStyle(
-                    Settings.HistoryStyle == HistoryStyle.LastOpened || replayContextMenu);
+                    Settings.HistoryStyle == HistoryStyle.LastOpened || replayContextMenu || replayElevated);
                 copiedItem.ContextData = item;
 
-                if (Settings.HistoryStyle == HistoryStyle.LastOpened || replayContextMenu)
+                if (Settings.HistoryStyle == HistoryStyle.LastOpened || replayContextMenu || replayElevated)
                 {
                     copiedItem.AsyncAction = async c =>
                     {
@@ -1612,7 +1635,7 @@ namespace Flow.Launcher.ViewModel
                         {
                             // Since some actions may need to hide the Flow window to execute
                             // So let us populate the results of them
-                            return await reflectResult.ExecuteAsync(c);
+                            return await reflectResult.ExecuteAsync(HistoryReplay.CreateActionContext(item, c));
                         }
 
                         // If we cannot get the result, fallback to re-query
@@ -2355,18 +2378,21 @@ namespace Flow.Launcher.ViewModel
 
             if (DialogJump.DialogJumpWindowPosition == DialogJumpWindowPositions.UnderDialog)
             {
-                // Cancel the previous Dialog Jump task
+                // Cancel and dispose the previous Dialog Jump task
                 _dialogJumpSource?.Cancel();
+                _dialogJumpSource?.Dispose();
 
                 // Create a new cancellation token source
-                _dialogJumpSource = new CancellationTokenSource();
+                var source = new CancellationTokenSource();
+                _dialogJumpSource = source;
+                var token = source.Token;
 
                 _ = Task.Run(() =>
                 {
                     try
                     {
                         // Check task cancellation
-                        if (_dialogJumpSource.Token.IsCancellationRequested) return;
+                        if (token.IsCancellationRequested) return;
 
                         // Check dialog handle
                         if (DialogWindowHandle == nint.Zero) return;
@@ -2531,6 +2557,13 @@ namespace Flow.Launcher.ViewModel
 
         public async void Hide(bool reset = true)
         {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                await dispatcher.InvokeAsync(() => Hide(reset));
+                return;
+            }
+
             if (reset)
             {
                 lastHistoryIndex = 1;
@@ -2726,6 +2759,20 @@ namespace Flow.Launcher.ViewModel
                 if (disposing)
                 {
                     ResetContextMenuSession();
+                    Settings.PropertyChanged -= HandleSettingsPropertyChanged;
+                    Results.PropertyChanged -= HandleResultsPropertyChanged;
+                    History.PropertyChanged -= HandleHistoryPropertyChanged;
+                    ContextMenu.PropertyChanged -= HandleContextMenuPropertyChanged;
+                    Results.Results.CollectionChanged -= HandleResultsCollectionChanged;
+                    History.Results.CollectionChanged -= HandleResultsCollectionChanged;
+                    ContextMenu.Results.CollectionChanged -= HandleResultsCollectionChanged;
+                    Results.Dispose();
+                    History.Dispose();
+                    ContextMenu.Dispose();
+                    QueryFilters?.Dispose();
+                    _clockCts?.Cancel();
+                    _clockCts?.Dispose();
+                    _clockTimer?.Dispose();
                     _updateSource?.Dispose();
                     _dialogJumpSource?.Dispose();
                     _resultsUpdateChannelWriter?.Complete();

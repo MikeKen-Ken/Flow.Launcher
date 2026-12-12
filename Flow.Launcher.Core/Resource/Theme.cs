@@ -319,9 +319,11 @@ namespace Flow.Launcher.Core.Resource
             }
 
             /* Ignore Theme Window Width and use setting */
-            var windowStyle = dict["WindowStyle"] as Style;
-            var width = _settings.WindowSize;
-            windowStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, width));
+            if (dict["WindowStyle"] is Style windowStyle)
+            {
+                var width = _settings.WindowSize;
+                windowStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, width));
+            }
             return dict;
         }
 
@@ -353,11 +355,17 @@ namespace Flow.Launcher.Core.Resource
                 }
                 else if (line.StartsWith(ThemeMetadataIsDarkPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    isDark = bool.Parse(line[ThemeMetadataIsDarkPrefix.Length..].Trim());
+                    if (bool.TryParse(line[ThemeMetadataIsDarkPrefix.Length..].Trim(), out var parsedIsDark))
+                    {
+                        isDark = parsedIsDark;
+                    }
                 }
                 else if (line.StartsWith(ThemeMetadataHasBlurPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    hasBlur = bool.Parse(line[ThemeMetadataHasBlurPrefix.Length..].Trim());
+                    if (bool.TryParse(line[ThemeMetadataHasBlurPrefix.Length..].Trim(), out var parsedHasBlur))
+                    {
+                        hasBlur = parsedHasBlur;
+                    }
                 }
             }
 
@@ -421,7 +429,7 @@ namespace Flow.Launcher.Core.Resource
                 _settings.Theme = theme;
 
                 // Always allow re-loading default theme, in case of failure of switching to a new theme from default theme
-                if (_oldTheme != theme || theme == Constant.DefaultTheme)
+                if ((_oldTheme != theme || theme == Constant.DefaultTheme) && _oldResource?.Source != null)
                 {
                     _oldTheme = Path.GetFileNameWithoutExtension(_oldResource.Source.AbsolutePath);
                 }
@@ -604,7 +612,8 @@ namespace Flow.Launcher.Core.Resource
         // we need to update the window chrome thickness to correct set the resize border
         private void SetResizeBoarderThickness(Thickness? effectMargin)
         {
-            var window = Application.Current.MainWindow;
+            var window = Application.Current?.MainWindow;
+            if (window == null) return;
             if (WindowChrome.GetWindowChrome(window) is WindowChrome windowChrome)
             {
                 // Save the theme resize border thickness so that we can restore it if we change ResizeWindow setting
@@ -697,23 +706,26 @@ namespace Flow.Launcher.Core.Resource
             var hasBlur = IsThemeBlurEnabled(dict);
             if (BlurEnabled && hasBlur && Win32Helper.IsBackdropSupported())
             {
-                // If the BackdropType is Mica or MicaAlt, set the windowborderstyle's background to transparent
-                if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
+                if (!windowBorderStyle.IsSealed)
                 {
-                    ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0))));
-                }
-                else if (backdropType == BackdropTypes.Acrylic)
-                {
-                    ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, Brushes.Transparent));
-                }
+                    // If the BackdropType is Mica or MicaAlt, set the windowborderstyle's background to transparent
+                    if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
+                    {
+                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0))));
+                    }
+                    else if (backdropType == BackdropTypes.Acrylic)
+                    {
+                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, Brushes.Transparent));
+                    }
 
-                // For themes with blur enabled, the window border is rendered by the system, so it's treated as a simple rectangle regardless of thickness.
-                //(This is to avoid issues when the window is forcibly changed to a rectangular shape during snap scenarios.)
-                var cornerRadiusSetter = windowBorderStyle.Setters.OfType<Setter>().FirstOrDefault(x => x.Property == Border.CornerRadiusProperty);
-                if (cornerRadiusSetter != null)
-                    cornerRadiusSetter.Value = new CornerRadius(0);
-                else
-                    windowBorderStyle.Setters.Add(new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+                    // For themes with blur enabled, the window border is rendered by the system, so it's treated as a simple rectangle regardless of thickness.
+                    //(This is to avoid issues when the window is forcibly changed to a rectangular shape during snap scenarios.)
+                    var cornerRadiusSetter = windowBorderStyle.Setters.OfType<Setter>().FirstOrDefault(x => x.Property == Border.CornerRadiusProperty);
+                    if (cornerRadiusSetter != null && !cornerRadiusSetter.IsSealed)
+                        cornerRadiusSetter.Value = new CornerRadius(0);
+                    else
+                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+                }
 
                 // Apply the blur effect
                 Win32Helper.DWMSetBackdropForWindow(mainWindow, backdropType);
@@ -884,7 +896,7 @@ namespace Flow.Launcher.Core.Resource
                 else
                 {
                     // Check system dark mode setting (read AppsUseLightTheme value)
-                    var themeValue = (int)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1);
+                    var themeValue = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int lightTheme ? lightTheme : 1;
                     var isSystemDark = themeValue == 0;
                     useDarkMode = isSystemDark;  // Auto (based on system setting)
                 }

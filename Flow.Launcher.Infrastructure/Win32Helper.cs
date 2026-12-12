@@ -118,13 +118,20 @@ namespace Flow.Launcher.Infrastructure
 
         public static unsafe string GetWallpaperPath()
         {
-            var wallpaperPtr = stackalloc char[(int)PInvoke.MAX_PATH];
-            PInvoke.SystemParametersInfo(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETDESKWALLPAPER, PInvoke.MAX_PATH,
-                wallpaperPtr,
-                0);
-            var wallpaper = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(wallpaperPtr);
+            Span<char> buffer = stackalloc char[(int)PInvoke.MAX_PATH];
+            buffer.Clear();
+            fixed (char* wallpaperPtr = buffer)
+            {
+                if (!PInvoke.SystemParametersInfo(SYSTEM_PARAMETERS_INFO_ACTION.SPI_GETDESKWALLPAPER, PInvoke.MAX_PATH,
+                    wallpaperPtr,
+                    0))
+                {
+                    return string.Empty;
+                }
 
-            return wallpaper.ToString();
+                var wallpaper = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(wallpaperPtr);
+                return wallpaper.ToString();
+            }
         }
 
         #endregion
@@ -373,11 +380,12 @@ namespace Flow.Launcher.Infrastructure
 
         internal static HWND GetMainWindowHandle()
         {
-            // When application is exiting, the Application.Current will be null
-            if (Application.Current == null) return HWND.Null;
+            // When application is exiting, the Application.Current or MainWindow may be null
+            var mainWindow = Application.Current?.MainWindow;
+            if (mainWindow == null) return HWND.Null;
 
             // Get the FL main window
-            var hwnd = GetWindowHandle(Application.Current.MainWindow, true);
+            var hwnd = GetWindowHandle(mainWindow, true);
             return hwnd;
         }
 
@@ -967,15 +975,26 @@ namespace Flow.Launcher.Infrastructure
             };
 
             _recipientHandle = new StructSafeHandle<DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS>(_recipient);
-            _handle = PInvoke.PowerRegisterSuspendResumeNotification(
-                REGISTER_NOTIFICATION_FLAGS.DEVICE_NOTIFY_CALLBACK,
-                _recipientHandle,
-                out var handle) == WIN32_ERROR.ERROR_SUCCESS ?
-                new HPOWERNOTIFY(new IntPtr(handle)) :
-                HPOWERNOTIFY.Null;
-            if (_handle.IsNull)
+            try
             {
-                throw new Win32Exception("Error registering for power notifications: " + Marshal.GetLastWin32Error());
+                _handle = PInvoke.PowerRegisterSuspendResumeNotification(
+                    REGISTER_NOTIFICATION_FLAGS.DEVICE_NOTIFY_CALLBACK,
+                    _recipientHandle,
+                    out var handle) == WIN32_ERROR.ERROR_SUCCESS ?
+                    new HPOWERNOTIFY(new IntPtr(handle)) :
+                    HPOWERNOTIFY.Null;
+                if (_handle.IsNull)
+                {
+                    throw new Win32Exception("Error registering for power notifications: " + Marshal.GetLastWin32Error());
+                }
+            }
+            catch
+            {
+                _recipientHandle?.Dispose();
+                _recipientHandle = null;
+                _callback = null;
+                _func = null;
+                throw;
             }
         }
 
@@ -989,8 +1008,9 @@ namespace Flow.Launcher.Infrastructure
                 PInvoke.PowerUnregisterSuspendResumeNotification(_handle);
                 _handle = HPOWERNOTIFY.Null;
                 _func = null;
-                _callback = null;
+                _recipientHandle?.Dispose();
                 _recipientHandle = null;
+                _callback = null;
             }
         }
 

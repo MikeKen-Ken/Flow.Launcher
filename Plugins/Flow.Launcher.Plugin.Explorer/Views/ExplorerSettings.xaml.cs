@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using Flow.Launcher.Plugin.Explorer.Helper;
 using Flow.Launcher.Plugin.Explorer.Search.QuickAccessLinks;
 using Flow.Launcher.Plugin.Explorer.ViewModels;
 using DataFormats = System.Windows.DataFormats;
@@ -48,16 +49,25 @@ namespace Flow.Launcher.Plugin.Explorer.Views
             {
                 return;
             }
+
+            var added = false;
             foreach (var s in files)
             {
                 if (Directory.Exists(s))
                 {
                     var newFolderLink = new AccessLink
                     {
+                        Name = s.GetPathName(),
                         Path = s
                     };
                     _viewModel.AppendLink(containerName, newFolderLink);
+                    added = true;
                 }
+            }
+
+            if (added)
+            {
+                _viewModel.Save();
             }
         }
 
@@ -84,7 +94,7 @@ namespace Flow.Launcher.Plugin.Explorer.Views
         }
         private void LbxExcludedPaths_OnDrop(object sender, DragEventArgs e)
         {
-            AccessLinkDragDrop("IndexSearchExcludedPath", e);
+            AccessLinkDragDrop("IndexSearchExcludedPaths", e);
         }
 
         private void AllowOnlyNumericInput(object sender, System.Windows.Input.TextCompositionEventArgs e)

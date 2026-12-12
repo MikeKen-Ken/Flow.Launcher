@@ -407,6 +407,7 @@
     <system:String x:Key="searchFilter_content_label">File content contains</system:String>
     <system:String x:Key="searchFilter_content_hint">Only files inside the chosen folder or extensions are read. A narrower scope is faster.</system:String>
     <system:String x:Key="searchFilter_content_needScope">Choose a folder or extension first so Everything does not read every file on disk.</system:String>
+    <system:String x:Key="searchFilter_content_example">content:report</system:String>
     <system:String x:Key="searchFilter_match_exact">Exact</system:String>
     <system:String x:Key="searchFilter_match_prefix">Starts with</system:String>
     <system:String x:Key="searchFilter_match_suffix">Ends with</system:String>

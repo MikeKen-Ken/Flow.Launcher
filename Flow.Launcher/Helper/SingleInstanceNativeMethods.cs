@@ -215,7 +215,8 @@ namespace Flow.Launcher.Helper
 
         private static byte[] CreateUserMediumDescriptor()
         {
-            var user = WindowsIdentity.GetCurrent().User?.Value;
+            using var identity = WindowsIdentity.GetCurrent();
+            var user = identity.User?.Value;
             if (string.IsNullOrEmpty(user))
                 return null;
 

@@ -19,7 +19,7 @@ using iNKORE.UI.WPF.Modern;
 
 namespace Flow.Launcher.SettingPages.ViewModels;
 
-public partial class SettingsPaneThemeViewModel : BaseModel
+public partial class SettingsPaneThemeViewModel : BaseModel, IDisposable
 {
     public Settings Settings { get; }
 
@@ -579,5 +579,26 @@ public partial class SettingsPaneThemeViewModel : BaseModel
                 ResultSubItemFontSize = fontSize;
             }
         }
+    }
+
+    private bool _disposed;
+
+    protected virtual void Dispose(bool disposing)
+    {
+        if (!_disposed)
+        {
+            if (disposing)
+            {
+                PreviewResults?.Dispose();
+            }
+
+            _disposed = true;
+        }
+    }
+
+    public void Dispose()
+    {
+        Dispose(disposing: true);
+        GC.SuppressFinalize(this);
     }
 }

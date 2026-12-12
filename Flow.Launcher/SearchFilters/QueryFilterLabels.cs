@@ -38,7 +38,7 @@ internal static class QueryFilterLabels
 
         if (id == QueryFilterId.Content && string.IsNullOrEmpty(value))
         {
-            return Localize.searchFilter_tooltip("content:报价");
+            return Localize.searchFilter_tooltip(Localize.searchFilter_content_example());
         }
 
         if (id == QueryFilterId.Path && string.IsNullOrEmpty(value))

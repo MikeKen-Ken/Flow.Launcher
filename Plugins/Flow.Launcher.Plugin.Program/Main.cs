@@ -82,72 +82,87 @@ namespace Flow.Launcher.Plugin.Program
         {
             try
             {
-                var result = await cache.GetOrCreateAsync(query.Search, async entry =>
+                for (var attempt = 0; attempt < 2; attempt++)
                 {
-                    var resultList = await Task.Run(async () =>
+                    try
                     {
-                        // Preparing win32 programs
-                        List<Win32> win32s;
-                        bool win32LockAcquired = false;
-                        try
+                        var currentCache = cache;
+                        return await currentCache.GetOrCreateAsync(query.Search, async entry =>
                         {
-                            await _win32sLock.WaitAsync(token);
-                            win32LockAcquired = true;
-                            win32s = [.. _win32s];
-                        }
-                        finally
-                        {
-                            // Only release the lock if it was acquired
-                            if (win32LockAcquired) _win32sLock.Release();
-                        }
+                            var resultList = await Task.Run(async () =>
+                            {
+                                // Preparing win32 programs
+                                List<Win32> win32s;
+                                bool win32LockAcquired = false;
+                                try
+                                {
+                                    await _win32sLock.WaitAsync(token);
+                                    win32LockAcquired = true;
+                                    win32s = [.. _win32s];
+                                }
+                                finally
+                                {
+                                    // Only release the lock if it was acquired
+                                    if (win32LockAcquired) _win32sLock.Release();
+                                }
 
-                        // Preparing UWP programs
-                        List<UWPApp> uwps;
-                        bool uwpsLockAcquired = false;
-                        try
-                        {
-                            await _uwpsLock.WaitAsync(token);
-                            uwpsLockAcquired = true;
-                            uwps = [.. _uwps];
-                        }
-                        finally
-                        {
-                            // Only release the lock if it was acquired
-                            if (uwpsLockAcquired) _uwpsLock.Release();
-                        }
+                                // Preparing UWP programs
+                                List<UWPApp> uwps;
+                                bool uwpsLockAcquired = false;
+                                try
+                                {
+                                    await _uwpsLock.WaitAsync(token);
+                                    uwpsLockAcquired = true;
+                                    uwps = [.. _uwps];
+                                }
+                                finally
+                                {
+                                    // Only release the lock if it was acquired
+                                    if (uwpsLockAcquired) _uwpsLock.Release();
+                                }
 
-                        // Start querying programs
-                        // Collect all UWP Windows app directories
-                        var uwpsDirectories = _settings.HideDuplicatedWindowsApp ? _uwps
-                            .Where(uwp => !string.IsNullOrEmpty(uwp.Location)) // Exclude invalid paths
-                            .Where(uwp => uwp.Location.StartsWith(WindowsAppPath, StringComparison.OrdinalIgnoreCase)) // Keep system apps
-                            .Select(uwp => uwp.Location.TrimEnd('\\')) // Remove trailing slash
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .ToArray() : null;
+                                // Start querying programs
+                                // Collect all UWP Windows app directories
+                                var uwpsDirectories = _settings.HideDuplicatedWindowsApp ? uwps
+                                    .Where(uwp => !string.IsNullOrEmpty(uwp.Location)) // Exclude invalid paths
+                                    .Where(uwp => uwp.Location.StartsWith(WindowsAppPath, StringComparison.OrdinalIgnoreCase)) // Keep system apps
+                                    .Select(uwp => uwp.Location.TrimEnd('\\')) // Remove trailing slash
+                                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                                    .ToArray() : null;
 
-                        return win32s.Cast<IProgram>()
-                            .Concat(uwps)
-                            .AsParallel()
-                            .WithCancellation(token)
-                            .Where(HideUninstallersFilter)
-                            .Where(p => HideDuplicatedWindowsAppFilter(p, uwpsDirectories))
-                            .Where(p => p.Enabled)
-                            .Select(p => p.Result(query.Search, Context.API))
-                            .Where(r => string.IsNullOrEmpty(query.Search) || r?.Score > 0)
-                            .ToList();
-                    }, token);
+                                return win32s.Cast<IProgram>()
+                                    .Concat(uwps)
+                                    .AsParallel()
+                                    .WithCancellation(token)
+                                    .Where(HideUninstallersFilter)
+                                    .Where(p => HideDuplicatedWindowsAppFilter(p, uwpsDirectories))
+                                    .Where(p => p.Enabled)
+                                    .Select(p => p.Result(query.Search, Context.API))
+                                    .Where(r => string.IsNullOrEmpty(query.Search) || r?.Score > 0)
+                                    .ToList();
+                            }, token);
 
-                    resultList = resultList.Count != 0 ? resultList : emptyResults;
+                            resultList = resultList.Count != 0 ? resultList : emptyResults;
 
-                    entry.SetSize(resultList.Count);
-                    entry.SetSlidingExpiration(TimeSpan.FromHours(8));
+                            entry.SetSize(resultList.Count);
+                            entry.SetSlidingExpiration(TimeSpan.FromHours(8));
 
-                    return resultList;
-                });
+                            return resultList;
+                        });
+                    }
+                    catch (ObjectDisposedException) when (attempt == 0 && !token.IsCancellationRequested)
+                    {
+                        // Cache was swapped and disposed during an in-flight query; retry against the new cache.
+                    }
+                }
 
-                return result;
+                return emptyResults;
             }
             catch (OperationCanceledException)
+            {
+                return emptyResults;
+            }
+            catch (ObjectDisposedException)
             {
                 return emptyResults;
             }
@@ -424,14 +439,21 @@ namespace Flow.Launcher.Plugin.Program
             // where each caller receives a distinct prior instance to dispose.
             var oldCache = Interlocked.Exchange(ref cache, newCache);
 
-            // Dispose the previous instance (if any)- each caller gets a unique prior instance from above
-            try
+            if (oldCache != null)
             {
-                oldCache?.Dispose();
-            }
-            catch (Exception e)
-            {
-                Context.API.LogException(ClassName, "Failed to dispose old program cache", e);
+                // Clear entries immediately without synchronous disposal so in-flight queries finish cleanly.
+                oldCache.Compact(1.0);
+                _ = Task.Delay(TimeSpan.FromSeconds(5)).ContinueWith(_ =>
+                {
+                    try
+                    {
+                        oldCache.Dispose();
+                    }
+                    catch (Exception e)
+                    {
+                        Context?.API?.LogException(ClassName, "Failed to dispose old program cache", e);
+                    }
+                });
             }
         }
 
@@ -452,17 +474,24 @@ namespace Flow.Launcher.Plugin.Program
 
         public List<Result> LoadContextMenus(Result selectedResult)
         {
-            var menuOptions = new List<Result>();
-            var program = selectedResult.ContextData as IProgram;
-            if (program != null)
+            if (selectedResult.ContextData is not IProgram program)
             {
-                menuOptions = program.ContextMenus(Context.API);
+                return [];
             }
+
+            var menuOptions = program.ContextMenus(Context.API);
 
             menuOptions.Add(
                 new Result
                 {
                     Title = Context.API.GetTranslation("flowlauncher_plugin_program_disable_program"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "program.disable",
+                        Label = Context.API.GetTranslation("flowlauncher_plugin_program_disable_program"),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         _ = Task.Run(async () =>
@@ -563,7 +592,7 @@ namespace Flow.Launcher.Plugin.Program
         {
             try
             {
-                runProcess(info);
+                using var _ = runProcess(info);
             }
             catch (Exception)
             {

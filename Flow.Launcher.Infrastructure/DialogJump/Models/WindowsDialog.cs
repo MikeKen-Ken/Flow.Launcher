@@ -142,7 +142,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         public string GetCurrentFile()
         {
-            if (_fileEditor.IsNull && !GetFileEditor()) return string.Empty;
+            if ((_fileEditor.IsNull || !PInvoke.IsWindow(_fileEditor)) && !GetFileEditor()) return string.Empty;
             return GetWindowText(_fileEditor);
         }
 
@@ -201,7 +201,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         public bool JumpFile(string path)
         {
-            if (_fileEditor.IsNull && !GetFileEditor()) return false;
+            if ((_fileEditor.IsNull || !PInvoke.IsWindow(_fileEditor)) && !GetFileEditor()) return false;
             SetWindowText(_fileEditor, path);
 
             return true;
@@ -347,15 +347,18 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         private static unsafe string GetWindowText(HWND handle)
         {
+            const int capacity = 1000;
             int length;
-            Span<char> buffer = stackalloc char[1000];
+            Span<char> buffer = stackalloc char[capacity];
             fixed (char* pBuffer = buffer)
             {
                 // If the control has no title bar or text, or if the control handle is invalid, the return value is zero.
-                length = (int)PInvoke.SendMessage(handle, PInvoke.WM_GETTEXT, 1000, (nint)pBuffer);
+                length = (int)PInvoke.SendMessage(handle, PInvoke.WM_GETTEXT, (nuint)capacity, (nint)pBuffer);
             }
 
-            return buffer[..length].ToString();
+            if (length <= 0) return string.Empty;
+
+            return buffer[..Math.Min(length, capacity - 1)].ToString();
         }
 
         private static unsafe nint SetWindowText(HWND handle, string text)
@@ -375,7 +378,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             // For Save / Save As dialog, the default value in file editor is not null and it can cause strange behaviors.
             if (resetFocus && _dialogType == DialogType.SaveOrSaveAs) return false;
 
-            if (_fileEditor.IsNull && !GetFileEditor()) return false;
+            if ((_fileEditor.IsNull || !PInvoke.IsWindow(_fileEditor)) && !GetFileEditor()) return false;
             SetWindowText(_fileEditor, path);
 
             if (_openButton.IsNull && !GetOpenButton()) return false;

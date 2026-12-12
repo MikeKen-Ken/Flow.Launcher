@@ -2,7 +2,7 @@
 	<Target Name="ExcludePluginProjectReferenceOutput"
 			AfterTargets="AssignProjectConfiguration" 
 			BeforeTargets="ResolveProjectReferences" 
-			Condition="'$(OutputType)' == 'Library' and '$(CopyLocalLockFileAssemblies)' == 'true' and $(AssemblyName.EndsWith('Tests')) == 'false' ">
+			Condition="'$(OutputType)' == 'Library' and '$(CopyLocalLockFileAssemblies)' == 'true' and $(AssemblyName.EndsWith('Tests')) == 'false' and $(AssemblyName.EndsWith('Test')) == 'false' ">
 	  <ItemGroup>
 		<ProjectReferenceWithConfiguration Update="@(ProjectReferenceWithConfiguration)" >
 		  <Private>false</Private>

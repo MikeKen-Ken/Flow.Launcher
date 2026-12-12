@@ -173,7 +173,7 @@ namespace Flow.Launcher.Infrastructure.Image
                     Log.Warn(ClassName, $"Failed to get thumbnail for {path} on second try: {e2.Message}");
 
                     ImageSource image = MissingImage;
-                    ImageCache[path, false] = image;
+                    ImageCache[path, loadFullImage] = image;
                     imageResult = new ImageResult(image, ImageType.Error);
                 }
             }
@@ -397,6 +397,17 @@ namespace Flow.Launcher.Infrastructure.Image
                     }
                     else if (cacheImage)
                     {
+                        if (GuidToKey.Count > 2048)
+                        {
+                            foreach (var entry in GuidToKey)
+                            {
+                                if (!ImageCache.ContainsKey(entry.Value, false) && !ImageCache.ContainsKey(entry.Value, true))
+                                {
+                                    GuidToKey.TryRemove(entry.Key, out _);
+                                }
+                            }
+                        }
+
                         // save guid key
                         GuidToKey[hash] = path;
                     }

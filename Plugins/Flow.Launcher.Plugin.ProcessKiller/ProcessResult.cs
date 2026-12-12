@@ -1,11 +1,12 @@
-﻿using System.Diagnostics;
-using Flow.Launcher.Plugin.SharedModels;
+﻿using Flow.Launcher.Plugin.SharedModels;
 
 namespace Flow.Launcher.Plugin.ProcessKiller
 {
-    internal class ProcessResult(Process process, int score, string title, MatchResult match, string tooltip)
+    internal sealed record ProcessSnapshot(int Id, string Name, string Path);
+
+    internal class ProcessResult(ProcessSnapshot process, int score, string title, MatchResult match, string tooltip)
     {
-        public Process Process { get; } = process;
+        public ProcessSnapshot Process { get; } = process;
 
         public int Score { get; } = score;
 

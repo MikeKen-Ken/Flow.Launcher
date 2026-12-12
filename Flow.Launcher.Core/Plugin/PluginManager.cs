@@ -383,13 +383,15 @@ namespace Flow.Launcher.Core.Plugin
 
             if (!TryGetNonGlobalPlugins(query.ActionKeyword, out var plugins))
             {
+                var globalPlugins = GetGlobalPlugins()
+                    .Where(p => !p.Metadata.Disabled && !_initFailedPlugins.ContainsKey(p.Metadata.ID) && !PluginModified(p.Metadata.ID));
                 if (dialogJump)
-                    return [.. GetGlobalPlugins().Where(p => p.Plugin is IAsyncDialogJump && !PluginModified(p.Metadata.ID))];
-                else
-                    return [.. GetGlobalPlugins().Where(p => !PluginModified(p.Metadata.ID))];
+                    globalPlugins = globalPlugins.Where(p => p.Plugin is IAsyncDialogJump);
+
+                return [.. globalPlugins];
             }
 
-            var validPlugins = plugins.Where(p => !p.Metadata.Disabled && !PluginModified(p.Metadata.ID));
+            var validPlugins = plugins.Where(p => !p.Metadata.Disabled && !_initFailedPlugins.ContainsKey(p.Metadata.ID) && !PluginModified(p.Metadata.ID));
             if (dialogJump)
                 validPlugins = validPlugins.Where(p => p.Plugin is IAsyncDialogJump);
 

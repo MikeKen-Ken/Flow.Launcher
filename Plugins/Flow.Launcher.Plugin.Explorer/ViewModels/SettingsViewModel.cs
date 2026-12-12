@@ -627,7 +627,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                     // update the message to let user know in the settings panel.
                     return Visibility.Visible;
                 }
-                catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException)
+                catch (Exception)
                 {
                     return Visibility.Collapsed;
                 }
@@ -654,6 +654,10 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                 catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException)
                 {
                     return Localize.flowlauncher_plugin_everything_sdk_issue();
+                }
+                catch (Exception)
+                {
+                    return string.Empty;
                 }
             }
         }
@@ -716,11 +720,18 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
         {
             get
             {
-                var path = Settings.EverythingUpdateServiceInstance.GetInstalledBinaryPath();
-                var version = EverythingUpdateService.GetInstalledVersion(path);
-                return string.IsNullOrEmpty(version)
-                    ? Localize.flowlauncher_plugin_everything_not_found()
-                    : version;
+                try
+                {
+                    var path = Settings.EverythingUpdateServiceInstance.GetInstalledBinaryPath();
+                    var version = EverythingUpdateService.GetInstalledVersion(path);
+                    return string.IsNullOrEmpty(version)
+                        ? Localize.flowlauncher_plugin_everything_not_found()
+                        : version;
+                }
+                catch (Exception)
+                {
+                    return Localize.flowlauncher_plugin_everything_not_found();
+                }
             }
         }
 

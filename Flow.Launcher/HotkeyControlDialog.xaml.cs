@@ -36,6 +36,7 @@ public partial class HotkeyControlDialog : ContentDialog
     public static string EmptyHotkey => Localize.none();
 
     private static bool isOpenFlowHotkey;
+    private bool _chefKeysStopped;
 
     public HotkeyControlDialog(string hotkey, string defaultHotkey, string windowTitle = "")
     {
@@ -55,8 +56,21 @@ public partial class HotkeyControlDialog : ContentDialog
                              .Any(x => x.DescriptionResourceKey == "flowlauncherHotkey" 
                                     && x.Hotkey.ToString() == hotkey);
 
+        Closed += (_, _) => StopChefKeys();
+        Unloaded += (_, _) => StopChefKeys();
+
         ChefKeysManager.StartMenuEnableBlocking = true;
         ChefKeysManager.Start();
+    }
+
+    private void StopChefKeys()
+    {
+        if (_chefKeysStopped)
+            return;
+
+        _chefKeysStopped = true;
+        ChefKeysManager.StartMenuEnableBlocking = false;
+        ChefKeysManager.Stop();
     }
 
     private void Reset(object sender, RoutedEventArgs routedEventArgs)
@@ -72,8 +86,7 @@ public partial class HotkeyControlDialog : ContentDialog
 
     private void Cancel(object sender, RoutedEventArgs routedEventArgs)
     {
-        ChefKeysManager.StartMenuEnableBlocking = false;
-        ChefKeysManager.Stop();
+        StopChefKeys();
 
         ResultType = EResultType.Cancel;
         Hide();
@@ -81,8 +94,7 @@ public partial class HotkeyControlDialog : ContentDialog
 
     private void Save(object sender, RoutedEventArgs routedEventArgs)
     {
-        ChefKeysManager.StartMenuEnableBlocking = false;
-        ChefKeysManager.Stop();
+        StopChefKeys();
 
         if (KeysToDisplay.Count == 1 && KeysToDisplay[0] == EmptyHotkey)
         {

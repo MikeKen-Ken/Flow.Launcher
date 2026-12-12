@@ -19,17 +19,23 @@ namespace Flow.Launcher.Core
     {
         private static readonly string ClassName = nameof(HttpFileDownloader);
         private static readonly TimeSpan DirectGitHubAttemptTimeout = TimeSpan.FromSeconds(10);
+        private static readonly TimeSpan MirrorAttemptTimeout = TimeSpan.FromSeconds(30);
 
         public async Task DownloadFile(string url, string targetFile, Action<int> progress)
         {
-            Action<double> report = progress == null
-                ? null
-                : p => progress((int)Math.Clamp(Math.Round(p), 0, 100));
-
-            await DownloadWithFallbackAsync(url, async (downloadUrl, token) =>
+            await DownloadWithFallbackAsync(url, async (downloadUrl, refreshTimeout, token) =>
             {
                 if (File.Exists(targetFile))
                     File.Delete(targetFile);
+
+                Action<double> report = progress == null && refreshTimeout == null
+                    ? null
+                    : p =>
+                    {
+                        refreshTimeout?.Invoke();
+                        if (progress != null)
+                            progress((int)Math.Clamp(Math.Round(p), 0, 100));
+                    };
 
                 await Http.DownloadAsync(downloadUrl, targetFile, report, token).ConfigureAwait(false);
             }, failFastOnDirectGitHub: false).ConfigureAwait(false);
@@ -41,7 +47,7 @@ namespace Flow.Launcher.Core
         {
             byte[] bytes = null;
 
-            await DownloadWithFallbackAsync(url, async (downloadUrl, token) =>
+            await DownloadWithFallbackAsync(url, async (downloadUrl, _, token) =>
             {
                 await using var stream = await Http.GetStreamAsync(downloadUrl, token).ConfigureAwait(false);
                 using var memory = new MemoryStream();
@@ -54,21 +60,44 @@ namespace Flow.Launcher.Core
 
         private static async Task DownloadWithFallbackAsync(
             string url,
-            Func<string, CancellationToken, Task> download,
+            Func<string, Action, CancellationToken, Task> download,
             bool failFastOnDirectGitHub)
         {
             Exception lastError = null;
 
             foreach (var candidate in GitHubReleaseMirrors.Candidates(url))
             {
+                var isMirror = !string.Equals(candidate, url, StringComparison.Ordinal);
                 using var cts = new CancellationTokenSource();
-                if (failFastOnDirectGitHub && GitHubReleaseMirrors.CanMirror(candidate))
+                if (isMirror)
+                {
+                    cts.CancelAfter(MirrorAttemptTimeout);
+                }
+                else if (failFastOnDirectGitHub && GitHubReleaseMirrors.CanMirror(candidate))
+                {
                     cts.CancelAfter(DirectGitHubAttemptTimeout);
+                }
+
+                long lastResetTick = Environment.TickCount64;
+                Action refreshTimeout = isMirror
+                    ? () =>
+                    {
+                        var now = Environment.TickCount64;
+                        if (now - Volatile.Read(ref lastResetTick) >= 1000)
+                        {
+                            Volatile.Write(ref lastResetTick, now);
+                            if (!cts.IsCancellationRequested)
+                            {
+                                cts.CancelAfter(MirrorAttemptTimeout);
+                            }
+                        }
+                    }
+                    : null;
 
                 try
                 {
-                    await download(candidate, cts.Token).ConfigureAwait(false);
-                    if (!string.Equals(candidate, url, StringComparison.Ordinal))
+                    await download(candidate, refreshTimeout, cts.Token).ConfigureAwait(false);
+                    if (isMirror)
                         Log.Info(ClassName, $"Downloaded GitHub asset via mirror: {candidate}");
                     return;
                 }

@@ -111,8 +111,9 @@ namespace Flow.Launcher.Plugin.Program.Views.Commands
             await Main._uwpsLock.WaitAsync();
             try
             {
-                if (selectedItems.Any(t1 => t1.Enabled && !Main._uwps.Any(x => t1.UniqueIdentifier == x.UniqueIdentifier))
-                && selectedItems.Any(t1 => t1.Enabled && !Main._win32s.Any(x => t1.UniqueIdentifier == x.UniqueIdentifier)))
+                if (selectedItems.Any(t1 => t1.Enabled
+                    && !Main._uwps.Any(x => t1.UniqueIdentifier == x.UniqueIdentifier)
+                    && !Main._win32s.Any(x => t1.UniqueIdentifier == x.UniqueIdentifier)))
                     return true;
             }
             finally

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipelines;
 using System.Threading.Tasks;
@@ -67,21 +68,58 @@ namespace Flow.Launcher.Core.Plugin
         public override async Task ReloadDataAsync()
         {
             var oldProcess = ClientProcess;
-            ClientProcess = Process.Start(StartInfo)!;
-            ArgumentNullException.ThrowIfNull(ClientProcess);
+            await DisposeJsonRPCAsync();
+            await TerminateProcessAsync(oldProcess);
+            ClientProcess = null!;
+
+            var newProcess = Process.Start(StartInfo);
+            ArgumentNullException.ThrowIfNull(newProcess);
+            ClientProcess = newProcess;
+            _jobObject.AssignProcess(ClientProcess);
+
             SetupPipe(ClientProcess);
+            ErrorStream = ClientProcess.StandardError;
+
+            SetupJsonRPC();
+            _ = ReadErrorAsync();
+            await InitializeJsonRPCAsync(Context);
             await base.ReloadDataAsync();
-            oldProcess.Kill(true);
-            await oldProcess.WaitForExitAsync();
-            oldProcess.Dispose();
         }
 
         public override async ValueTask DisposeAsync()
         {
             await base.DisposeAsync();
-            ClientProcess.Kill(true);
-            await ClientProcess.WaitForExitAsync();
-            ClientProcess.Dispose();
+            await TerminateProcessAsync(ClientProcess);
+            ClientProcess = null!;
+        }
+
+        private static async ValueTask TerminateProcessAsync(Process? process)
+        {
+            if (process == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(true);
+                    await process.WaitForExitAsync();
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                // Process already exited or was never started
+            }
+            catch (Win32Exception)
+            {
+                // Process already exited or cannot be terminated
+            }
+            finally
+            {
+                process.Dispose();
+            }
         }
     }
 }

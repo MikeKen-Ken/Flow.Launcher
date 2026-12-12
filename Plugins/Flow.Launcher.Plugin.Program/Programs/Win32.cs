@@ -288,6 +288,13 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 new()
                 {
                     Title = api.GetTranslation("flowlauncher_plugin_program_open_containing_folder"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "program.open-containing-folder",
+                        Label = api.GetTranslation("flowlauncher_plugin_program_open_containing_folder"),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = _ =>
                     {
                         Main.Context.API.OpenDirectory(ParentDirectory, FullPath);
@@ -310,6 +317,13 @@ namespace Flow.Launcher.Plugin.Program.Programs
             return new Result
             {
                 Title = api.GetTranslation("flowlauncher_plugin_program_open_target_folder"),
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "program.open-target-folder",
+                    Label = api.GetTranslation("flowlauncher_plugin_program_open_target_folder"),
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
                     api.OpenDirectory(Path.GetDirectoryName(ExecutablePath), ExecutablePath);
@@ -337,7 +351,7 @@ namespace Flow.Launcher.Plugin.Program.Programs
                     IcoPath = path,
                     FullPath = path,
                     UniqueIdentifier = path,
-                    ParentDirectory = Directory.GetParent(path).FullName,
+                    ParentDirectory = Directory.GetParent(path)?.FullName ?? string.Empty,
                     Description = string.Empty,
                     Valid = true,
                     Enabled = true
@@ -462,6 +476,11 @@ namespace Flow.Launcher.Plugin.Program.Programs
         {
             try
             {
+                if (!File.Exists(path))
+                {
+                    return Default;
+                }
+
                 var program = Win32Program(path);
                 var info = FileVersionInfo.GetVersionInfo(path);
                 if (!string.IsNullOrEmpty(info.FileDescription))

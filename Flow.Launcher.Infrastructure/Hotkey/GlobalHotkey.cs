@@ -31,7 +31,8 @@ namespace Flow.Launcher.Infrastructure.Hotkey
         {
             using var curProcess = Process.GetCurrentProcess();
             using var curModule = curProcess.MainModule;
-            return PInvoke.SetWindowsHookEx(hookId, proc, PInvoke.GetModuleHandle(curModule.ModuleName), 0);
+            var moduleName = curModule?.ModuleName;
+            return PInvoke.SetWindowsHookEx(hookId, proc, PInvoke.GetModuleHandle(moduleName), 0);
         }
 
         public static SpecialKeyState CheckModifiers()
@@ -88,12 +89,9 @@ namespace Flow.Launcher.Infrastructure.Hotkey
 
         public void Dispose()
         {
-            hookId.Dispose();
+            GC.SuppressFinalize(this);
         }
 
-        ~GlobalHotkey()
-        {
-            Dispose();
-        }
+        public static void DisposeHook() => hookId?.Dispose();
     }
 }

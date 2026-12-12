@@ -198,7 +198,9 @@ public class QueryTextBoxClipboardHangTest
         while (!done() && DateTime.UtcNow < deadline)
         {
             var frame = new DispatcherFrame();
+#pragma warning disable VSTHRD001, VSTHRD110
             box.Dispatcher.BeginInvoke(DispatcherPriority.Background, () => frame.Continue = false);
+#pragma warning restore VSTHRD001, VSTHRD110
             Dispatcher.PushFrame(frame);
         }
     }

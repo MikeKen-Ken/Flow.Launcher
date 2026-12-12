@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Drawing.Text;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
@@ -19,6 +20,7 @@ namespace Flow.Launcher.ViewModel
 
         private static readonly PrivateFontCollection FontCollection = new();
         private static readonly Dictionary<string, string> Fonts = new();
+        private static readonly Lock _fontLock = new();
 
         private readonly HistoryPresentation _historyPresentation;
 
@@ -47,22 +49,21 @@ namespace Flow.Launcher.ViewModel
                         fontFamilyPath = Path.Combine(Result.PluginDirectory, fontFamilyPath);
                     }
 
-                    if (Fonts.TryGetValue(fontFamilyPath, out var value))
+                    string resolvedFontFamily;
+                    lock (_fontLock)
                     {
-                        Glyph = glyph with
+                        if (!Fonts.TryGetValue(fontFamilyPath, out resolvedFontFamily))
                         {
-                            FontFamily = value
-                        };
+                            FontCollection.AddFontFile(fontFamilyPath);
+                            resolvedFontFamily = $"{Path.GetDirectoryName(fontFamilyPath)}/#{FontCollection.Families[^1].Name}";
+                            Fonts[fontFamilyPath] = resolvedFontFamily;
+                        }
                     }
-                    else
+
+                    Glyph = glyph with
                     {
-                        FontCollection.AddFontFile(fontFamilyPath);
-                        Fonts[fontFamilyPath] = $"{Path.GetDirectoryName(fontFamilyPath)}/#{FontCollection.Families[^1].Name}";
-                        Glyph = glyph with
-                        {
-                            FontFamily = Fonts[fontFamilyPath]
-                        };
-                    }
+                        FontFamily = resolvedFontFamily
+                    };
                 }
                 else
                 {
@@ -171,6 +172,10 @@ namespace Flow.Launcher.ViewModel
         public Visibility ShowHistoryPresentation => _historyPresentation == null
             ? Visibility.Collapsed
             : Visibility.Visible;
+
+        public Visibility ShowDeleteHistoryButton => Result is LastOpenedHistoryResult { SourceHistoryItem: not null }
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         public Visibility ShowHistoryPluginName => string.IsNullOrEmpty(_historyPresentation?.PluginName)
             ? Visibility.Collapsed

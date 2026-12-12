@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -166,8 +167,20 @@ public static class ShellContextMenuDisplayHelper
 
     private static IMalloc GetMalloc()
     {
-        SHGetMalloc(out var pMalloc);
-        return (IMalloc)Marshal.GetTypedObjectForIUnknown(pMalloc, typeof(IMalloc));
+        var hr = SHGetMalloc(out var pMalloc);
+        if (hr != 0 || pMalloc == IntPtr.Zero)
+        {
+            throw Marshal.GetExceptionForHR(hr) ?? new COMException("SHGetMalloc failed", hr);
+        }
+
+        try
+        {
+            return (IMalloc)Marshal.GetTypedObjectForIUnknown(pMalloc, typeof(IMalloc));
+        }
+        finally
+        {
+            Marshal.Release(pMalloc);
+        }
     }
 
     /// <summary>
@@ -185,13 +198,20 @@ public static class ShellContextMenuDisplayHelper
     /// </summary>
     private static void ExecuteRunAsAdministrator(string fileName)
     {
-        Process.Start(new ProcessStartInfo
+        try
         {
-            FileName = fileName,
-            WorkingDirectory = Path.GetDirectoryName(fileName),
-            UseShellExecute = true,
-            Verb = "runas"
-        });
+            using var process = Process.Start(new ProcessStartInfo
+            {
+                FileName = fileName,
+                WorkingDirectory = Path.GetDirectoryName(fileName),
+                UseShellExecute = true,
+                Verb = "runas"
+            });
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+        {
+            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+        }
     }
 
     public static void ExecuteContextMenuItem(string fileName, uint menuItemId, string verb = null)
@@ -201,6 +221,9 @@ public static class ShellContextMenuDisplayHelper
             ExecuteRunAsAdministrator(fileName);
             return;
         }
+
+        if (menuItemId < ContextMenuStartId)
+            throw new ArgumentOutOfRangeException(nameof(menuItemId));
 
         IMalloc malloc = null;
         IntPtr originalPidl = IntPtr.Zero;
@@ -234,16 +257,20 @@ public static class ShellContextMenuDisplayHelper
             contextMenu.QueryContextMenu(hMenu, 0, ContextMenuStartId, ContextMenuEndId, (uint)ContextMenuFlags.Explore);
 
             var directory = Path.GetDirectoryName(fileName);
-            var invokeCommandInfo = new CMINVOKECOMMANDINFO
+            var verbOffset = (IntPtr)(menuItemId - ContextMenuStartId);
+            var invokeCommandInfo = new CMINVOKECOMMANDINFOEX
             {
-                cbSize = (uint)Marshal.SizeOf(typeof(CMINVOKECOMMANDINFO)),
+                cbSize = (uint)Marshal.SizeOf(typeof(CMINVOKECOMMANDINFOEX)),
                 fMask = (uint)ContextMenuInvokeCommandFlags.Unicode,
                 hwnd = IntPtr.Zero,
-                lpVerb = (IntPtr)(menuItemId - ContextMenuStartId),
+                lpVerb = verbOffset,
                 lpParameters = null,
-                lpDirectory = null,
+                lpDirectory = directory,
                 nShow = 1,
                 hIcon = IntPtr.Zero,
+                lpVerbW = verbOffset,
+                lpParametersW = null,
+                lpDirectoryW = directory,
             };
 
             hr = contextMenu.InvokeCommand(ref invokeCommandInfo);
@@ -358,7 +385,11 @@ public static class ShellContextMenuDisplayHelper
                                MenuItemInformationMask.Submenu | MenuItemInformationMask.Id)
             };
 
-            GetMenuItemInfo(hMenu, i, true, ref mii);
+            if (!GetMenuItemInfo(hMenu, i, true, ref mii))
+            {
+                continue;
+            }
+
             var menuText = new StringBuilder(256);
             uint result = GetMenuString(hMenu, mii.wID, menuText, menuText.Capacity, 0);
 
@@ -376,6 +407,11 @@ public static class ShellContextMenuDisplayHelper
             }
             else if (!string.IsNullOrWhiteSpace(menuText.ToString()))
             {
+                if (mii.wID < ContextMenuStartId)
+                {
+                    continue;
+                }
+
                 var commandBuilder = new StringBuilder(256);
                 contextMenu.GetCommandString(
                     mii.wID - ContextMenuStartId,
@@ -406,6 +442,9 @@ public static class ShellContextMenuDisplayHelper
 
     private static BitmapSource GetBitmapSourceFromHBitmap(IntPtr hBitmap)
     {
+        if (hBitmap == IntPtr.Zero)
+            return null;
+
         try
         {
             var bitmapSource = Imaging.CreateBitmapSourceFromHBitmap(
@@ -415,11 +454,6 @@ public static class ShellContextMenuDisplayHelper
                 BitmapSizeOptions.FromWidthAndHeight(16, 16)
             );
 
-            if (!DeleteObject(hBitmap))
-            {
-                throw new Exception("Failed to delete HBitmap.");
-            }
-
             // Menu discovery runs on an STA worker; the UI consumes these icons later.
             bitmapSource.Freeze();
             return bitmapSource;
@@ -427,6 +461,10 @@ public static class ShellContextMenuDisplayHelper
         catch (COMException)
         {
             // ignore
+        }
+        finally
+        {
+            DeleteObject(hBitmap);
         }
 
         return null;
@@ -520,6 +558,27 @@ public struct CMINVOKECOMMANDINFO
     public IntPtr hIcon;
 }
 
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct CMINVOKECOMMANDINFOEX
+{
+    public uint cbSize;
+    public uint fMask;
+    public IntPtr hwnd;
+    public IntPtr lpVerb;
+    [MarshalAs(UnmanagedType.LPStr)] public string lpParameters;
+    [MarshalAs(UnmanagedType.LPStr)] public string lpDirectory;
+    public int nShow;
+    public uint dwHotKey;
+    public IntPtr hIcon;
+    [MarshalAs(UnmanagedType.LPStr)] public string lpTitle;
+    public IntPtr lpVerbW;
+    [MarshalAs(UnmanagedType.LPWStr)] public string lpParametersW;
+    [MarshalAs(UnmanagedType.LPWStr)] public string lpDirectoryW;
+    [MarshalAs(UnmanagedType.LPWStr)] public string lpTitleW;
+    public int ptInvokeX;
+    public int ptInvokeY;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public struct MENUITEMINFO
 {
@@ -546,7 +605,7 @@ public interface IContextMenu
     int QueryContextMenu(IntPtr hmenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
 
     [PreserveSig]
-    int InvokeCommand(ref CMINVOKECOMMANDINFO pici);
+    int InvokeCommand(ref CMINVOKECOMMANDINFOEX pici);
 
     [PreserveSig]
     int GetCommandString(uint idcmd, uint uflags, IntPtr reserved, StringBuilder commandstring, int cch);

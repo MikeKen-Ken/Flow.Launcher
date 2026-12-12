@@ -487,6 +487,13 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 new()
                 {
                     Title = api.GetTranslation("flowlauncher_plugin_program_open_containing_folder"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "program.open-containing-folder",
+                        Label = api.GetTranslation("flowlauncher_plugin_program_open_containing_folder"),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = _ =>
                     {
                         Main.Context.API.OpenDirectory(Location);
@@ -512,6 +519,11 @@ namespace Flow.Launcher.Plugin.Program.Programs
                     },
                     Action = c =>
                     {
+                        if (!Main.EnsureProgramExists(Location, isDirectory: true))
+                        {
+                            return false;
+                        }
+
                         _ = Task.Run(() => Launch(true)).ConfigureAwait(false);
                         return true;
                     },
@@ -609,7 +621,7 @@ namespace Flow.Launcher.Plugin.Program.Programs
                     int min = int.MaxValue;
                     foreach (var logo in logos)
                     {
-                        var imageStream = File.OpenRead(logo);
+                        using var imageStream = File.OpenRead(logo);
                         var decoder = BitmapDecoder.Create(imageStream, BitmapCreateOptions.IgnoreColorProfile,
                             BitmapCacheOption.None);
                         var height = decoder.Frames[0].PixelHeight;

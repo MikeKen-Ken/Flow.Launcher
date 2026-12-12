@@ -99,7 +99,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         private async IAsyncEnumerable<SearchResult> ExecuteSearchAsync(EverythingSearchOption option, [EnumeratorCancellation] CancellationToken token)
         {
-            var currentApi = api ?? throw new InvalidOperationException("Everything API is not initialized.");
+            var currentApi = GetApiSnapshot() ?? throw new InvalidOperationException("Everything API is not initialized.");
             var enumerator = currentApi.SearchAsync(option, token).GetAsyncEnumerator(token);
             try
             {
@@ -116,7 +116,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                     }
                     catch (Exception ex) when (IsAvailabilityException(ex))
                     {
-                        throw WrapEngineNotAvailableException(ex);
+                        throw WrapEngineNotAvailableException(ex, currentApi);
                     }
 
                     if (!hasNext)
@@ -146,17 +146,27 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         public void ReloadApi()
         {
+            IEverythingApi oldApi;
             lock (_syncRoot)
             {
                 if (string.IsNullOrEmpty(_sdkDirectory))
                     return;
 
-                if (api is IDisposable disposable)
-                    disposable.Dispose();
-
+                oldApi = api;
                 api = null;
                 InitializeApiCoreLocked(_sdkDirectory);
                 isApiInitialized = true;
+            }
+
+            if (oldApi is IDisposable disposable)
+                disposable.Dispose();
+        }
+
+        private IEverythingApi GetApiSnapshot()
+        {
+            lock (_syncRoot)
+            {
+                return api;
             }
         }
 
@@ -181,14 +191,15 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
         public bool TryGetFolderSize(string folderPath, out ulong size)
         {
             size = 0;
-            return api?.TryGetFolderSize(folderPath, out size) ?? false;
+            return GetApiSnapshot()?.TryGetFolderSize(folderPath, out size) ?? false;
         }
 
         private async Task EnsureAvailableAsync(CancellationToken token)
         {
+            var currentApi = GetApiSnapshot() ?? throw new InvalidOperationException("Everything API is not initialized.");
             try
             {
-                await api.CheckAvailableAsync(token);
+                await currentApi.CheckAvailableAsync(token);
             }
             catch (OperationCanceledException)
             {
@@ -196,7 +207,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             catch (Exception ex) when (IsAvailabilityException(ex))
             {
-                throw WrapEngineNotAvailableException(ex);
+                throw WrapEngineNotAvailableException(ex, currentApi);
             }
         }
 
@@ -205,11 +216,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             exception is DllNotFoundException ||
             exception is EntryPointNotFoundException;
 
-        internal EngineNotAvailableException WrapEngineNotAvailableException(Exception exception)
+        internal EngineNotAvailableException WrapEngineNotAvailableException(Exception exception, IEverythingApi currentApi = null)
         {
             var engineName = Enum.GetName(Settings.IndexSearchEngineOption.Everything)!;
+            currentApi ??= GetApiSnapshot();
 
-            if (exception is Exceptions.IPCErrorException && api is LegacyEverythingApi)
+            if (exception is Exceptions.IPCErrorException && currentApi is LegacyEverythingApi)
             {
                 return new EngineNotAvailableException(engineName,
                     Localize.flowlauncher_plugin_everything_click_to_launch_or_install(),
@@ -228,8 +240,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
             return new EngineNotAvailableException(engineName,
                 Localize.flowlauncher_plugin_everything_architecture_check(),
-                Constants.GeneralSearchErrorImagePath,
-                Localize.flowlauncher_plugin_everything_sdk_issue());
+                Localize.flowlauncher_plugin_everything_sdk_issue(),
+                Constants.GeneralSearchErrorImagePath);
         }
 
         private async ValueTask<bool> ClickToInstallEverythingAsync(ActionContext _)
@@ -255,21 +267,28 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
         }
 
-        public bool IsFastSortOption(EverythingSortOption sortOption) => api.IsFastSortOption(sortOption);
+        public bool IsFastSortOption(EverythingSortOption sortOption) =>
+            GetApiSnapshot()?.IsFastSortOption(sortOption) ?? false;
 
-        public Task IncrementRunCounterAsync(string fileOrFolder) => api.IncrementRunCounterAsync(fileOrFolder);
+        public Task IncrementRunCounterAsync(string fileOrFolder) =>
+            GetApiSnapshot()?.IncrementRunCounterAsync(fileOrFolder) ?? Task.CompletedTask;
 
         /// <summary>
         /// Disposes the underlying Everything API instance if it implements <see cref="IDisposable"/>.
         /// </summary>
         public void Dispose()
         {
+            IEverythingApi currentApi;
             lock (_syncRoot)
             {
-                if (api is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                currentApi = api;
+                api = null;
+                isApiInitialized = false;
+            }
+
+            if (currentApi is IDisposable disposable)
+            {
+                disposable.Dispose();
             }
         }
     }

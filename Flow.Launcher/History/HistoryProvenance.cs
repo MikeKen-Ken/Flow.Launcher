@@ -30,6 +30,12 @@ public sealed class HistoryProvenance
     /// </summary>
     public bool FromContextMenu { get; set; }
 
+    /// <summary>
+    /// True when the result was launched elevated via shortcut (for example Ctrl+Shift+Enter)
+    /// and should replay with elevated modifiers.
+    /// </summary>
+    public bool RunAsAdministrator { get; set; }
+
     public static HistoryProvenance Capture(Result result, PluginMetadata pluginMetadata)
     {
         var action = result.HistoryAction;
@@ -98,7 +104,8 @@ public sealed class HistoryProvenance
             ActionLabel = ActionLabel,
             ActionKind = ActionKind,
             ReplayMode = ReplayMode,
-            FromContextMenu = FromContextMenu
+            FromContextMenu = FromContextMenu,
+            RunAsAdministrator = RunAsAdministrator
         };
     }
 }

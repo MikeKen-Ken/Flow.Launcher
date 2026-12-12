@@ -84,7 +84,24 @@ namespace Flow.Launcher.Plugin.Sys
             var isEmptyQuery = string.IsNullOrWhiteSpace(query.Search);
             foreach (var c in commands)
             {
-                var command = _settings.Commands.First(x => x.Key == c.Title);
+                var command = _settings.Commands.FirstOrDefault(x => x.Key == c.Title);
+                if (command is null)
+                {
+                    command = new Command
+                    {
+                        Key = c.Title,
+                        Keyword = c.Title,
+                        Name = GetTitle(c.Title),
+                        Description = GetDescription(c.Title)
+                    };
+                    _settings.Commands.Add(command);
+                }
+                else if (string.IsNullOrEmpty(command.Name) || string.IsNullOrEmpty(command.Description))
+                {
+                    command.Name = GetTitle(command.Key);
+                    command.Description = GetDescription(command.Key);
+                }
+
                 c.Title = command.Name;
                 c.SubTitle = command.Description;
                 if (isEmptyQuery)
@@ -96,7 +113,7 @@ namespace Flow.Launcher.Plugin.Sys
                 // Match from localized title & localized subtitle & keyword
                 var titleMatch = Context.API.FuzzySearch(query.Search, c.Title);
                 var subTitleMatch = Context.API.FuzzySearch(query.Search, c.SubTitle);
-                var keywordMatch = Context.API.FuzzySearch(query.Search, command.Keyword);
+                var keywordMatch = Context.API.FuzzySearch(query.Search, command.Keyword ?? string.Empty);
 
                 // Get the largest score from them
                 var score = Math.Max(titleMatch.Score, subTitleMatch.Score);
@@ -154,7 +171,7 @@ namespace Flow.Launcher.Plugin.Sys
 
         private void UpdateLocalizedNameDescription(bool force)
         {
-            if (string.IsNullOrEmpty(_settings.Commands[0].Name) || force)
+            if (_settings.Commands.Count > 0 && (string.IsNullOrEmpty(_settings.Commands[0].Name) || force))
             {
                 foreach (var c in _settings.Commands)
                 {
@@ -179,6 +196,7 @@ namespace Flow.Launcher.Plugin.Sys
                     return false;
                 }
 
+                Marshal.SetLastPInvokeError(0);
                 if (!PInvoke.LookupPrivilegeValue(null, PInvoke.SE_SHUTDOWN_NAME, out var luid))
                 {
                     return false;
@@ -191,12 +209,13 @@ namespace Flow.Launcher.Plugin.Sys
                 };
 
                 Span<byte> previous = stackalloc byte[sizeof(TOKEN_PRIVILEGES)];
+                Marshal.SetLastPInvokeError(0);
                 if (!PInvoke.AdjustTokenPrivileges(token, false, &privileges, previous, out var _))
                 {
                     return false;
                 }
 
-                if (Marshal.GetLastWin32Error() != (int)WIN32_ERROR.NO_ERROR)
+                if (Marshal.GetLastPInvokeError() != (int)WIN32_ERROR.NO_ERROR)
                 {
                     return false;
                 }
@@ -309,6 +328,40 @@ namespace Flow.Launcher.Plugin.Sys
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
+        private static bool TryStartProcess(string fileName, string arguments = null)
+        {
+            try
+            {
+                using var _ = string.IsNullOrEmpty(arguments)
+                    ? Process.Start(fileName)
+                    : Process.Start(fileName, arguments);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Context.API.LogException(ClassName, $"Failed to start process: {fileName} {arguments}", e);
+                Context.API.ShowMsgError(Localize.flowlauncher_plugin_sys_dlgtitle_error(), e.Message);
+                return false;
+            }
+        }
+
+        private static bool ExecuteExitWindows(EXIT_WINDOWS_FLAGS flags, string shutdownFallbackArgs, bool requirePrivilege)
+        {
+            var canCallExitWindows = !requirePrivilege || EnableShutdownPrivilege();
+            if (canCallExitWindows)
+            {
+                Marshal.SetLastPInvokeError(0);
+                if (PInvoke.ExitWindowsEx(flags, REASON))
+                {
+                    return true;
+                }
+
+                Context.API.LogWarn(ClassName, $"ExitWindowsEx({flags}) failed with error {Marshal.GetLastPInvokeError()}, falling back to shutdown.exe");
+            }
+
+            return TryStartProcess("shutdown", shutdownFallbackArgs);
+        }
+
         private List<Result> Commands(Query query)
         {
             var results = new List<Result>();
@@ -320,6 +373,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Shutdown",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe7e8"),
                     IcoPath = "Images\\shutdown.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.shutdown",
+                        Label = Localize.flowlauncher_plugin_sys_shutdown_computer_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
@@ -332,10 +392,10 @@ namespace Flow.Launcher.Plugin.Sys
                         if (result == MessageBoxResult.Yes)
                         {
                             Context.API.SaveAppAllSettings();
-                            if (EnableShutdownPrivilege())
-                                PInvoke.ExitWindowsEx(EXIT_WINDOWS_FLAGS.EWX_SHUTDOWN | EXIT_WINDOWS_FLAGS.EWX_POWEROFF, REASON);
-                            else
-                                Process.Start("shutdown", "/s /t 0");
+                            return ExecuteExitWindows(
+                                EXIT_WINDOWS_FLAGS.EWX_SHUTDOWN | EXIT_WINDOWS_FLAGS.EWX_POWEROFF,
+                                "/s /t 0",
+                                requirePrivilege: true);
                         }
                         return true;
                     }
@@ -345,6 +405,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Restart",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe777"),
                     IcoPath = "Images\\restart.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.restart",
+                        Label = Localize.flowlauncher_plugin_sys_restart_computer_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
@@ -357,10 +424,10 @@ namespace Flow.Launcher.Plugin.Sys
                         if (result == MessageBoxResult.Yes)
                         {
                             Context.API.SaveAppAllSettings();
-                            if (EnableShutdownPrivilege())
-                                PInvoke.ExitWindowsEx(EXIT_WINDOWS_FLAGS.EWX_REBOOT, REASON);
-                            else
-                                Process.Start("shutdown", "/r /t 0");
+                            return ExecuteExitWindows(
+                                EXIT_WINDOWS_FLAGS.EWX_REBOOT,
+                                "/r /t 0",
+                                requirePrivilege: true);
                         }
                         return true;
                     }
@@ -370,6 +437,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Restart With Advanced Boot Options",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xecc5"),
                     IcoPath = "Images\\restart_advanced.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.restart-advanced",
+                        Label = Localize.flowlauncher_plugin_sys_restart_advanced_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
@@ -384,10 +458,10 @@ namespace Flow.Launcher.Plugin.Sys
                             // Save settings before advanced restart to avoid data loss
                             Context.API.SaveAppAllSettings();
 
-                            if (EnableShutdownPrivilege())
-                                PInvoke.ExitWindowsEx(EXIT_WINDOWS_FLAGS.EWX_REBOOT | EXIT_WINDOWS_FLAGS.EWX_BOOTOPTIONS, REASON);
-                            else
-                                Process.Start("shutdown", "/r /o /t 0");
+                            return ExecuteExitWindows(
+                                EXIT_WINDOWS_FLAGS.EWX_REBOOT | EXIT_WINDOWS_FLAGS.EWX_BOOTOPTIONS,
+                                "/r /o /t 0",
+                                requirePrivilege: true);
                         }
                         return true;
                     }
@@ -397,6 +471,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Log Off/Sign Out",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe77b"),
                     IcoPath = "Images\\logoff.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.logoff",
+                        Label = Localize.flowlauncher_plugin_sys_log_off_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
@@ -407,7 +488,12 @@ namespace Flow.Launcher.Plugin.Sys
                                 MessageBoxButton.YesNo, MessageBoxImage.Warning);
 
                         if (result == MessageBoxResult.Yes)
-                            PInvoke.ExitWindowsEx(EXIT_WINDOWS_FLAGS.EWX_LOGOFF, REASON);
+                        {
+                            return ExecuteExitWindows(
+                                EXIT_WINDOWS_FLAGS.EWX_LOGOFF,
+                                "/l",
+                                requirePrivilege: false);
+                        }
                         return true;
                     }
                 },
@@ -416,9 +502,22 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Lock",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72e"),
                     IcoPath = "Images\\lock.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.lock",
+                        Label = Localize.flowlauncher_plugin_sys_lock_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
-                        PInvoke.LockWorkStation();
+                        if (!PInvoke.LockWorkStation())
+                        {
+                            var error = Marshal.GetLastPInvokeError();
+                            Context.API.LogError(ClassName, $"LockWorkStation failed with Win32 error {error}");
+                            Context.API.ShowMsgError(Localize.flowlauncher_plugin_sys_dlgtitle_error());
+                            return false;
+                        }
                         return true;
                     }
                 },
@@ -427,6 +526,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Sleep",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xec46"),
                     IcoPath = "Images\\sleep.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.sleep",
+                        Label = Localize.flowlauncher_plugin_sys_sleep_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         Suspend(hibernate: false);
@@ -438,6 +544,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Hibernate",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe8be"),
                     IcoPath = "Images\\hibernate.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.hibernate",
+                        Label = Localize.flowlauncher_plugin_sys_hibernate_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action= c =>
                     {
                         Suspend(hibernate: true);
@@ -449,17 +562,27 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Index Option",
                     IcoPath = "Images\\indexoption.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe773"),
-                    Action = c =>
+                    HistoryAction = new HistoryActionDescriptor
                     {
-                        Process.Start("control.exe", "srchadmin.dll");
-                        return true;
-                    }
+                        Id = "sys.index-option",
+                        Label = Localize.flowlauncher_plugin_sys_indexoption_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
+                    Action = c => TryStartProcess("control.exe", "srchadmin.dll")
                 },
                 new Result
                 {
                     Title = "Empty Recycle Bin",
                     IcoPath = "Images\\recyclebin.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xea99"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.empty-recycle-bin",
+                        Label = Localize.flowlauncher_plugin_sys_emptyrecyclebin_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         // http://www.pinvoke.net/default.aspx/shell32/SHEmptyRecycleBin.html
@@ -482,17 +605,27 @@ namespace Flow.Launcher.Plugin.Sys
                     IcoPath = "Images\\openrecyclebin.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe74d"),
                     CopyText = recycleBinFolder,
-                    Action = c =>
+                    HistoryAction = new HistoryActionDescriptor
                     {
-                        Process.Start("explorer", recycleBinFolder);
-                        return true;
-                    }
+                        Id = "sys.open-recycle-bin",
+                        Label = Localize.flowlauncher_plugin_sys_openrecyclebin_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
+                    Action = c => TryStartProcess("explorer", recycleBinFolder)
                 },
                 new Result
                 {
                     Title = "Exit",
                     IcoPath = "Images\\app.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe89f"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.exit",
+                        Label = Localize.flowlauncher_plugin_sys_exit_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         Context.API.HideMainWindow();
@@ -505,6 +638,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Save Settings",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xea35"),
                     IcoPath = "Images\\app.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.save-settings",
+                        Label = Localize.flowlauncher_plugin_sys_save_all_settings_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.SaveAppAllSettings();
@@ -518,6 +658,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72c"),
                     Title = "Restart Flow Launcher",
                     IcoPath = "Images\\app.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.restart-flow",
+                        Label = Localize.flowlauncher_plugin_sys_restart_cmd(),
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.ShowQuery
+                    },
                     Action = c =>
                     {
                         Context.API.RestartApp();
@@ -529,6 +676,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Settings",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xf210"),
                     IcoPath = "Images\\app.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.settings",
+                        Label = Localize.flowlauncher_plugin_sys_setting_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         // Hide the window first then open setting dialog because main window can be topmost window which will still display on top of the setting dialog for a while
@@ -542,6 +696,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Reload Plugin Data",
                     IcoPath = "Images\\app.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72c"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.reload-plugin-data",
+                        Label = Localize.flowlauncher_plugin_sys_reload_plugin_data_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         // Hide the window first then show msg after done because sometimes the reload could take a while, so not to make user think it's frozen. 
@@ -559,6 +720,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Check For Update",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xede4"),
                     IcoPath = "Images\\checkupdate.png",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.check-for-update",
+                        Label = Localize.flowlauncher_plugin_sys_check_for_update_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.HideMainWindow();
@@ -573,6 +741,13 @@ namespace Flow.Launcher.Plugin.Sys
                     IcoPath = "Images\\app.png",
                     CopyText = Context.API.GetLogDirectory(),
                     AutoCompleteText = Context.API.GetLogDirectory(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.open-log-location",
+                        Label = Localize.flowlauncher_plugin_sys_open_log_location_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.OpenDirectory(Context.API.GetLogDirectory());
@@ -586,6 +761,13 @@ namespace Flow.Launcher.Plugin.Sys
                     IcoPath = "Images\\app.png",
                     CopyText = Documentation,
                     AutoCompleteText = Documentation,
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.tips",
+                        Label = Localize.flowlauncher_plugin_sys_open_docs_tips_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.OpenUrl(Documentation);
@@ -599,6 +781,13 @@ namespace Flow.Launcher.Plugin.Sys
                     IcoPath = "Images\\app.png",
                     CopyText = Context.API.GetDataDirectory(),
                     AutoCompleteText = Context.API.GetDataDirectory(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.open-userdata-folder",
+                        Label = Localize.flowlauncher_plugin_sys_open_userdata_location_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.OpenDirectory(Context.API.GetDataDirectory());
@@ -610,6 +799,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Toggle Game Mode",
                     IcoPath = "Images\\app.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\ue7fc"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.toggle-game-mode",
+                        Label = Localize.flowlauncher_plugin_sys_toggle_game_mode_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.ToggleGameMode();
@@ -621,6 +817,13 @@ namespace Flow.Launcher.Plugin.Sys
                     Title = "Set Flow Launcher Theme",
                     IcoPath = "Images\\app.png",
                     Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\ue790"),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "sys.set-theme",
+                        Label = Localize.flowlauncher_plugin_sys_theme_selector_cmd(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         if (string.IsNullOrEmpty(query.ActionKeyword))

@@ -141,7 +141,7 @@ namespace Flow.Launcher
 
         public void OpenSettingDialog()
         {
-            Application.Current.Dispatcher.Invoke(() =>
+            Application.Current?.Dispatcher?.Invoke(() =>
             {
                 SettingWindow sw = SingletonWindowOpener.Open<SettingWindow>();
             });
@@ -149,7 +149,7 @@ namespace Flow.Launcher
 
         public bool OpenPluginSettingsWindow(string pluginId)
         {
-            return Application.Current.Dispatcher.Invoke(() =>
+            return Application.Current?.Dispatcher?.Invoke(() =>
             {
                 try
                 {
@@ -168,7 +168,7 @@ namespace Flow.Launcher
                     ShowMsgError(Localize.pluginSettingsWindowOpenFailed());
                     return false;
                 }
-            });
+            }) ?? false;
         }
 
         public void ShellRun(string cmd, string filename = "cmd.exe")
@@ -329,20 +329,14 @@ namespace Flow.Launcher
 
         public T LoadSettingJsonStorage<T>() where T : new()
         {
-            var type = typeof(T);
-            if (!_pluginJsonStorages.ContainsKey(type))
-                _pluginJsonStorages[type] = new PluginJsonStorage<T>();
-
-            return ((PluginJsonStorage<T>)_pluginJsonStorages[type]).Load();
+            var storage = (PluginJsonStorage<T>)_pluginJsonStorages.GetOrAdd(typeof(T), static _ => new PluginJsonStorage<T>());
+            return storage.Load();
         }
 
         public void SaveSettingJsonStorage<T>() where T : new()
         {
-            var type = typeof(T);
-            if (!_pluginJsonStorages.ContainsKey(type))
-                _pluginJsonStorages[type] = new PluginJsonStorage<T>();
-
-            ((PluginJsonStorage<T>)_pluginJsonStorages[type]).Save();
+            var storage = (PluginJsonStorage<T>)_pluginJsonStorages.GetOrAdd(typeof(T), static _ => new PluginJsonStorage<T>());
+            storage.Save();
         }
 
         public void OpenDirectory(string directoryPath, string fileNameOrFilePath = null)
@@ -580,20 +574,20 @@ namespace Flow.Launcher
 
         public async Task<T> LoadCacheBinaryStorageAsync<T>(string cacheName, string cacheDirectory, T defaultData) where T : new()
         {
-            var type = typeof(T);
-            if (!_pluginBinaryStorages.ContainsKey((cacheName, cacheDirectory, type)))
-                _pluginBinaryStorages[(cacheName, cacheDirectory, type)] = new PluginBinaryStorage<T>(cacheName, cacheDirectory);
+            var storage = (PluginBinaryStorage<T>)_pluginBinaryStorages.GetOrAdd(
+                (cacheName, cacheDirectory, typeof(T)),
+                static key => new PluginBinaryStorage<T>(key.Item1, key.Item2));
 
-            return await ((PluginBinaryStorage<T>)_pluginBinaryStorages[(cacheName, cacheDirectory, type)]).TryLoadAsync(defaultData);
+            return await storage.TryLoadAsync(defaultData);
         }
 
         public async Task SaveCacheBinaryStorageAsync<T>(string cacheName, string cacheDirectory) where T : new()
         {
-            var type = typeof(T);
-            if (!_pluginBinaryStorages.ContainsKey((cacheName, cacheDirectory, type)))
-                _pluginBinaryStorages[(cacheName, cacheDirectory, type)] = new PluginBinaryStorage<T>(cacheName, cacheDirectory);
+            var storage = (PluginBinaryStorage<T>)_pluginBinaryStorages.GetOrAdd(
+                (cacheName, cacheDirectory, typeof(T)),
+                static key => new PluginBinaryStorage<T>(key.Item1, key.Item2));
 
-            await ((PluginBinaryStorage<T>)_pluginBinaryStorages[(cacheName, cacheDirectory, type)]).SaveAsync();
+            await storage.SaveAsync();
         }
 
         public ValueTask<ImageSource> LoadImageAsync(string path, bool loadFullImage = false, bool cacheImage = true) =>

@@ -54,8 +54,10 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
                 {
                     continue;
                 }
-                // # is URI syntax for the fragment component, need to be encoded so LocalPath returns complete path   
-                var encodedFragmentPath = rawFragmentPath.Replace("#", "%23", StringComparison.OrdinalIgnoreCase);
+                // System.ItemUrl returns unescaped path characters; escape '%' before '#' so Uri.LocalPath preserves literal '%' and '#'.
+                var encodedFragmentPath = rawFragmentPath
+                    .Replace("%", "%25", StringComparison.Ordinal)
+                    .Replace("#", "%23", StringComparison.Ordinal);
 
                 var path = new Uri(encodedFragmentPath).LocalPath;
 

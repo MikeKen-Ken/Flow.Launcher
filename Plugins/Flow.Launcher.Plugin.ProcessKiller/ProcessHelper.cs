@@ -43,27 +43,31 @@ namespace Flow.Launcher.Plugin.ProcessKiller
         /// <summary>
         /// Get title based on process name and id
         /// </summary>
-        public static string GetProcessNameIdTitle(Process p)
+        public static string GetProcessNameIdTitle(ProcessSnapshot p)
         {
             var sb = new StringBuilder();
-            sb.Append(p.ProcessName);
+            sb.Append(p.Name);
             sb.Append(" - ");
             sb.Append(p.Id);
             return sb.ToString();
         }
 
         /// <summary>
-        /// Returns a Process for evey running non-system process
+        /// Returns a snapshot for every running non-system process
         /// </summary>
-        public List<Process> GetMatchingProcesses()
+        public List<ProcessSnapshot> GetMatchingProcesses()
         {
-            var processlist = new List<Process>();
+            var processlist = new List<ProcessSnapshot>();
 
             foreach (var p in Process.GetProcesses())
             {
-                if (IsSystemProcessOrFlowLauncher(p)) continue;
+                using (p)
+                {
+                    if (IsSystemProcessOrFlowLauncher(p))
+                        continue;
 
-                processlist.Add(p);
+                    processlist.Add(new ProcessSnapshot(p.Id, p.ProcessName, TryGetProcessFilename(p)));
+                }
             }
 
             return processlist;
@@ -103,15 +107,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                     // Ensure each process ID is processed only once
                     if (processedProcessIds.TryAdd((int)processId, 0))
                     {
-                        try
-                        {
-                            var process = Process.GetProcessById((int)processId);
-                            processDict.TryAdd((int)processId, windowTitle);
-                        }
-                        catch
-                        {
-                            // Handle exceptions (e.g., process exited)
-                        }
+                        processDict.TryAdd((int)processId, windowTitle);
                     }
                 }
             });
@@ -137,24 +133,62 @@ namespace Flow.Launcher.Plugin.ProcessKiller
         /// <summary>
         /// Returns all non-system processes whose file path matches the given processPath
         /// </summary>
-        public IEnumerable<Process> GetSimilarProcesses(string processPath)
+        public List<ProcessSnapshot> GetSimilarProcesses(string processPath)
         {
-            return Process.GetProcesses().Where(p => !IsSystemProcessOrFlowLauncher(p) && TryGetProcessFilename(p) == processPath);
+            if (string.IsNullOrWhiteSpace(processPath))
+            {
+                return [];
+            }
+
+            var similarProcesses = new List<ProcessSnapshot>();
+            foreach (var p in Process.GetProcesses())
+            {
+                using (p)
+                {
+                    if (IsSystemProcessOrFlowLauncher(p))
+                        continue;
+
+                    var filename = TryGetProcessFilename(p);
+                    if (!string.IsNullOrEmpty(filename) &&
+                        string.Equals(filename, processPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        similarProcesses.Add(new ProcessSnapshot(p.Id, p.ProcessName, filename));
+                    }
+                }
+            }
+
+            return similarProcesses;
         }
 
-        public static void TryKill(Process p)
+        public static bool TryKill(int processId, string processName, out string error)
         {
+            error = null;
             try
             {
-                if (!p.HasExited)
+                using var process = Process.GetProcessById(processId);
+                if (!process.HasExited)
                 {
-                    p.Kill();
-                    p.WaitForExit(50);
+                    process.Kill();
+                    process.WaitForExit(50);
                 }
+
+                return true;
+            }
+            catch (ArgumentException)
+            {
+                // Process has already exited.
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                // Process has already exited.
+                return true;
             }
             catch (Exception e)
             {
-                Main.Context.API.LogException(ClassName, $"Failed to kill process {p.ProcessName}", e);
+                error = e.Message;
+                Main.Context.API.LogException(ClassName, $"Failed to kill process {processName} ({processId})", e);
+                return false;
             }
         }
 

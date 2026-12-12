@@ -322,12 +322,19 @@ namespace Flow.Launcher.Core.Resource
             {
                 foreach (var f in files)
                 {
-                    var r = new ResourceDictionary
+                    try
                     {
-                        Source = new Uri(f, UriKind.Absolute)
-                    };
-                    dicts.Add(r);
-                    _oldResources.Add(r);
+                        var r = new ResourceDictionary
+                        {
+                            Source = new Uri(f, UriKind.Absolute)
+                        };
+                        dicts.Add(r);
+                        _oldResources.Add(r);
+                    }
+                    catch (Exception e)
+                    {
+                        PublicApi.Instance.LogException(ClassName, $"Failed to load language file <{f}>", e);
+                    }
                 }
             }
         }
@@ -400,7 +407,7 @@ namespace Flow.Launcher.Core.Resource
             // Update plugin metadata name & description
             foreach (var p in PluginManager.GetTranslationPlugins())
             {
-                if (p.Plugin is not IPluginI18n pluginI18N) return;
+                if (p.Plugin is not IPluginI18n pluginI18N) continue;
                 try
                 {
                     p.Metadata.Name = pluginI18N.GetTranslatedPluginTitle();

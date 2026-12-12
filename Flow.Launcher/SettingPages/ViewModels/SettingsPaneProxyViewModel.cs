@@ -45,7 +45,7 @@ public partial class SettingsPaneProxyViewModel : BaseModel
         using var client = new HttpClient(handler);
         try
         {
-            var response = await client.GetAsync(_updater.GitHubRepository);
+            using var response = await client.GetAsync(_updater.GitHubRepository);
             return response.IsSuccessStatusCode ? "proxyIsCorrect" : "proxyConnectFailed";
         }
         catch

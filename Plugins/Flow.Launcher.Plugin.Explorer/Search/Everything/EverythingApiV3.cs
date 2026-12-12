@@ -17,6 +17,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         private readonly string _instanceName;
         private IntPtr _client;
+        private int _disposed;
 
         public EverythingApiV3(string instanceName)
         {
@@ -62,17 +63,23 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         public async Task CheckAvailableAsync(CancellationToken token = default)
         {
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+
             try
             {
                 await _semaphore.WaitAsync(token);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
                 return;
             }
 
             try
             {
+                if (Volatile.Read(ref _disposed) != 0)
+                    return;
+
                 token.ThrowIfCancellationRequested();
 
                 if (!EverythingClientConnected())
@@ -80,12 +87,15 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                _semaphore.Release();
+                ReleaseSemaphoreSafe();
             }
         }
 
         private async IAsyncEnumerable<SearchResult> SearchCoreAsync(EverythingSearchOption option, [EnumeratorCancellation] CancellationToken token)
         {
+            if (Volatile.Read(ref _disposed) != 0)
+                yield break;
+
             var query = EverythingHelper.PrepareQuery(option);
             var preparedOption = query.Option;
 
@@ -93,14 +103,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             {
                 await _semaphore.WaitAsync(token);
             }
-            catch (OperationCanceledException)
+            catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
                 yield break;
             }
 
             try
             {
-                if (token.IsCancellationRequested)
+                if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
                     yield break;
 
                 if (!EverythingClientConnected())
@@ -111,21 +121,33 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                _semaphore.Release();
+                ReleaseSemaphoreSafe();
             }
         }
 
         public async Task IncrementRunCounterAsync(string fileOrFolder)
         {
-            var _entered = await _semaphore.WaitAsync(TimeSpan.FromSeconds(1));
-            if (!_entered)
+            if (Volatile.Read(ref _disposed) != 0)
+                return;
+
+            bool entered;
+            try
+            {
+                entered = await _semaphore.WaitAsync(TimeSpan.FromSeconds(1));
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            if (!entered)
             {
                 // If we can't acquire the semaphore within the timeout, we skip incrementing the run count to avoid blocking.
                 return;
             }
             try
             {
-                if (EverythingClientConnected())
+                if (Volatile.Read(ref _disposed) == 0 && EverythingClientConnected())
                 {
                     try
                     {
@@ -145,22 +167,32 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                _semaphore.Release();
+                ReleaseSemaphoreSafe();
             }
         }
 
         public bool TryGetFolderSize(string folderPath, out ulong size)
         {
             size = 0;
-            if (string.IsNullOrEmpty(folderPath))
+            if (string.IsNullOrEmpty(folderPath) || Volatile.Read(ref _disposed) != 0)
                 return false;
 
-            if (!_semaphore.Wait(TimeSpan.FromMilliseconds(50)))
+            bool entered;
+            try
+            {
+                entered = _semaphore.Wait(TimeSpan.FromMilliseconds(50));
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            if (!entered)
                 return false;
 
             try
             {
-                if (!EverythingClientConnected())
+                if (Volatile.Read(ref _disposed) != 0 || !EverythingClientConnected())
                     return false;
 
                 var result = Everything3ApiDllImport.Everything3_GetFolderSizeFromFilenameW(_client, folderPath);
@@ -176,17 +208,33 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                _semaphore.Release();
+                ReleaseSemaphoreSafe();
             }
         }
 
         public bool IsFastSortOption(EverythingSortOption sortOption)
         {
-            if (!_semaphore.Wait(TimeSpan.FromSeconds(1)))
+            if (Volatile.Read(ref _disposed) != 0)
+                return false;
+
+            bool entered;
+            try
+            {
+                entered = _semaphore.Wait(TimeSpan.FromSeconds(1));
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+
+            if (!entered)
                 return false;
 
             try
             {
+                if (Volatile.Read(ref _disposed) != 0)
+                    return false;
+
                 if (!EverythingClientConnected())
                     throw new IPCErrorException();
 
@@ -205,7 +253,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                _semaphore.Release();
+                ReleaseSemaphoreSafe();
             }
 
             return false;
@@ -413,12 +461,43 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             _client = IntPtr.Zero;
         }
 
+        private void ReleaseSemaphoreSafe()
+        {
+            try
+            {
+                _semaphore.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Instance was disposed concurrently.
+            }
+        }
+
         /// <summary>
         /// Releases the named pipe client handle when the instance is disposed.
         /// </summary>
         public void Dispose()
         {
-            DestroyEverythingClient(_client);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            try
+            {
+                _semaphore.Wait();
+                try
+                {
+                    DestroyEverythingClient(_client);
+                }
+                finally
+                {
+                    _semaphore.Release();
+                }
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed
+            }
+
             _semaphore.Dispose();
         }
 

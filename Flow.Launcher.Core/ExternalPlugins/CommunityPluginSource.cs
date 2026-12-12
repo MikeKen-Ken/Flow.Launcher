@@ -40,7 +40,10 @@ namespace Flow.Launcher.Core.ExternalPlugins
 
             var request = new HttpRequestMessage(HttpMethod.Get, ManifestFileUrl);
 
-            request.Headers.Add("If-None-Match", latestEtag);
+            if (!string.IsNullOrEmpty(latestEtag))
+            {
+                request.Headers.Add("If-None-Match", latestEtag);
+            }
 
             try
             {
@@ -49,9 +52,16 @@ namespace Flow.Launcher.Core.ExternalPlugins
 
                 if (response.StatusCode == HttpStatusCode.OK)
                 {
-                    plugins = await response.Content
+                    var loadedPlugins = await response.Content
                         .ReadFromJsonAsync<List<UserPlugin>>(PluginStoreItemSerializationOption, cancellationToken: token)
                         .ConfigureAwait(false);
+                    if (loadedPlugins == null)
+                    {
+                        PublicApi.Instance.LogWarn(ClassName, $"Deserialized null plugin list from {ManifestFileUrl}");
+                        return null;
+                    }
+
+                    plugins = loadedPlugins;
                     latestEtag = response.Headers.ETag?.Tag;
 
                     PublicApi.Instance.LogInfo(ClassName, $"Loaded {plugins.Count} plugins from {ManifestFileUrl}");
@@ -59,6 +69,12 @@ namespace Flow.Launcher.Core.ExternalPlugins
                 }
                 else if (response.StatusCode == HttpStatusCode.NotModified)
                 {
+                    if (plugins == null || plugins.Count == 0)
+                    {
+                        PublicApi.Instance.LogWarn(ClassName, $"Resource {ManifestFileUrl} returned 304 Not Modified without cached plugins.");
+                        return null;
+                    }
+
                     PublicApi.Instance.LogInfo(ClassName, $"Resource {ManifestFileUrl} has not been modified.");
                     return plugins;
                 }

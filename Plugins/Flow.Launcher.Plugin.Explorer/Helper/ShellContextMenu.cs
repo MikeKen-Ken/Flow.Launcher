@@ -49,7 +49,7 @@ namespace Peter
         /// <summary>Ensure all resources get released</summary>
         ~ShellContextMenu()
         {
-            ReleaseAll();
+            ReleaseAll(disposing: false);
         }
 
         #endregion
@@ -70,7 +70,7 @@ namespace Peter
                 IntPtr.Zero,
                 out ctxMenuPtr);
 
-            if (S_OK == nResult)
+            if (S_OK == nResult && ctxMenuPtr != IntPtr.Zero)
             {
                 _oContextMenu = (IContextMenu)Marshal.GetTypedObjectForIUnknown(ctxMenuPtr, typeof(IContextMenu));
 
@@ -173,32 +173,39 @@ namespace Peter
         /// <summary>
         /// Release all allocated interfaces, PIDLs 
         /// </summary>
-        private void ReleaseAll()
+        private void ReleaseAll(bool disposing = true)
         {
-            if (null != _oContextMenu)
+            if (disposing)
             {
-                Marshal.ReleaseComObject(_oContextMenu);
-                _oContextMenu = null;
-            }
-            if (null != _oContextMenu2)
-            {
-                Marshal.ReleaseComObject(_oContextMenu2);
-                _oContextMenu2 = null;
-            }
-            if (null != _oContextMenu3)
-            {
-                Marshal.ReleaseComObject(_oContextMenu3);
-                _oContextMenu3 = null;
-            }
-            if (null != _oDesktopFolder)
-            {
-                Marshal.ReleaseComObject(_oDesktopFolder);
-                _oDesktopFolder = null;
-            }
-            if (null != _oParentFolder)
-            {
-                Marshal.ReleaseComObject(_oParentFolder);
-                _oParentFolder = null;
+                if (null != _oContextMenu)
+                {
+                    Marshal.ReleaseComObject(_oContextMenu);
+                    _oContextMenu = null;
+                }
+                if (null != _oContextMenu2)
+                {
+                    Marshal.ReleaseComObject(_oContextMenu2);
+                    _oContextMenu2 = null;
+                }
+                if (null != _oContextMenu3)
+                {
+                    Marshal.ReleaseComObject(_oContextMenu3);
+                    _oContextMenu3 = null;
+                }
+                if (null != _oDesktopFolder)
+                {
+                    Marshal.ReleaseComObject(_oDesktopFolder);
+                    _oDesktopFolder = null;
+                }
+                if (null != _oParentFolder)
+                {
+                    Marshal.ReleaseComObject(_oParentFolder);
+                    _oParentFolder = null;
+                }
+                if (Handle != IntPtr.Zero)
+                {
+                    DestroyHandle();
+                }
             }
             if (null != _arrPIDLs)
             {
@@ -397,8 +404,8 @@ namespace Peter
 
         private void InvokeContextMenuDefault(FileInfo[] arrFI)
         {
-            // Release all resources first.
-            ReleaseAll();
+            // Release any stale resources before acquiring new ones.
+            ReleaseAll(disposing: false);
 
             IntPtr pMenu = IntPtr.Zero,
                 iContextMenuPtr = IntPtr.Zero;
@@ -408,13 +415,11 @@ namespace Peter
                 _arrPIDLs = GetPIDLs(arrFI);
                 if (null == _arrPIDLs)
                 {
-                    ReleaseAll();
                     return;
                 }
 
                 if (false == GetContextMenuInterfaces(_oParentFolder, _arrPIDLs, out iContextMenuPtr))
                 {
-                    ReleaseAll();
                     return;
                 }
 
@@ -447,6 +452,9 @@ namespace Peter
                 {
                     DestroyMenu(pMenu);
                 }
+                if (iContextMenuPtr != IntPtr.Zero)
+                    Marshal.Release(iContextMenuPtr);
+
                 ReleaseAll();
             }
         }
@@ -462,8 +470,8 @@ namespace Peter
         /// <param name="pointScreen">Where to show the menu</param>
         public void ShowContextMenu(FileInfo[] files, Point pointScreen)
         {
-            // Release all resources first.
-            ReleaseAll();
+            // Release any stale PIDLs without destroying the window handle needed for TrackPopupMenuEx.
+            ReleaseAll(disposing: false);
             _arrPIDLs = GetPIDLs(files);
             this.ShowContextMenu(pointScreen);
         }
@@ -475,8 +483,8 @@ namespace Peter
         /// <param name="pointScreen">Where to show the menu</param>
         public void ShowContextMenu(DirectoryInfo[] dirs, Point pointScreen)
         {
-            // Release all resources first.
-            ReleaseAll();
+            // Release any stale PIDLs without destroying the window handle needed for TrackPopupMenuEx.
+            ReleaseAll(disposing: false);
             _arrPIDLs = GetPIDLs(dirs);
             this.ShowContextMenu(pointScreen);
         }
@@ -497,14 +505,17 @@ namespace Peter
             {
                 if (null == _arrPIDLs)
                 {
-                    ReleaseAll();
                     return;
                 }
 
                 if (false == GetContextMenuInterfaces(_oParentFolder, _arrPIDLs, out iContextMenuPtr))
                 {
-                    ReleaseAll();
                     return;
+                }
+
+                if (Handle == IntPtr.Zero)
+                {
+                    CreateHandle(new CreateParams());
                 }
 
                 pMenu = CreatePopupMenu();
@@ -518,11 +529,15 @@ namespace Peter
                     CMF.NORMAL |
                     ((Control.ModifierKeys & Keys.Shift) != 0 ? CMF.EXTENDEDVERBS : 0));
 
-                Marshal.QueryInterface(iContextMenuPtr, ref IID_IContextMenu2, out iContextMenuPtr2);
-                Marshal.QueryInterface(iContextMenuPtr, ref IID_IContextMenu3, out iContextMenuPtr3);
+                if (Marshal.QueryInterface(iContextMenuPtr, ref IID_IContextMenu2, out iContextMenuPtr2) >= 0 && iContextMenuPtr2 != IntPtr.Zero)
+                {
+                    _oContextMenu2 = (IContextMenu2)Marshal.GetTypedObjectForIUnknown(iContextMenuPtr2, typeof(IContextMenu2));
+                }
 
-                _oContextMenu2 = (IContextMenu2)Marshal.GetTypedObjectForIUnknown(iContextMenuPtr2, typeof(IContextMenu2));
-                _oContextMenu3 = (IContextMenu3)Marshal.GetTypedObjectForIUnknown(iContextMenuPtr3, typeof(IContextMenu3));
+                if (Marshal.QueryInterface(iContextMenuPtr, ref IID_IContextMenu3, out iContextMenuPtr3) >= 0 && iContextMenuPtr3 != IntPtr.Zero)
+                {
+                    _oContextMenu3 = (IContextMenu3)Marshal.GetTypedObjectForIUnknown(iContextMenuPtr3, typeof(IContextMenu3));
+                }
 
                 uint nSelected = TrackPopupMenuEx(
                     pMenu,

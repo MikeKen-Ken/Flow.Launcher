@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -37,10 +38,14 @@ public sealed class EverythingUpdateService : IDisposable
         @"^\s*(?:Version|版本)\s*:\s*(?<ver>[^\s]+)\s*$",
         RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    private static readonly Regex ValidPackageIdRegex = new(
+        @"^[A-Za-z0-9._-]+$",
+        RegexOptions.Compiled);
+
     private readonly Settings _settings;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private CancellationTokenSource? _periodicCts;
-    private bool _disposed;
+    private int _disposed;
 
     public EverythingUpdateService(Settings settings)
     {
@@ -112,11 +117,26 @@ public sealed class EverythingUpdateService : IDisposable
         string? packageIdOverride = null,
         CancellationToken token = default)
     {
+        if (Volatile.Read(ref _disposed) != 0)
+            return new EverythingUpdateCheckResult(false, false, string.Empty, string.Empty, string.Empty, string.Empty, "Disposed");
+
         var installedPath = GetInstalledBinaryPath();
         var installedVersion = GetInstalledVersion(installedPath);
         var packageId = string.IsNullOrWhiteSpace(packageIdOverride)
             ? ResolveTargetPackageId(installedVersion)
             : packageIdOverride;
+
+        if (!ValidPackageIdRegex.IsMatch(packageId))
+        {
+            return new EverythingUpdateCheckResult(
+                false,
+                false,
+                installedPath,
+                installedVersion,
+                string.Empty,
+                packageId,
+                "Invalid package ID.");
+        }
 
         var wingetPath = ResolveWingetExecutablePath();
         if (string.IsNullOrEmpty(wingetPath))
@@ -153,11 +173,40 @@ public sealed class EverythingUpdateService : IDisposable
                     message);
             }
 
-            _settings.LastEverythingUpdateCheckUtc = DateTime.UtcNow;
-            Main.Context?.API?.SaveSettingJsonStorage<Settings>();
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                var lockAcquired = false;
+                try
+                {
+                    lockAcquired = await _operationLock.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+                    if (lockAcquired)
+                    {
+                        _settings.LastEverythingUpdateCheckUtc = DateTime.UtcNow;
+                        Main.Context?.API?.SaveSettingJsonStorage<Settings>();
+                    }
+                }
+                catch (ObjectDisposedException)
+                {
+                    return new EverythingUpdateCheckResult(false, false, installedPath, installedVersion, string.Empty, packageId, "Disposed");
+                }
+                finally
+                {
+                    if (lockAcquired)
+                    {
+                        try
+                        {
+                            _operationLock.Release();
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            // Ignored if disposed concurrently.
+                        }
+                    }
+                }
+            }
 
-            var isUpdateAvailable = string.IsNullOrEmpty(installedVersion)
-                || CompareVersions(availableVersion, installedVersion) > 0;
+            var isUpdateAvailable = !string.IsNullOrEmpty(installedVersion)
+                && CompareVersions(availableVersion, installedVersion) > 0;
 
             var result = new EverythingUpdateCheckResult(
                 true,
@@ -185,7 +234,20 @@ public sealed class EverythingUpdateService : IDisposable
         string? packageIdOverride = null,
         CancellationToken token = default)
     {
-        if (!await _operationLock.WaitAsync(0, token).ConfigureAwait(false))
+        if (Volatile.Read(ref _disposed) != 0)
+            return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, "Disposed");
+
+        bool lockAcquired;
+        try
+        {
+            lockAcquired = await _operationLock.WaitAsync(0, token).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, "Disposed");
+        }
+
+        if (!lockAcquired)
         {
             return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, "Upgrade already in progress.");
         }
@@ -208,44 +270,72 @@ public sealed class EverythingUpdateService : IDisposable
                 ? ResolveTargetPackageId(currentVersion)
                 : packageIdOverride;
 
+            if (!ValidPackageIdRegex.IsMatch(packageId))
+            {
+                return new EverythingUpgradeResult(false, currentPath, currentVersion, "Invalid package ID.");
+            }
+
             TryBackupPortableSettings(currentPath);
             await TryExitRunningEverythingAsync(currentPath, token).ConfigureAwait(false);
 
-            var exitCode = await ExecuteElevatedWingetInstallAsync(wingetPath, packageId, token).ConfigureAwait(false);
-            if (exitCode != 0)
+            var upgradedSuccessfully = false;
+            var pathToStart = currentPath;
+            try
             {
-                return new EverythingUpgradeResult(
-                    false,
-                    currentPath,
-                    currentVersion,
-                    Localize.flowlauncher_plugin_everything_upgrade_failed(exitCode));
-            }
+                var exitCode = await ExecuteElevatedWingetInstallAsync(wingetPath, packageId, token).ConfigureAwait(false);
+                if (exitCode != 0)
+                {
+                    return new EverythingUpgradeResult(
+                        false,
+                        currentPath,
+                        currentVersion,
+                        Localize.flowlauncher_plugin_everything_upgrade_failed(exitCode));
+                }
 
-            var newPath = EverythingDownloadHelper.GetInstalledPath();
-            if (string.IsNullOrEmpty(newPath))
+                var newPath = EverythingDownloadHelper.GetInstalledPath();
+                if (string.IsNullOrEmpty(newPath))
+                {
+                    newPath = currentPath;
+                }
+
+                if (!string.IsNullOrEmpty(newPath))
+                {
+                    pathToStart = newPath;
+                    _settings.EverythingInstalledPath = newPath;
+                }
+
+                if (!string.IsNullOrWhiteSpace(_settings.Everything15InstanceName)
+                    && packageId is WingetBeta15PackageId or WingetAlpha15PackageId)
+                {
+                    _settings.EnableEverything15Support = true;
+                }
+
+                upgradedSuccessfully = true;
+                if (!string.IsNullOrEmpty(newPath))
+                {
+                    TryStartEverything(newPath);
+                }
+
+                _settings.EverythingManagerInstance.ReloadApi();
+                _settings.LastEverythingUpdateCheckUtc = DateTime.UtcNow;
+                Main.Context?.API?.SaveSettingJsonStorage<Settings>();
+
+                var newVersion = GetInstalledVersion(newPath);
+                return new EverythingUpgradeResult(true, newPath, newVersion);
+            }
+            finally
             {
-                newPath = currentPath;
+                if (!upgradedSuccessfully && !string.IsNullOrEmpty(pathToStart))
+                {
+                    TryStartEverything(pathToStart);
+                }
             }
-
-            if (!string.IsNullOrEmpty(newPath))
-            {
-                _settings.EverythingInstalledPath = newPath;
-                TryStartEverything(newPath);
-            }
-
-            if (packageId is WingetBeta15PackageId or WingetAlpha15PackageId)
-            {
-                _settings.EnableEverything15Support = true;
-            }
-
-            _settings.EverythingManagerInstance.ReloadApi();
-            _settings.LastEverythingUpdateCheckUtc = DateTime.UtcNow;
-            Main.Context?.API?.SaveSettingJsonStorage<Settings>();
-
-            var newVersion = GetInstalledVersion(newPath);
-            return new EverythingUpgradeResult(true, newPath, newVersion);
         }
         catch (OperationCanceledException)
+        {
+            return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, "Canceled");
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
             return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, "Canceled");
         }
@@ -256,13 +346,20 @@ public sealed class EverythingUpdateService : IDisposable
         }
         finally
         {
-            _operationLock.Release();
+            try
+            {
+                _operationLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Ignored if disposed concurrently.
+            }
         }
     }
 
     public void StartPeriodicCheck(PluginInitContext context)
     {
-        if (_periodicCts is not null || _disposed)
+        if (_periodicCts is not null || Volatile.Read(ref _disposed) != 0)
             return;
 
         _periodicCts = new CancellationTokenSource();
@@ -402,10 +499,27 @@ public sealed class EverythingUpdateService : IDisposable
         };
 
         process.Start();
-        var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
-        var stderrTask = process.StandardError.ReadToEndAsync(token);
-        await process.WaitForExitAsync(token).ConfigureAwait(false);
-        return (process.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+        try
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
+            var stderrTask = process.StandardError.ReadToEndAsync(token);
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            return (process.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+        }
+        finally
+        {
+            if (token.IsCancellationRequested && !process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // Best-effort cleanup when cancelled.
+                }
+            }
+        }
     }
 
     private static async Task<int> ExecuteElevatedWingetInstallAsync(
@@ -413,6 +527,9 @@ public sealed class EverythingUpdateService : IDisposable
         string packageId,
         CancellationToken token)
     {
+        if (!ValidPackageIdRegex.IsMatch(packageId))
+            throw new ArgumentException("Invalid package ID.", nameof(packageId));
+
         var installArgs = $"install --id {packageId} --exact --silent --accept-package-agreements --accept-source-agreements";
 
         if (IsCurrentProcessAdministrator())
@@ -433,8 +550,25 @@ public sealed class EverythingUpdateService : IDisposable
         };
 
         process.Start();
-        await process.WaitForExitAsync(token).ConfigureAwait(false);
-        return process.ExitCode;
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            return process.ExitCode;
+        }
+        finally
+        {
+            if (token.IsCancellationRequested && !process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch
+                {
+                    // Elevated process may deny Kill from non-elevated caller or already exited.
+                }
+            }
+        }
     }
 
     private static bool IsCurrentProcessAdministrator()
@@ -538,12 +672,12 @@ public sealed class EverythingUpdateService : IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
 
-        _disposed = true;
         _periodicCts?.Cancel();
         _periodicCts?.Dispose();
+        _periodicCts = null;
         _operationLock.Dispose();
     }
 }

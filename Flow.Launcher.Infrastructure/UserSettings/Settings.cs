@@ -290,8 +290,24 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         [JsonIgnore]
         public CustomExplorerViewModel CustomExplorer
         {
-            get => CustomExplorerList[CustomExplorerIndex < CustomExplorerList.Count ? CustomExplorerIndex : 0];
-            set => CustomExplorerList[CustomExplorerIndex] = value;
+            get
+            {
+                if (CustomExplorerList == null || CustomExplorerList.Count == 0)
+                    return null;
+                var index = CustomExplorerIndex >= 0 && CustomExplorerIndex < CustomExplorerList.Count
+                    ? CustomExplorerIndex
+                    : 0;
+                return CustomExplorerList[index];
+            }
+            set
+            {
+                if (CustomExplorerList == null || CustomExplorerList.Count == 0)
+                    return;
+                var index = CustomExplorerIndex >= 0 && CustomExplorerIndex < CustomExplorerList.Count
+                    ? CustomExplorerIndex
+                    : 0;
+                CustomExplorerList[index] = value;
+            }
         }
 
         public List<CustomExplorerViewModel> CustomExplorerList { get; set; } = new()
@@ -333,8 +349,24 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         [JsonIgnore]
         public CustomBrowserViewModel CustomBrowser
         {
-            get => CustomBrowserList[CustomBrowserIndex];
-            set => CustomBrowserList[CustomBrowserIndex] = value;
+            get
+            {
+                if (CustomBrowserList == null || CustomBrowserList.Count == 0)
+                    return null;
+                var index = CustomBrowserIndex >= 0 && CustomBrowserIndex < CustomBrowserList.Count
+                    ? CustomBrowserIndex
+                    : 0;
+                return CustomBrowserList[index];
+            }
+            set
+            {
+                if (CustomBrowserList == null || CustomBrowserList.Count == 0)
+                    return;
+                var index = CustomBrowserIndex >= 0 && CustomBrowserIndex < CustomBrowserList.Count
+                    ? CustomBrowserIndex
+                    : 0;
+                CustomBrowserList[index] = value;
+            }
         }
 
         public List<CustomBrowserViewModel> CustomBrowserList { get; set; } = new()
@@ -481,8 +513,8 @@ namespace Flow.Launcher.Infrastructure.UserSettings
                     if (_stringMatcher != null)
                     {
                         _stringMatcher.UserSettingSearchPrecision = value;
-                        OnPropertyChanged();
                     }
+                    OnPropertyChanged();
                 }
             }
         }

@@ -26,33 +26,65 @@ namespace Flow.Launcher.Core.Plugin
 
         protected override async Task<bool> ExecuteResultAsync(JsonRPCResult result)
         {
-            var res = await RPC.InvokeAsync<JsonRPCExecuteResponse>(result.JsonRPCAction.Method,
-                argument: result.JsonRPCAction.Parameters);
+            if (result?.JsonRPCAction == null) return false;
 
-            return res.Hide;
+            var rpc = RPC;
+            if (rpc == null) return false;
+
+            try
+            {
+                var res = await rpc.InvokeAsync<JsonRPCExecuteResponse>(result.JsonRPCAction.Method,
+                    argument: result.JsonRPCAction.Parameters);
+
+                return res?.Hide ?? true;
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
         }
 
         private JoinableTaskFactory JTF { get; } = new JoinableTaskFactory(new JoinableTaskContext());
 
         public override List<Result> LoadContextMenus(Result selectedResult)
         {
-            var res = JTF.Run(() => RPC.InvokeWithCancellationAsync<JsonRPCQueryResponseModel>("context_menu",
-                new object[] { selectedResult.ContextData }));
+            var rpc = RPC;
+            if (rpc == null) return [];
 
-            var results = ParseResults(res);
+            try
+            {
+                var res = JTF.Run(() => rpc.InvokeWithCancellationAsync<JsonRPCQueryResponseModel>("context_menu",
+                    new object[] { selectedResult.ContextData }));
 
-            return results;
+                var results = ParseResults(res);
+
+                return results;
+            }
+            catch (ObjectDisposedException)
+            {
+                return [];
+            }
         }
 
         public override async Task<List<Result>> QueryAsync(Query query, CancellationToken token)
         {
-            var res = await RPC.InvokeWithCancellationAsync<JsonRPCQueryResponseModel>("query",
-                new object[] { query, Settings.Inner },
-                token);
+            var rpc = RPC;
+            if (rpc == null) return [];
 
-            var results = ParseResults(res);
+            try
+            {
+                var res = await rpc.InvokeWithCancellationAsync<JsonRPCQueryResponseModel>("query",
+                    new object[] { query, Settings.Inner },
+                    token);
 
-            return results;
+                var results = ParseResults(res);
+
+                return results;
+            }
+            catch (ObjectDisposedException)
+            {
+                return [];
+            }
         }
 
         public override async Task InitAsync(PluginInitContext context)
@@ -63,17 +95,36 @@ namespace Flow.Launcher.Core.Plugin
 
             _ = ReadErrorAsync();
 
-            await RPC.InvokeAsync("initialize", context);
+            await InitializeJsonRPCAsync(context);
+        }
 
-            async Task ReadErrorAsync()
+        protected async Task ReadErrorAsync()
+        {
+            var errorStream = ErrorStream;
+            if (errorStream == null) return;
+
+            try
             {
-                var error = await ErrorStream.ReadToEndAsync();
+                var error = await errorStream.ReadToEndAsync();
 
                 if (!string.IsNullOrEmpty(error))
                 {
-                    throw new Exception(error);
+                    Context.API.LogError(ClassName, $"Error from plugin {Context.CurrentPluginMetadata.Name}: {error}");
                 }
             }
+            catch (ObjectDisposedException)
+            {
+                // Stream disposed during reload or shutdown
+            }
+            catch (Exception e)
+            {
+                Context.API.LogException(ClassName, $"Failed to read error stream for plugin {Context.CurrentPluginMetadata.Name}", e);
+            }
+        }
+
+        protected Task InitializeJsonRPCAsync(PluginInitContext context)
+        {
+            return RPC.InvokeAsync("initialize", context);
         }
 
         public event ResultUpdatedEventHandler ResultsUpdated;
@@ -87,7 +138,7 @@ namespace Flow.Launcher.Core.Plugin
 
         protected abstract MessageHandlerType MessageHandler { get; }
 
-        private void SetupJsonRPC()
+        protected void SetupJsonRPC()
         {
             var formatter = new SystemTextJsonFormatter { JsonSerializerOptions = RequestSerializeOption };
             IJsonRpcMessageHandler handler = MessageHandler switch
@@ -130,29 +181,40 @@ namespace Flow.Launcher.Core.Plugin
             }
         }
 
-        public virtual async ValueTask DisposeAsync()
+        protected async ValueTask DisposeJsonRPCAsync()
         {
-            try
+            if (RPC != null)
             {
-                await RPC.InvokeAsync("close");
+                try
+                {
+                    await RPC.InvokeAsync("close");
+                }
+                catch (RemoteMethodNotFoundException)
+                {
+                    // Ignored
+                }
+                catch (ConnectionLostException)
+                {
+                    // Ignored
+                }
+                catch (Exception e)
+                {
+                    Context.API.LogException(ClassName, $"Failed to call close for plugin {Context.CurrentPluginMetadata.Name}", e);
+                }
+                finally
+                {
+                    RPC.Dispose();
+                    RPC = null;
+                }
             }
-            catch (RemoteMethodNotFoundException)
-            {
-                // Ignored
-            }
-            catch (ConnectionLostException)
-            {
-                // Ignored
-            }
-            catch (Exception e)
-            {
-                Context.API.LogException(ClassName, $"Failed to call close for plugin {Context.CurrentPluginMetadata.Name}", e);
-            }
-            finally
-            {
-                RPC?.Dispose();
-                ErrorStream?.Dispose();
-            }
+
+            ErrorStream?.Dispose();
+            ErrorStream = null;
+        }
+
+        public virtual ValueTask DisposeAsync()
+        {
+            return DisposeJsonRPCAsync();
         }
     }
 }

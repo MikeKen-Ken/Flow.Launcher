@@ -30,7 +30,7 @@ public sealed class ImportExportService
             () =>
             {
                 ValidateSelection(includeSettings, includePlugins);
-                ValidateDestinationDirectory(destinationDirectory);
+                ValidateExternalDirectory(destinationDirectory);
                 token.ThrowIfCancellationRequested();
                 reportProgress?.Invoke(20);
                 ImportExportPackage.WriteToDirectory(
@@ -75,6 +75,7 @@ public sealed class ImportExportService
             () =>
             {
                 ValidateSelection(applySettings, applyPlugins);
+                ValidateExternalDirectory(sourceDirectory);
                 if (!ImportExportPackage.IsPackageDirectory(sourceDirectory))
                 {
                     return ImportExportResult.Failed(Localize.importExportInvalidPackage());
@@ -154,14 +155,14 @@ public sealed class ImportExportService
         }
     }
 
-    private void ValidateDestinationDirectory(string destinationDirectory)
+    private void ValidateExternalDirectory(string directory)
     {
-        if (string.IsNullOrWhiteSpace(destinationDirectory))
+        if (string.IsNullOrWhiteSpace(directory))
         {
             throw new InvalidOperationException(Localize.importExportInvalidPackage());
         }
 
-        if (ImportExportPackage.OverlapsDataPaths(destinationDirectory, _paths))
+        if (ImportExportPackage.OverlapsDataPaths(directory, _paths))
         {
             throw new InvalidOperationException(Localize.importExportUnsafeDestination());
         }

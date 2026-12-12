@@ -234,20 +234,38 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             var progressBarColor = "#26a0da";
             var title = string.Empty; // hide title when use progress bar,
             var driveLetter = path[..1].ToUpper();
-            DriveInfo drv = new DriveInfo(driveLetter);
-            var freespace = ToReadableSize(drv.AvailableFreeSpace, 2);
-            var totalspace = ToReadableSize(drv.TotalSize, 2);
-            var subtitle = Localize.plugin_explorer_diskfreespace(freespace, totalspace);
-            double usingSize = (Convert.ToDouble(drv.TotalSize) - Convert.ToDouble(drv.AvailableFreeSpace)) / Convert.ToDouble(drv.TotalSize) * 100;
+            var subtitle = path;
+            int? progressValue = null;
+            var tooltip = path;
 
-            int? progressValue = Convert.ToInt32(usingSize);
+            try
+            {
+                var drv = new DriveInfo(driveLetter);
+                if (drv.IsReady)
+                {
+                    var availableFreeSpace = drv.AvailableFreeSpace;
+                    var totalSize = drv.TotalSize;
+                    var freespace = ToReadableSize(availableFreeSpace, 2);
+                    var totalspace = ToReadableSize(totalSize, 2);
+                    subtitle = Localize.plugin_explorer_diskfreespace(freespace, totalspace);
 
-            if (progressValue >= 90)
-                progressBarColor = "#da2626";
+                    if (totalSize > 0)
+                    {
+                        double usingSize = (Convert.ToDouble(totalSize) - Convert.ToDouble(availableFreeSpace)) / Convert.ToDouble(totalSize) * 100;
+                        progressValue = Math.Clamp(Convert.ToInt32(usingSize), 0, 100);
 
-            var tooltip = Settings.DisplayMoreInformationInToolTip
-                ? GetVolumeMoreInfoTooltip(path, freespace, totalspace)
-                : path;
+                        if (progressValue >= 90)
+                            progressBarColor = "#da2626";
+                    }
+
+                    if (Settings.DisplayMoreInformationInToolTip)
+                        tooltip = GetVolumeMoreInfoTooltip(path, freespace, totalspace);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or DriveNotFoundException)
+            {
+                Context?.API?.LogDebug(ClassName, $"Drive {driveLetter} is unavailable: {e.Message}");
+            }
 
             return new Result
             {
@@ -370,7 +388,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                         }
                         else if (c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Control)
                         {
-                            OpenFolder(filePath, filePath);
+                            OpenFolder(directory, filePath);
                         }
                         else
                         {

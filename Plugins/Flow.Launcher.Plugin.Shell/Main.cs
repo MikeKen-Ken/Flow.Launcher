@@ -21,6 +21,7 @@ namespace Flow.Launcher.Plugin.Shell
         internal static PluginInitContext Context { get; private set; }
 
         private const string Image = "Images/shell.png";
+        private static readonly string[] FallbackPathExtensions = [".exe", ".cmd", ".bat", ".com"];
         private bool _winRStroked;
         private readonly KeyboardSimulator _keyboardSimulator = new(new InputSimulator());
 
@@ -55,7 +56,11 @@ namespace Flow.Launcher.Plugin.Shell
                     {
                         basedir = Path.GetDirectoryName(excmd);
                         var dirName = Path.GetDirectoryName(cmd);
-                        dir = (dirName.EndsWith('/') || dirName.EndsWith('\\')) ? dirName : cmd[..(dirName.Length + 1)];
+                        dir = string.IsNullOrEmpty(dirName)
+                            ? string.Empty
+                            : (dirName.EndsWith('/') || dirName.EndsWith('\\'))
+                                ? dirName
+                                : cmd[..(dirName.Length + 1)];
                     }
 
                     if (basedir != null)
@@ -64,7 +69,6 @@ namespace Flow.Launcher.Plugin.Shell
                             Directory.GetFileSystemEntries(basedir)
                                 .Select(o => dir + Path.GetFileName(o))
                                 .Where(o => o.StartsWith(cmd, StringComparison.OrdinalIgnoreCase) &&
-                                            !results.Any(p => o.Equals(p.Title, StringComparison.OrdinalIgnoreCase)) &&
                                             !results.Any(p => o.Equals(p.Title, StringComparison.OrdinalIgnoreCase))).ToList();
 
                         autocomplete.Sort();
@@ -83,8 +87,7 @@ namespace Flow.Launcher.Plugin.Shell
                                     !c.SpecialKeyState.AltPressed &&
                                     !c.SpecialKeyState.WinPressed;
 
-                                Execute(Process.Start, PrepareProcessStartInfo(m, runAsAdministrator));
-                                return true;
+                                return Execute(Process.Start, PrepareProcessStartInfo(m, runAsAdministrator));
                             },
                             CopyText = m
                         }));
@@ -125,8 +128,7 @@ namespace Flow.Launcher.Plugin.Shell
                                 !c.SpecialKeyState.AltPressed &&
                                 !c.SpecialKeyState.WinPressed;
 
-                            Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
-                            return true;
+                            return Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
                         },
                         CopyText = m.Key
                     };
@@ -157,8 +159,7 @@ namespace Flow.Launcher.Plugin.Shell
                         !c.SpecialKeyState.AltPressed &&
                         !c.SpecialKeyState.WinPressed;
 
-                    Execute(Process.Start, PrepareProcessStartInfo(cmd, runAsAdministrator));
-                    return true;
+                    return Execute(Process.Start, PrepareProcessStartInfo(cmd, runAsAdministrator));
                 },
                 CopyText = cmd
             };
@@ -184,8 +185,7 @@ namespace Flow.Launcher.Plugin.Shell
                             !c.SpecialKeyState.AltPressed &&
                             !c.SpecialKeyState.WinPressed;
 
-                        Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
-                        return true;
+                        return Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
                     },
                     CopyText = m.Key
                 });
@@ -335,35 +335,15 @@ namespace Flow.Launcher.Plugin.Shell
             bool useWindowsTerminal,
             string closePrompt)
         {
-            // Using just a ; doesn't work with wt, as it's used to create a new tab for the terminal window.
-            // \\ must be escaped for it to work properly, or breaking it into multiple arguments.
-            var escape = useWindowsTerminal ? "\\" : "";
-
-            if (useWindowsTerminal)
-            {
-                info.FileName = "wt.exe";
-                info.ArgumentList.Add("powershell");
-            }
-            else
-            {
-                info.FileName = "powershell.exe";
-            }
-
-            if (leaveShellOpen)
-            {
-                info.ArgumentList.Add("-NoExit");
-                info.ArgumentList.Add(command);
-            }
-            else
-            {
-                info.ArgumentList.Add("-Command");
-                var commandStr = $"{command}{escape};";
-                if (closeShellAfterPress)
-                {
-                    commandStr += $" Write-Host '{closePrompt}'{escape}; [System.Console]::ReadKey(){escape}; exit";
-                }
-                info.ArgumentList.Add(commandStr);
-            }
+            ConfigurePowerShellCommon(
+                info,
+                shellName: "powershell",
+                executableName: "powershell.exe",
+                command,
+                leaveShellOpen,
+                closeShellAfterPress,
+                useWindowsTerminal,
+                closePrompt);
         }
 
         private static void ConfigurePwshProcessStartInfo(
@@ -374,18 +354,40 @@ namespace Flow.Launcher.Plugin.Shell
             bool useWindowsTerminal,
             string closePrompt)
         {
+            ConfigurePowerShellCommon(
+                info,
+                shellName: "pwsh",
+                executableName: "pwsh.exe",
+                command,
+                leaveShellOpen,
+                closeShellAfterPress,
+                useWindowsTerminal,
+                closePrompt);
+        }
+
+        private static void ConfigurePowerShellCommon(
+            ProcessStartInfo info,
+            string shellName,
+            string executableName,
+            string command,
+            bool leaveShellOpen,
+            bool closeShellAfterPress,
+            bool useWindowsTerminal,
+            string closePrompt)
+        {
             // Using just a ; doesn't work with wt, as it's used to create a new tab for the terminal window.
             // \\ must be escaped for it to work properly, or breaking it into multiple arguments.
             var escape = useWindowsTerminal ? "\\" : "";
+            var escapedCommand = useWindowsTerminal ? command.Replace(";", "\\;") : command;
 
             if (useWindowsTerminal)
             {
                 info.FileName = "wt.exe";
-                info.ArgumentList.Add("pwsh");
+                info.ArgumentList.Add(shellName);
             }
             else
             {
-                info.FileName = "pwsh.exe";
+                info.FileName = executableName;
             }
 
             if (leaveShellOpen)
@@ -394,7 +396,7 @@ namespace Flow.Launcher.Plugin.Shell
             }
 
             info.ArgumentList.Add("-Command");
-            var commandStr = $"{command}{escape};";
+            var commandStr = $"{escapedCommand}{escape};";
             if (closeShellAfterPress)
             {
                 commandStr += $" Write-Host '{closePrompt}'{escape}; [System.Console]::ReadKey(){escape}; exit";
@@ -471,28 +473,36 @@ namespace Flow.Launcher.Plugin.Shell
             }
         }
 
-        private void Execute(Func<ProcessStartInfo, Process> startProcess, ProcessStartInfo info)
+        private bool Execute(Func<ProcessStartInfo, Process> startProcess, ProcessStartInfo info)
         {
             if (string.IsNullOrEmpty(info.FileName))
             {
                 Context.API.ShowMsgError(GetTranslatedPluginTitle(),
                     Localize.flowlauncher_plugin_cmd_error_no_exe_path_set());
-                return;
+                return false;
             }
 
             try
             {
-                ShellCommand.Execute(startProcess, info);
+                using var _ = startProcess(info);
+                return true;
             }
             catch (FileNotFoundException e)
             {
                 Context.API.ShowMsgError(GetTranslatedPluginTitle(),
                     Localize.flowlauncher_plugin_cmd_command_not_found(e.Message));
+                return false;
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                // UAC prompt was cancelled by the user (ERROR_CANCELLED).
+                return false;
             }
             catch (Win32Exception e)
             {
                 Context.API.ShowMsgError(GetTranslatedPluginTitle(),
                     Localize.flowlauncher_plugin_cmd_error_running_command(e.Message));
+                return false;
             }
             catch (Exception e)
             {
@@ -501,6 +511,7 @@ namespace Flow.Launcher.Plugin.Shell
                     ? string.Join(" ", info.ArgumentList)
                     : info.Arguments;
                 Context.API.LogException(ClassName, $"Error executing command: {info.FileName} {arguments}", e);
+                return false;
             }
         }
 
@@ -510,27 +521,40 @@ namespace Flow.Launcher.Plugin.Shell
             {
                 return true;
             }
-            else
+
+            var values = Environment.GetEnvironmentVariable("PATH");
+            if (values == null)
             {
-                var values = Environment.GetEnvironmentVariable("PATH");
-                if (values != null)
+                return false;
+            }
+
+            var envPathExt = Environment.GetEnvironmentVariable("PATHEXT");
+            var pathExts = string.IsNullOrWhiteSpace(envPathExt)
+                ? FallbackPathExtensions
+                : envPathExt
+                    .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Concat(FallbackPathExtensions)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+
+            foreach (var path in values.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                var basePath = Path.Combine(path, filename);
+                if (File.Exists(basePath))
                 {
-                    foreach (var path in values.Split(';'))
-                    {
-                        var path1 = Path.Combine(path, filename);
-                        var path2 = Path.Combine(path, filename + ".exe");
-                        if (File.Exists(path1) || File.Exists(path2))
-                        {
-                            return true;
-                        }
-                    }
-                    return false;
+                    return true;
                 }
-                else
+
+                foreach (var ext in pathExts)
                 {
-                    return false;
+                    if (File.Exists(basePath + ext))
+                    {
+                        return true;
+                    }
                 }
             }
+
+            return false;
         }
 
         public void Init(PluginInitContext context)
@@ -557,7 +581,8 @@ namespace Flow.Launcher.Plugin.Shell
                     OnWinRPressed();
                     return false;
                 }
-                if (keyevent == (int)KeyEvent.WM_KEYUP && _winRStroked && vkcode == (int)Keys.LWin)
+                if (keyevent == (int)KeyEvent.WM_KEYUP && _winRStroked &&
+                    (vkcode == (int)Keys.LWin || vkcode == (int)Keys.RWin))
                 {
                     _winRStroked = false;
                     _keyboardSimulator.ModifiedKeyStroke(VirtualKeyCode.LWIN, VirtualKeyCode.CONTROL);
@@ -573,7 +598,15 @@ namespace Flow.Launcher.Plugin.Shell
             // show the main window and set focus to the query box
             _ = Task.Run(async () =>
             {
-                Context.API.ChangeQuery($"{Context.CurrentPluginMetadata.ActionKeywords[0]}{Plugin.Query.TermSeparator}");
+                var actionKeyword = Context.CurrentPluginMetadata.ActionKeywords?.FirstOrDefault();
+                if (!string.IsNullOrEmpty(actionKeyword) && actionKeyword != Plugin.Query.GlobalPluginWildcardSign)
+                {
+                    Context.API.ChangeQuery($"{actionKeyword}{Plugin.Query.TermSeparator}");
+                }
+                else
+                {
+                    Context.API.ChangeQuery(string.Empty);
+                }
 
                 // Win+R is a system-reserved shortcut, and though the plugin intercepts the keyboard event and
                 // shows the main window, Windows continues to process the Win key and briefly reclaims focus.
@@ -614,7 +647,8 @@ namespace Flow.Launcher.Plugin.Shell
                     },
                     Action = c =>
                     {
-                        Execute(ShellCommand.RunAsDifferentUser, PrepareProcessStartInfo(selectedResult.Title));
+                        var info = PrepareProcessStartInfo(selectedResult.Title);
+                        _ = Task.Run(() => Execute(ShellCommand.RunAsDifferentUser, info));
                         return true;
                     },
                     IcoPath = "Images/user.png",
@@ -632,8 +666,7 @@ namespace Flow.Launcher.Plugin.Shell
                     },
                     Action = c =>
                     {
-                        Execute(Process.Start, PrepareProcessStartInfo(selectedResult.Title, true));
-                        return true;
+                        return Execute(Process.Start, PrepareProcessStartInfo(selectedResult.Title, true));
                     },
                     IcoPath = "Images/admin.png",
                     Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe7ef")
@@ -641,6 +674,13 @@ namespace Flow.Launcher.Plugin.Shell
                 new()
                 {
                     Title = Localize.flowlauncher_plugin_cmd_copy(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "shell.copy",
+                        Label = Localize.flowlauncher_plugin_cmd_copy(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = c =>
                     {
                         Context.API.CopyToClipboard(selectedResult.Title);

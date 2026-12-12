@@ -1,6 +1,6 @@
 files:
-  - source: Languages/en.xaml
+  - source: Flow.Launcher/Languages/en.xaml
     translation: /%original_path%/%two_letters_code%.xaml
-  - source: Properties/Resources.resx
+  - source: Flow.Launcher/Properties/Resources.resx
     translation: /%original_path%/Resources.%locale%.resx
 commit_message: '[ci skip]'

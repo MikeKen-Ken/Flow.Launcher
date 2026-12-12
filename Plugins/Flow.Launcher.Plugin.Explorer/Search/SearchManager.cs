@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -166,7 +166,9 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
 
             var actions = activeActionKeywords.Keys.ToList();
-            var enforceNonEverythingFilters = Settings.IndexProvider is not EverythingSearchManager;
+            var enforceNonEverythingFilters = activeActionKeywords.ContainsKey(ActionKeyword.FileContentSearchActionKeyword)
+                ? Settings.ContentIndexProvider is not EverythingSearchManager
+                : Settings.IndexProvider is not EverythingSearchManager;
             //Merge Quick Access Link results for non-path searches.
             results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actions));
             try
@@ -294,6 +296,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
                     results.Add(ResultManager.CreateResult(query, directory));
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                return [.. results];
+            }
+            catch (EngineNotAvailableException)
+            {
+                throw;
             }
             catch (Exception e)
             {

@@ -1,5 +1,6 @@
 ﻿using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Infrastructure.Logger;
 using Flow.Launcher.Infrastructure.UserSettings;
@@ -21,6 +22,8 @@ namespace Flow.Launcher.Infrastructure.Storage
     public class BinaryStorage<T> : ISavable
     {
         private static readonly string ClassName = "BinaryStorage";
+
+        private readonly SemaphoreSlim _saveLock = new(1, 1);
 
         protected T? Data;
 
@@ -64,6 +67,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                     Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
                     Data = defaultData;
                     Save();
+                    return Data;
                 }
 
                 var bytes = File.ReadAllBytes(FilePath);
@@ -103,6 +107,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                     Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
                     Data = defaultData;
                     await SaveAsync();
+                    return Data;
                 }
 
                 await using var stream = new FileStream(FilePath, FileMode.Open);
@@ -137,13 +142,41 @@ namespace Flow.Launcher.Infrastructure.Storage
             Save(Data.NonNull());
         }
 
+        private string CreateTempFilePath() => $"{FilePath}.{Guid.NewGuid():N}.tmp";
+
+        private static void CleanupTempFile(string tempFilePath)
+        {
+            try
+            {
+                if (File.Exists(tempFilePath))
+                {
+                    File.Delete(tempFilePath);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of temp file
+            }
+        }
+
         public void Save(T data)
         {
-            // User may delete the directory, so we need to check it
-            FilesFolders.ValidateDirectory(DirectoryPath);
+            _saveLock.Wait();
+            var tempFilePath = CreateTempFilePath();
+            try
+            {
+                // User may delete the directory, so we need to check it
+                FilesFolders.ValidateDirectory(DirectoryPath);
 
-            var serialized = MemoryPackSerializer.Serialize(data);
-            File.WriteAllBytes(FilePath, serialized);
+                var serialized = MemoryPackSerializer.Serialize(data);
+                File.WriteAllBytes(tempFilePath, serialized);
+                File.Move(tempFilePath, FilePath, overwrite: true);
+            }
+            finally
+            {
+                CleanupTempFile(tempFilePath);
+                _saveLock.Release();
+            }
         }
 
         public async ValueTask SaveAsync()
@@ -153,11 +186,25 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public async ValueTask SaveAsync(T data)
         {
-            // User may delete the directory, so we need to check it
-            FilesFolders.ValidateDirectory(DirectoryPath);
+            await _saveLock.WaitAsync();
+            var tempFilePath = CreateTempFilePath();
+            try
+            {
+                // User may delete the directory, so we need to check it
+                FilesFolders.ValidateDirectory(DirectoryPath);
 
-            await using var stream = new FileStream(FilePath, FileMode.Create);
-            await MemoryPackSerializer.SerializeAsync(stream, data);
+                await using (var stream = new FileStream(tempFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    await MemoryPackSerializer.SerializeAsync(stream, data);
+                }
+
+                File.Move(tempFilePath, FilePath, overwrite: true);
+            }
+            finally
+            {
+                CleanupTempFile(tempFilePath);
+                _saveLock.Release();
+            }
         }
 
         // ImageCache need to convert data into concurrent dictionary for usage,

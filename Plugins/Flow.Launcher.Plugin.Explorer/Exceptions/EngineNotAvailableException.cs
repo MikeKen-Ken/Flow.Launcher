@@ -22,11 +22,7 @@ public class EngineNotAvailableException : Exception
     {
         EngineName = engineName;
         Resolution = resolution;
-        Action = action ?? (_ =>
-        {
-            Clipboard.SetDataObject(this.ToString());
-            return ValueTask.FromResult(true);
-        });
+        Action = action ?? CopyErrorToClipboard;
     }
 
     public EngineNotAvailableException(
@@ -49,11 +45,22 @@ public class EngineNotAvailableException : Exception
         EngineName = engineName;
         Resolution = resolution;
         ErrorIcon = errorIconPath;
-        Action = action ?? (_ =>
+        Action = action ?? CopyErrorToClipboard;
+    }
+
+    private ValueTask<bool> CopyErrorToClipboard(ActionContext _)
+    {
+        var text = ToString();
+        if (Main.Context?.API is { } api)
         {
-            Clipboard.SetDataObject(this.ToString());
-            return ValueTask.FromResult(true);
-        });
+            api.CopyToClipboard(text);
+        }
+        else
+        {
+            Clipboard.SetDataObject(text);
+        }
+
+        return ValueTask.FromResult(true);
     }
 
     public override string ToString()

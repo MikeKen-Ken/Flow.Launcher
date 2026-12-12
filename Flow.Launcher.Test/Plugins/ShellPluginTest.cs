@@ -171,13 +171,13 @@ namespace Flow.Launcher.Test.Plugins
         }
 
         [Test]
-        public void Powershell_LeaveShellOpen_OmitsCommandSwitch()
+        public void Powershell_LeaveShellOpen_IncludesCommandSwitch()
         {
             var info = Create(
                 shell: Shell.Powershell,
                 leaveShellOpen: true);
 
-            Assert.That(info.ArgumentList, Does.Not.Contain("-Command"));
+            Assert.That(info.ArgumentList, Does.Contain("-Command"));
         }
 
         #endregion

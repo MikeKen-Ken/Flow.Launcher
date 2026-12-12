@@ -29,10 +29,19 @@ public sealed record HistoryPresentation(
             pluginName = result.PluginID;
         }
 
+        var actionLabel = provenance?.RunAsAdministrator == true
+            ? Localize.RunAsAdminHotkey()
+            : provenance?.ActionLabel ?? string.Empty;
+        var actionKind = provenance?.ActionKind ?? HistoryActionKind.Unknown;
+        if (provenance?.RunAsAdministrator == true && actionKind == HistoryActionKind.Unknown)
+        {
+            actionKind = HistoryActionKind.Execute;
+        }
+
         return new HistoryPresentation(
             pluginName ?? string.Empty,
-            provenance?.ActionLabel ?? string.Empty,
-            provenance?.ActionKind ?? HistoryActionKind.Unknown,
+            actionLabel,
+            actionKind,
             result.Query,
             result.ExecutedDateTime.ToString("g", CultureInfo.CurrentCulture),
             Localize.lastExecuteTime(result.ExecutedDateTime));

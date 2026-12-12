@@ -37,18 +37,16 @@ namespace Flow.Launcher.Core.Plugin
 
         protected override Task<Stream> RequestAsync(JsonRPCRequestModel request, CancellationToken token = default)
         {
-            _startInfo.ArgumentList[2] = JsonSerializer.Serialize(request, RequestSerializeOption);
+            var startInfo = CreateStartInfo(_startInfo, 2, JsonSerializer.Serialize(request, RequestSerializeOption), copyEnvironment: true);
 
-            return ExecuteAsync(_startInfo, token);
+            return ExecuteAsync(startInfo, token);
         }
 
         protected override string Request(JsonRPCRequestModel rpcRequest, CancellationToken token = default)
         {
-            // since this is not static, request strings will build up in ArgumentList if index is not specified
-            _startInfo.ArgumentList[2] = JsonSerializer.Serialize(rpcRequest, RequestSerializeOption);
-            _startInfo.WorkingDirectory = Context.CurrentPluginMetadata.PluginDirectory;
+            var startInfo = CreateStartInfo(_startInfo, 2, JsonSerializer.Serialize(rpcRequest, RequestSerializeOption), copyEnvironment: true);
             // TODO: Async Action
-            return Execute(_startInfo);
+            return Execute(startInfo);
         }
 
         public override async Task InitAsync(PluginInitContext context)
@@ -97,8 +95,8 @@ namespace Flow.Launcher.Core.Plugin
                 _startInfo.ArgumentList.Add("");
             }
 
-            await base.InitAsync(context);
             _startInfo.WorkingDirectory = context.CurrentPluginMetadata.PluginDirectory;
+            await base.InitAsync(context);
         }
     }
 }

@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Flow.Launcher.Plugin.Explorer.Search;
 using CommunityToolkit.Mvvm.ComponentModel;
 
@@ -36,7 +37,7 @@ public partial class PreviewPanel : UserControl
     [ObservableProperty]
     private ImageSource _previewImage = new BitmapImage();
 
-    private readonly CancellationTokenSource _cts = new();
+    private CancellationTokenSource? _cts = new();
     private Settings Settings { get; }
 
     public Visibility FileSizeVisibility => Settings.ShowFileSizeInPreviewPanel
@@ -64,74 +65,136 @@ public partial class PreviewPanel : UserControl
 
         InitializeComponent();
 
-        Unloaded += (_, _) => _cts.Cancel();
+        var token = _cts.Token;
+        Unloaded += (_, _) => DisposeCts();
 
-        _ = LoadMetadataAsync(type, _cts.Token);
-        _ = LoadImageAsync(_cts.Token);
+        _ = LoadMetadataAsync(type, token);
+        _ = LoadImageAsync(token);
+    }
+
+    private void DisposeCts()
+    {
+        var cts = Interlocked.Exchange(ref _cts, null);
+        if (cts is null)
+            return;
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already disposed
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private Task RunOnDispatcherAsync(Action action, CancellationToken token)
+    {
+        if (Dispatcher.CheckAccess())
+        {
+            if (!token.IsCancellationRequested)
+                action();
+            return Task.CompletedTask;
+        }
+
+        return Dispatcher.InvokeAsync(() =>
+        {
+            if (!token.IsCancellationRequested)
+                action();
+        }, DispatcherPriority.Normal, token).Task;
     }
 
     private async Task LoadMetadataAsync(ResultType type, CancellationToken token)
     {
-        if (token.IsCancellationRequested)
-            return;
-
-        string? fileSize = null;
-        string? createdAt = null;
-        string? lastModifiedAt = null;
-
-        await Task.Run(() =>
+        try
         {
             if (token.IsCancellationRequested)
                 return;
 
-            if (Settings.ShowFileSizeInPreviewPanel)
+            string? fileSize = null;
+            string? createdAt = null;
+            string? lastModifiedAt = null;
+
+            await Task.Run(() =>
             {
-                fileSize = type == ResultType.File
-                    ? GetFileSize(FilePath)
-                    : GetFastFolderSize(Settings, FilePath);
-            }
+                if (token.IsCancellationRequested)
+                    return;
+
+                if (Settings.ShowFileSizeInPreviewPanel)
+                {
+                    fileSize = type == ResultType.File
+                        ? GetFileSize(FilePath)
+                        : GetFastFolderSize(Settings, FilePath);
+                }
+
+                if (token.IsCancellationRequested)
+                    return;
+
+                if (Settings.ShowCreatedDateInPreviewPanel)
+                {
+                    createdAt = type == ResultType.File
+                        ? GetFileCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
+                        : GetFolderCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                }
+
+                if (token.IsCancellationRequested)
+                    return;
+
+                if (Settings.ShowModifiedDateInPreviewPanel)
+                {
+                    lastModifiedAt = type == ResultType.File
+                        ? GetFileLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
+                        : GetFolderLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                }
+            }, token).ConfigureAwait(false);
 
             if (token.IsCancellationRequested)
                 return;
 
-            if (Settings.ShowCreatedDateInPreviewPanel)
+            await RunOnDispatcherAsync(() =>
             {
-                createdAt = type == ResultType.File
-                    ? GetFileCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
-                    : GetFolderCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-            }
-
-            if (token.IsCancellationRequested)
-                return;
-
-            if (Settings.ShowModifiedDateInPreviewPanel)
-            {
-                lastModifiedAt = type == ResultType.File
-                    ? GetFileLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
-                    : GetFolderLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-            }
-        }, token).ConfigureAwait(false);
-
-        if (token.IsCancellationRequested)
-            return;
-
-        if (fileSize is not null)
-            FileSize = fileSize;
-        if (createdAt is not null)
-            CreatedAt = createdAt;
-        if (lastModifiedAt is not null)
-            LastModifiedAt = lastModifiedAt;
+                if (fileSize is not null)
+                    FileSize = fileSize;
+                if (createdAt is not null)
+                    CreatedAt = createdAt;
+                if (lastModifiedAt is not null)
+                    LastModifiedAt = lastModifiedAt;
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation when panel unloads
+        }
+        catch (Exception e)
+        {
+            Main.Context.API.LogException(ClassName, $"Failed to load metadata for {FilePath}", e);
+        }
     }
 
     private async Task LoadImageAsync(CancellationToken token)
     {
-        if (token.IsCancellationRequested)
-            return;
-
-        var image = await Main.Context.API.LoadImageAsync(FilePath, true).ConfigureAwait(false);
-        if (!token.IsCancellationRequested)
+        try
         {
-            PreviewImage = image;
+            if (token.IsCancellationRequested)
+                return;
+
+            var image = await Main.Context.API.LoadImageAsync(FilePath, true).ConfigureAwait(false);
+            if (token.IsCancellationRequested || image is null)
+                return;
+
+            await RunOnDispatcherAsync(() => PreviewImage = image, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation when panel unloads
+        }
+        catch (Exception e)
+        {
+            Main.Context.API.LogDebug(ClassName, $"Failed to load preview image for {FilePath}: {e.Message}");
         }
     }
 
@@ -157,17 +220,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (DirectoryNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to folder: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)
@@ -186,12 +249,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"File not found: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to file: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to file: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)
@@ -217,12 +285,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"File not found: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to file: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to file: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)
@@ -248,12 +321,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"File not found: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"File not found: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to file: {filePath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to file: {filePath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)
@@ -271,7 +349,12 @@ public partial class PreviewPanel : UserControl
         {
             // Use parallel enumeration for better performance
             var directoryInfo = new DirectoryInfo(folderPath);
-            long size = directoryInfo.EnumerateFiles("*", SearchOption.AllDirectories)
+            var enumerationOptions = new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                IgnoreInaccessible = true
+            };
+            long size = directoryInfo.EnumerateFiles("*", enumerationOptions)
                 .AsParallel()
                 .WithCancellation(timeoutCts.Token)
                 .Sum(file => file.Length);
@@ -280,17 +363,22 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to folder: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (OperationCanceledException)
         {
-            Main.Context.API.LogError(ClassName, $"Operation timed out while calculating folder size for {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Operation timed out while calculating folder size for {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         // For parallel operations, AggregateException may be thrown if any of the tasks fail
@@ -299,13 +387,14 @@ public partial class PreviewPanel : UserControl
             switch (ae.InnerException)
             {
                 case FileNotFoundException:
-                    Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+                case DirectoryNotFoundException:
+                    Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
                     return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
                 case UnauthorizedAccessException:
-                    Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+                    Main.Context.API.LogDebug(ClassName, $"Access denied to folder: {folderPath}");
                     return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
                 case OperationCanceledException:
-                    Main.Context.API.LogError(ClassName, $"Operation timed out while calculating folder size for {folderPath}");
+                    Main.Context.API.LogDebug(ClassName, $"Operation timed out while calculating folder size for {folderPath}");
                     return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
                 default:
                     Main.Context.API.LogException(ClassName, $"Failed to get folder size for {folderPath}", ae);
@@ -335,12 +424,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to folder: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)
@@ -366,12 +460,17 @@ public partial class PreviewPanel : UserControl
         }
         catch (FileNotFoundException)
         {
-            Main.Context.API.LogError(ClassName, $"Folder not found: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
+            return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        }
+        catch (DirectoryNotFoundException)
+        {
+            Main.Context.API.LogDebug(ClassName, $"Folder not found: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (UnauthorizedAccessException)
         {
-            Main.Context.API.LogError(ClassName, $"Access denied to folder: {folderPath}");
+            Main.Context.API.LogDebug(ClassName, $"Access denied to folder: {folderPath}");
             return Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
         }
         catch (Exception e)

@@ -10,6 +10,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
     public static class DirectoryInfoSearch
     {
         private static readonly string ClassName = nameof(DirectoryInfoSearch);
+        private static readonly HashSet<char> InvalidSearchPatternChars =
+            Path.GetInvalidFileNameChars().Where(c => c is not '*' and not '?').ToHashSet();
 
         internal static IEnumerable<SearchResult> TopLevelDirectorySearch(Query query, string search, CancellationToken token)
         {
@@ -38,6 +40,20 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
 
                 if (incompleteName.StartsWith(Constants.AllFilesFolderSearchWildcard))
                     incompleteName = string.Concat("*", incompleteName.AsSpan(1));
+
+                // Strip precision/property filter tokens containing ':' and invalid Win32 wildcard pattern chars.
+                if (incompleteName.Contains(':'))
+                {
+                    var tokens = incompleteName
+                        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        .Where(t => !t.Contains(':'));
+                    incompleteName = string.Join(' ', tokens);
+                }
+
+                if (incompleteName.Any(InvalidSearchPatternChars.Contains))
+                {
+                    incompleteName = new string(incompleteName.Where(c => !InvalidSearchPatternChars.Contains(c)).ToArray()).Trim();
+                }
             }
 
             incompleteName += "*";

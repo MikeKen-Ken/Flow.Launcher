@@ -37,7 +37,8 @@ public static class HistoryResultSorter
                     r.SubTitle,
                     r.PluginID,
                     r.RecordKey,
-                    ActionId = r.Provenance?.ActionId ?? string.Empty
+                    ActionId = r.Provenance?.ActionId ?? string.Empty,
+                    RunAsAdministrator = r.Provenance?.RunAsAdministrator == true
                 })
                 .Select(g => g.MaxBy(x => x.ExecutedDateTime)!);
         }

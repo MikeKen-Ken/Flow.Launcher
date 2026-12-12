@@ -1,5 +1,7 @@
 using Flow.Launcher.Plugin.Explorer;
+using Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo;
 using Flow.Launcher.Plugin.Explorer.Search.Everything;
+using Flow.Launcher.Plugin.Explorer.Search.WindowsIndex;
 using NUnit.Framework;
 
 namespace Flow.Launcher.Test.Plugins;
@@ -43,5 +45,26 @@ public class EverythingUpdateServiceTest
         Assert.That(defaultService.ResolveTargetPackageId("1.4.1.1032"), Is.EqualTo(EverythingUpdateService.WingetStable14PackageId));
         Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1409a"), Is.EqualTo(EverythingUpdateService.WingetAlpha15PackageId));
         Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1423b"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+    }
+
+    [Test]
+    public void QueryConstructor_EscapesSingleQuotesInDirectoryConstraints()
+    {
+        var topLevel = QueryConstructor.TopLevelDirectoryConstraint(@"C:\Users\O'Reilly\Docs");
+        var recursive = QueryConstructor.RecursiveDirectoryConstraint(@"C:\Users\O'Reilly\Docs");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(topLevel, Is.EqualTo(@"directory='file:C:\Users\O''Reilly\Docs'"));
+            Assert.That(recursive, Is.EqualTo(@"scope='file:C:\Users\O''Reilly\Docs'"));
+        });
+    }
+
+    [Test]
+    public void DirectoryInfoSearch_ConstructSearchCriteria_StripsFilterTokensContainingColons()
+    {
+        var criteria = DirectoryInfoSearch.ConstructSearchCriteria(@"C:\docs\report ext:pdf");
+
+        Assert.That(criteria, Is.EqualTo("report*"));
     }
 }

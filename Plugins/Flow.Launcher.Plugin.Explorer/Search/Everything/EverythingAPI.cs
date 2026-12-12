@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -25,11 +26,21 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
         /// </summary>
         public bool IsFastSortOption(EverythingSortOption sortOption)
         {
-            var fastSortOptionEnabled = EverythingApiDllImport.Everything_IsFastSort(sortOption);
-            // If the Everything service is not running, then this call will incorrectly report
-            // the state as false. This checks for errors thrown by the api and up to the caller to handle.
-            CheckAndThrowExceptionOnError();
-            return fastSortOptionEnabled;
+            if (!_semaphore.Wait(TimeSpan.FromSeconds(1)))
+                return false;
+
+            try
+            {
+                var fastSortOptionEnabled = EverythingApiDllImport.Everything_IsFastSort(sortOption);
+                // If the Everything service is not running, then this call will incorrectly report
+                // the state as false. This checks for errors thrown by the api and up to the caller to handle.
+                CheckAndThrowExceptionOnError();
+                return fastSortOptionEnabled;
+            }
+            finally
+            {
+                _semaphore.Release();
+            }
         }
 
         /// <summary>
@@ -121,6 +132,9 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
                     EverythingApiDllImport.Everything_GetResultFullPathNameW(idx, buffer, BufferSize);
 
+                    var highlightedPtr = EverythingApiDllImport.Everything_GetResultHighlightedFileName((uint)idx);
+                    var highlightedFileName = highlightedPtr != IntPtr.Zero ? Marshal.PtrToStringUni(highlightedPtr) : null;
+
                     yield return new SearchResult
                     {
                         FullPath = buffer.ToString(),
@@ -128,7 +142,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                             EverythingApiDllImport.Everything_IsFileResult(idx) ? ResultType.File :
                             ResultType.Volume,
                         Score = Convert.ToInt32(EverythingApiDllImport.Everything_GetResultRunCount((uint)idx)),
-                        HighlightData = EverythingHelper.EverythingHighlightStringToHighlightList(EverythingApiDllImport.Everything_GetResultHighlightedFileName((uint)idx))
+                        HighlightData = EverythingHelper.EverythingHighlightStringToHighlightList(highlightedFileName)
                     };
                 }
             }

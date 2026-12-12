@@ -25,6 +25,7 @@ using Flow.Launcher.Plugin;
 using Flow.Launcher.Plugin.SharedCommands;
 using Flow.Launcher.Plugin.SharedModels;
 using Flow.Launcher.Resources.Controls;
+using Flow.Launcher.ShellFolderSearch;
 using Flow.Launcher.ViewModel;
 using iNKORE.UI.WPF.Modern;
 using iNKORE.UI.WPF.Modern.Controls;
@@ -83,6 +84,8 @@ namespace Flow.Launcher
 
         // IDisposable
         private bool _disposed = false;
+        private DependencyPropertyDescriptor _resultListBoxVisibilityDescriptor;
+        private EventHandler _resultListBoxVisibilityChangedHandler;
 
         #endregion
 
@@ -173,7 +176,7 @@ namespace Flow.Launcher
 
             // Hide window if need
             UpdatePosition();
-            if (_settings.HideOnStartup)
+            if (_settings.HideOnStartup && !FolderSearchInvoker.IsHoldingWindowOpen)
             {
                 _viewModel.Hide();
                 _viewModel.InitializeVisibilityStatus(false);
@@ -232,7 +235,7 @@ namespace Flow.Launcher
             // keystrokes go elsewhere until the user clicks it.
             // This is dispatched at Loaded priority because Activate() throws if the window has not finished
             // being shown yet, and skipped entirely when the window starts hidden for the same reason.
-            if (!_settings.HideOnStartup)
+            if (!_settings.HideOnStartup || FolderSearchInvoker.IsHoldingWindowOpen)
             {
                 _ = Dispatcher.BeginInvoke((() =>
                 {
@@ -250,147 +253,20 @@ namespace Flow.Launcher
             InitializeDialogJump();
 
             // View model property changed event
-            _viewModel.PropertyChanged += (o, e) =>
-            {
-                switch (e.PropertyName)
-                {
-                    case nameof(MainViewModel.MainWindowVisibilityStatus):
-                        {
-                            Dispatcher.Invoke(() =>
-                            {
-                                if (_viewModel.MainWindowVisibilityStatus)
-                                {
-                                    // Play sound effect before activing the window
-                                    if (_settings.UseSound && !_viewModel.IsDialogJumpWindowUnderDialog())
-                                    {
-                                        SoundPlay();
-                                    }
-
-                                    // Restore the intended size in case the window was resized by the OS while hidden
-                                    // (e.g. display / DPI / UAC desktop changes), which would leave it stuck at a wrong size.
-                                    RestoreWindowSize();
-
-                                    // Update position & Activate
-                                    UpdatePosition();
-                                    Activate();
-
-                                    // Reset preview
-                                    // Can't await in Dispatcher.Invoke; fire-and-forget but safely log any failure
-                                    _ = _viewModel.ResetPreviewAsync().ContinueWith(static t =>
-                                            App.API.LogError(ClassName, $"ResetPreviewAsync failed: {t.Exception}"),
-                                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-
-                                    // Select last query if need
-                                    if (!_viewModel.LastQuerySelected)
-                                    {
-                                        QueryTextBox.SelectAll();
-                                        _viewModel.LastQuerySelected = true;
-                                    }
-
-                                    // Focus query box
-                                    QueryTextBox.Focus();
-
-                                    // Play window animation
-                                    if (_settings.UseAnimation && !_viewModel.IsDialogJumpWindowUnderDialog())
-                                    {
-                                        WindowAnimation();
-                                    }
-
-                                    // Update activate times
-                                    _settings.ActivateTimes++;
-                                }
-                            });
-                            break;
-                        }
-                    case nameof(MainViewModel.QueryTextCursorMovedToEnd):
-                        if (_viewModel.QueryTextCursorMovedToEnd)
-                        {
-                            // The query binding writes the text box at DataBind priority. Invoke()
-                            // runs at Send, before that write, so the caret lands on the previous
-                            // text and the binding then parks it at the start. A folder search
-                            // such as C:\folder\> then takes the next characters in front of the path.
-                            _viewModel.QueryTextCursorMovedToEnd = false;
-                            Dispatcher.BeginInvoke(() =>
-                            {
-                                QueryTextBox.SelectionLength = 0;
-                                QueryTextBox.CaretIndex = QueryTextBox.Text.Length;
-                            }, DispatcherPriority.ContextIdle);
-                        }
-                        break;
-                    case nameof(MainViewModel.GameModeStatus):
-                        _notifyIcon.Icon = _viewModel.GameModeStatus
-                            ? Properties.Resources.gamemode
-                            : Properties.Resources.app;
-                        break;
-                }
-            };
+            _viewModel.PropertyChanged += ViewModel_PropertyChanged;
 
             // Settings property changed event
-            _settings.PropertyChanged += (o, e) =>
-            {
-                switch (e.PropertyName)
-                {
-                    case nameof(Settings.HideNotifyIcon):
-                        _notifyIcon.Visible = !_settings.HideNotifyIcon;
-                        break;
-                    case nameof(Settings.Language):
-                        UpdateNotifyIconText();
-                        if (_settings.ShowHomePage && _viewModel.QueryResultsSelected() && string.IsNullOrEmpty(_viewModel.QueryText))
-                        {
-                            _viewModel.QueryResults();
-                        }
-                        break;
-                    case nameof(Settings.Hotkey):
-                        UpdateNotifyIconText();
-                        break;
-                    case nameof(Settings.WindowLeft):
-                        Left = _settings.WindowLeft;
-                        break;
-                    case nameof(Settings.WindowTop):
-                        Top = _settings.WindowTop;
-                        break;
-                    case nameof(Settings.ShowPlaceholder):
-                        SetupPlaceholderText();
-                        break;
-                    case nameof(Settings.PlaceholderText):
-                        _viewModel.PlaceholderText = _settings.PlaceholderText;
-                        break;
-                    case nameof(Settings.KeepMaxResults):
-                        SetupResizeMode();
-                        break;
-                    case nameof(Settings.SettingWindowFont):
-                        InitializeContextMenu();
-                        break;
-                    case nameof(Settings.ShowHomePage):
-                    case nameof(Settings.ShowHistoryResultsForHomePage):
-                    case nameof(Settings.HistoryStyle):
-                    case nameof(Settings.HistorySortOrderForHomePage):
-                        if (_viewModel.QueryResultsSelected() && string.IsNullOrEmpty(_viewModel.QueryText))
-                        {
-                            _viewModel.QueryResults();
-                        }
-                        break;
-                    case nameof(Settings.ShowAtTopmost):
-                        Topmost = _settings.ShowAtTopmost;
-                        break;
-                    case nameof(Settings.UseSound):
-                        SyncSoundEffectsState();
-                        break;
-                }
-            };
+            _settings.PropertyChanged += Settings_PropertyChanged;
 
             // QueryTextBox.Text change detection (modified to only work when character count is 1 or higher)
-            QueryTextBox.TextChanged += (s, e) => UpdateClockPanelVisibility();
+            QueryTextBox.TextChanged += QueryTextBox_ClockPanelTextChanged;
 
-            // Detecting ResultContextMenu.Visibility changes
-            DependencyPropertyDescriptor
-                .FromProperty(VisibilityProperty, typeof(ResultListBox))
-                .AddValueChanged(ResultContextMenu, (s, e) => UpdateClockPanelVisibility());
-
-            // Detect History.Visibility changes
-            DependencyPropertyDescriptor
-                .FromProperty(VisibilityProperty, typeof(ResultListBox))
-                .AddValueChanged(History, (s, e) => UpdateClockPanelVisibility());
+            // Detecting ResultContextMenu.Visibility & History.Visibility changes
+            _resultListBoxVisibilityDescriptor = DependencyPropertyDescriptor
+                .FromProperty(VisibilityProperty, typeof(ResultListBox));
+            _resultListBoxVisibilityChangedHandler = (_, _) => UpdateClockPanelVisibility();
+            _resultListBoxVisibilityDescriptor.AddValueChanged(ResultContextMenu, _resultListBoxVisibilityChangedHandler);
+            _resultListBoxVisibilityDescriptor.AddValueChanged(History, _resultListBoxVisibilityChangedHandler);
 
             // Initialize query state
             if ((_settings.ShowHomePage || _settings.ShowHistoryResultsForHomePage) && string.IsNullOrEmpty(_viewModel.QueryText))
@@ -398,6 +274,145 @@ namespace Flow.Launcher
                 _viewModel.QueryResults();
             }
         }
+
+        private void ViewModel_PropertyChanged(object o, PropertyChangedEventArgs e)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(MainViewModel.MainWindowVisibilityStatus):
+                    {
+                        Dispatcher.Invoke(() =>
+                        {
+                            if (_viewModel.MainWindowVisibilityStatus)
+                            {
+                                // Play sound effect before activing the window
+                                if (_settings.UseSound && !_viewModel.IsDialogJumpWindowUnderDialog())
+                                {
+                                    SoundPlay();
+                                }
+
+                                // Restore the intended size in case the window was resized by the OS while hidden
+                                // (e.g. display / DPI / UAC desktop changes), which would leave it stuck at a wrong size.
+                                RestoreWindowSize();
+
+                                // Update position & Activate
+                                UpdatePosition();
+                                Activate();
+
+                                // Reset preview
+                                // Can't await in Dispatcher.Invoke; fire-and-forget but safely log any failure
+                                _ = _viewModel.ResetPreviewAsync().ContinueWith(static t =>
+                                        App.API.LogError(ClassName, $"ResetPreviewAsync failed: {t.Exception}"),
+                                    CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
+                                // Select last query if need
+                                if (!_viewModel.LastQuerySelected)
+                                {
+                                    QueryTextBox.SelectAll();
+                                    _viewModel.LastQuerySelected = true;
+                                }
+
+                                // Focus query box
+                                QueryTextBox.Focus();
+
+                                // Play window animation
+                                if (_settings.UseAnimation && !_viewModel.IsDialogJumpWindowUnderDialog())
+                                {
+                                    WindowAnimation();
+                                }
+
+                                // Update activate times
+                                _settings.ActivateTimes++;
+                            }
+                        });
+                        break;
+                    }
+                case nameof(MainViewModel.QueryTextCursorMovedToEnd):
+                    if (_viewModel.QueryTextCursorMovedToEnd)
+                    {
+                        // The query binding writes the text box at DataBind priority. Invoke()
+                        // runs at Send, before that write, so the caret lands on the previous
+                        // text and the binding then parks it at the start. A folder search
+                        // such as C:\folder\> then takes the next characters in front of the path.
+                        _viewModel.QueryTextCursorMovedToEnd = false;
+                        Dispatcher.BeginInvoke(() =>
+                        {
+                            QueryTextBox.SelectionLength = 0;
+                            QueryTextBox.CaretIndex = QueryTextBox.Text.Length;
+                        }, DispatcherPriority.ContextIdle);
+                    }
+                    break;
+                case nameof(MainViewModel.GameModeStatus):
+                    _notifyIcon.Icon = _viewModel.GameModeStatus
+                        ? Properties.Resources.gamemode
+                        : Properties.Resources.app;
+                    break;
+            }
+        }
+
+        private void Settings_PropertyChanged(object o, PropertyChangedEventArgs e)
+        {
+            switch (e.PropertyName)
+            {
+                case nameof(Settings.HideNotifyIcon):
+                    _notifyIcon.Visible = !_settings.HideNotifyIcon;
+                    break;
+                case nameof(Settings.Language):
+                    UpdateNotifyIconText();
+                    if (_settings.ShowHomePage && _viewModel.QueryResultsSelected() && string.IsNullOrEmpty(_viewModel.QueryText))
+                    {
+                        _viewModel.QueryResults();
+                    }
+                    break;
+                case nameof(Settings.Hotkey):
+                    UpdateNotifyIconText();
+                    break;
+                case nameof(Settings.WindowLeft):
+                    Left = _settings.WindowLeft;
+                    break;
+                case nameof(Settings.WindowTop):
+                    Top = _settings.WindowTop;
+                    break;
+                case nameof(Settings.ShowPlaceholder):
+                    SetupPlaceholderText();
+                    break;
+                case nameof(Settings.PlaceholderText):
+                    _viewModel.PlaceholderText = _settings.PlaceholderText;
+                    break;
+                case nameof(Settings.KeepMaxResults):
+                    SetupResizeMode();
+                    break;
+                case nameof(Settings.SettingWindowFont):
+                    InitializeContextMenu();
+                    break;
+                case nameof(Settings.ShowHomePage):
+                case nameof(Settings.ShowHistoryResultsForHomePage):
+                    if (_viewModel.QueryResultsSelected() && string.IsNullOrEmpty(_viewModel.QueryText))
+                    {
+                        _viewModel.QueryResults();
+                    }
+                    break;
+                case nameof(Settings.HistoryStyle):
+                case nameof(Settings.HistorySortOrderForHomePage):
+                    if (_viewModel.QueryResultsSelected() && string.IsNullOrEmpty(_viewModel.QueryText))
+                    {
+                        _viewModel.QueryResults();
+                    }
+                    else if (_viewModel.HistorySelected())
+                    {
+                        _viewModel.Query(false);
+                    }
+                    break;
+                case nameof(Settings.ShowAtTopmost):
+                    Topmost = _settings.ShowAtTopmost;
+                    break;
+                case nameof(Settings.UseSound):
+                    SyncSoundEffectsState();
+                    break;
+            }
+        }
+
+        private void QueryTextBox_ClockPanelTextChanged(object sender, TextChangedEventArgs e) => UpdateClockPanelVisibility();
 
         private void RestoreWindowSize()
         {
@@ -807,6 +822,14 @@ namespace Flow.Launcher
                     UnregisterSoundEffectsEvent();
                     DisposeSoundEffects();
                     _viewModel.ActualApplicationThemeChanged -= ViewModel_ActualApplicationThemeChanged;
+                    _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+                    _settings.PropertyChanged -= Settings_PropertyChanged;
+                    QueryTextBox.TextChanged -= QueryTextBox_ClockPanelTextChanged;
+                    if (_resultListBoxVisibilityDescriptor != null && _resultListBoxVisibilityChangedHandler != null)
+                    {
+                        _resultListBoxVisibilityDescriptor.RemoveValueChanged(ResultContextMenu, _resultListBoxVisibilityChangedHandler);
+                        _resultListBoxVisibilityDescriptor.RemoveValueChanged(History, _resultListBoxVisibilityChangedHandler);
+                    }
                 }
 
                 _disposed = true;

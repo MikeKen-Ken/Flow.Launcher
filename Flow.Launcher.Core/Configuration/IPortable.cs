@@ -10,7 +10,7 @@ namespace Flow.Launcher.Core.Configuration
         void CreateShortcuts();
         void CreateUninstallerEntry();
         void MoveUserDataFolder(string fromLocation, string toLocation);
-        void VerifyUserDataAfterMove(string fromLocation, string toLocation);
+        bool VerifyUserDataAfterMove(string fromLocation, string toLocation);
         bool CanUpdatePortability();
     }
 }

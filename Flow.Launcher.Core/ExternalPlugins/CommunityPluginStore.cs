@@ -26,7 +26,7 @@ namespace Flow.Launcher.Core.ExternalPlugins
             // we create a new cancellation token source linked to the given token.
             // Once any of the http requests completes successfully, we call cancel
             // to stop the rest of the running http requests.
-            var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
 
             var tasks = onlyFromPrimaryUrl
                 ? new() { pluginSources.Last().FetchAsync(cts.Token) }

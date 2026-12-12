@@ -12,11 +12,20 @@ namespace Flow.Launcher.SearchFilters;
 
 public partial class QueryFilterBar : UserControl
 {
+    private static readonly SolidColorBrush DefaultChipForeground = CreateFrozenBrush(Color.FromRgb(245, 245, 245));
+
+    private static SolidColorBrush CreateFrozenBrush(Color color)
+    {
+        var brush = new SolidColorBrush(color);
+        brush.Freeze();
+        return brush;
+    }
+
     public static readonly DependencyProperty ChipForegroundProperty = DependencyProperty.Register(
         nameof(ChipForeground),
         typeof(Brush),
         typeof(QueryFilterBar),
-        new PropertyMetadata(new SolidColorBrush(Color.FromRgb(245, 245, 245)), OnPaletteSourceChanged));
+        new PropertyMetadata(DefaultChipForeground, OnPaletteSourceChanged));
 
     public static readonly DependencyProperty ChipFillProperty = DependencyProperty.Register(
         nameof(ChipFill), typeof(Brush), typeof(QueryFilterBar));
@@ -116,6 +125,7 @@ public partial class QueryFilterBar : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        ThemeManager.Current.ActualApplicationThemeChanged -= OnThemeChanged;
         ThemeManager.Current.ActualApplicationThemeChanged += OnThemeChanged;
         RefreshPalette();
     }

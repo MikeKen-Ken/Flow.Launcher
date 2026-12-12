@@ -21,8 +21,11 @@ function Build-Version {
     if (-not [string]::IsNullOrEmpty($env:flowPackageVersion)) {
         $v = $env:flowPackageVersion
     } elseif ([string]::IsNullOrEmpty($env:flowVersion)) {
-        $targetPath = Join-Path $solution "Output/Release/Flow.Launcher.dll" -Resolve
-        $v = (Get-Command ${targetPath}).FileVersionInfo.FileVersion
+        $targetPath = Join-Path $solution "Output/$config/Flow.Launcher.dll"
+        if (-not (Test-Path $targetPath)) {
+            throw "Could not find '$targetPath' to determine build version. Build the '$config' configuration first or set flowVersion/flowPackageVersion."
+        }
+        $v = (Get-Command $targetPath).FileVersionInfo.FileVersion
     } else {
         $v = $env:flowVersion
     }
@@ -47,9 +50,33 @@ function Build-Path {
     return $p
 }
 
+function Get-SquirrelExecutable {
+    $candidateRoots = @()
+    if (-not [string]::IsNullOrWhiteSpace($env:NUGET_PACKAGES)) {
+        $candidateRoots += $env:NUGET_PACKAGES
+    }
+    if (-not [string]::IsNullOrWhiteSpace($env:USERPROFILE)) {
+        $candidateRoots += (Join-Path $env:USERPROFILE ".nuget\packages")
+    }
+
+    foreach ($root in $candidateRoots) {
+        $squirrelPath = Join-Path $root "squirrel.windows\1.9.0\tools\Squirrel.exe"
+        if (Test-Path $squirrelPath) {
+            return $squirrelPath
+        }
+    }
+
+    throw "Could not find Squirrel.exe in NuGet packages ($($candidateRoots -join ', '))."
+}
+
 function Copy-Resources ($path) {
     # making version static as multiple versions can exist in the nuget folder and in the case a breaking change is introduced.
-    Copy-Item -Force $env:USERPROFILE\.nuget\packages\squirrel.windows\1.9.0\tools\Squirrel.exe $path\Output\Update.exe
+    $squirrelPath = Get-SquirrelExecutable
+    $outputDir = Join-Path $path "Output"
+    if (-not (Test-Path $outputDir)) {
+        New-Item $outputDir -ItemType Directory -Force | Out-Null
+    }
+    Copy-Item -Force $squirrelPath (Join-Path $outputDir "Update.exe")
 }
 
 function Delete-Unused ($path, $config) {
@@ -95,7 +122,7 @@ function Pack-Squirrel-Installer ($path, $version, $output) {
     $icon = "$path\Flow.Launcher\Resources\app.ico"
     Write-Host "icon: $icon"
     # Squirrel.com: https://github.com/Squirrel/Squirrel.Windows/issues/369
-    New-Alias Squirrel $env:USERPROFILE\.nuget\packages\squirrel.windows\1.9.0\tools\Squirrel.exe -Force
+    New-Alias Squirrel (Get-SquirrelExecutable) -Force
     # why we need Write-Output: https://github.com/Squirrel/Squirrel.Windows/issues/489#issuecomment-156039327
     # directory of releaseDir in squirrel can't be same as directory ($nupkg) in releasify
     $temp = "$output\Temp"
@@ -131,10 +158,11 @@ function Publish-Portable ($outputLocation, $version) {
 
 function Main {
     $p = Build-Path
-    $v = Build-Version
     Copy-Resources $p
 
+
     if ($config -eq "Release"){
+        $v = Build-Version
 
         Delete-Unused $p $config
 

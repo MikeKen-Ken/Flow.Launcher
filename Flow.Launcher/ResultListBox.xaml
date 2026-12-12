@@ -107,7 +107,7 @@
                                 Foreground="{DynamicResource Color04B}"
                                 Tag="DeleteHistory"
                                 ToolTip="{DynamicResource searchFilter_history_remove}"
-                                Visibility="{Binding ShowHistoryPresentation}">
+                                Visibility="{Binding ShowDeleteHistoryButton}">
                                 <Button.Style>
                                     <Style TargetType="Button">
                                         <Setter Property="Opacity" Value="0.22" />

@@ -15,7 +15,9 @@ public static class FolderSearchInvoker
     private static readonly Lock SyncRoot = new();
     private static string _pendingFolderPath;
     private static bool _pluginsReady;
-    private static bool _holdingWindowOpen;
+    private static volatile bool _holdingWindowOpen;
+
+    internal static bool IsHoldingWindowOpen => _holdingWindowOpen;
 
     public static bool HasPending
     {
@@ -104,6 +106,7 @@ public static class FolderSearchInvoker
                 mainViewModel.LastQuerySelected = true;
                 App.API.ShowMainWindow();
                 BringToForeground();
+                App.API.BackToQueryResults();
                 App.API.ChangeQuery(query);
             }
             finally

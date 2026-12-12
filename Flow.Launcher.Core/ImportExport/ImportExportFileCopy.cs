@@ -47,12 +47,36 @@ internal static class ImportExportFileCopy
             return;
         }
 
-        if (Directory.Exists(destination))
+        token.ThrowIfCancellationRequested();
+
+        var normalizedDestination = Path.TrimEndingDirectorySeparator(destination);
+        string backup = null;
+
+        if (Directory.Exists(normalizedDestination))
         {
-            Directory.Delete(destination, recursive: true);
+            backup = $"{normalizedDestination}.bak_{Guid.NewGuid():N}";
+            Directory.Move(normalizedDestination, backup);
         }
 
-        CopyDirectory(source, destination, overwrite: true, token);
+        try
+        {
+            CopyDirectory(source, normalizedDestination, overwrite: true, token);
+        }
+        catch
+        {
+            TryDeleteDirectory(normalizedDestination);
+            if (backup != null && Directory.Exists(backup) && !Directory.Exists(normalizedDestination))
+            {
+                Directory.Move(backup, normalizedDestination);
+            }
+
+            throw;
+        }
+
+        if (backup != null)
+        {
+            TryDeleteDirectory(backup);
+        }
     }
 
     public static void CopyFile(string source, string destination, bool overwrite)

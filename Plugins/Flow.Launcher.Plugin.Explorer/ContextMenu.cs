@@ -77,6 +77,13 @@ namespace Flow.Launcher.Plugin.Explorer
                     {
                         Title = Localize.plugin_explorer_add_to_quickaccess_title(),
                         SubTitle = Localize.plugin_explorer_add_to_quickaccess_subtitle(),
+                        HistoryAction = new HistoryActionDescriptor
+                        {
+                            Id = "explorer.add-to-quick-access",
+                            Label = Localize.plugin_explorer_add_to_quickaccess_title(),
+                            Kind = HistoryActionKind.Execute,
+                            ReplayMode = HistoryReplayMode.Execute
+                        },
                         Action = (context) =>
                         {
                             Settings.QuickAccessLinks.Add(new AccessLink
@@ -104,6 +111,13 @@ namespace Flow.Launcher.Plugin.Explorer
                     {
                         Title = Localize.plugin_explorer_remove_from_quickaccess_title(),
                         SubTitle = Localize.plugin_explorer_remove_from_quickaccess_subtitle(),
+                        HistoryAction = new HistoryActionDescriptor
+                        {
+                            Id = "explorer.remove-from-quick-access",
+                            Label = Localize.plugin_explorer_remove_from_quickaccess_title(),
+                            Kind = HistoryActionKind.Destructive,
+                            ReplayMode = HistoryReplayMode.Execute
+                        },
                         Action = (context) =>
                         {
                             Settings.QuickAccessLinks.Remove(Settings.QuickAccessLinks.FirstOrDefault(x => string.Equals(x.Path, record.FullPath, StringComparison.OrdinalIgnoreCase)));
@@ -125,6 +139,13 @@ namespace Flow.Launcher.Plugin.Explorer
                 {
                     Title = Localize.plugin_explorer_copypath(),
                     SubTitle = Localize.plugin_explorer_copypath_subtitle(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "explorer.copy-path",
+                        Label = Localize.plugin_explorer_copypath(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = _ =>
                     {
                         try
@@ -147,6 +168,13 @@ namespace Flow.Launcher.Plugin.Explorer
                 {
                     Title = Localize.plugin_explorer_copyname(),
                     SubTitle = Localize.plugin_explorer_copyname_subtitle(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "explorer.copy-name",
+                        Label = Localize.plugin_explorer_copyname(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = _ =>
                     {
                         try
@@ -169,6 +197,13 @@ namespace Flow.Launcher.Plugin.Explorer
                 {
                     Title = Localize.plugin_explorer_copyfilefolder(),
                     SubTitle = isFile ? Localize.plugin_explorer_copyfile_subtitle(): Localize.plugin_explorer_copyfolder_subtitle(),
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "explorer.copy-file",
+                        Label = Localize.plugin_explorer_copyfilefolder(),
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
                     Action = _ =>
                     {
                         try
@@ -269,17 +304,29 @@ namespace Flow.Launcher.Plugin.Explorer
                         },
                         Action = (context) =>
                         {
-                            try
+                            _ = Task.Run(() =>
                             {
-                                _ = Task.Run(() => ShellCommand.RunAsDifferentUser(record.FullPath.SetProcessStartInfo()));
-                            }
-                            catch (FileNotFoundException e)
-                            {
-                                Context.API.ShowMsgError(
-                                    Localize.plugin_explorer_plugin_name(),
-                                    Localize.plugin_explorer_file_not_found(e.Message));
-                                return false;
-                            }
+                                try
+                                {
+                                    using var process = ShellCommand.RunAsDifferentUser(record.FullPath.SetProcessStartInfo());
+                                }
+                                catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                                {
+                                    // ERROR_CANCELLED: the user dismissed the credential prompt.
+                                }
+                                catch (FileNotFoundException e)
+                                {
+                                    LogException($"Fail to run {record.FullPath} as different user", e);
+                                    Context.API.ShowMsgError(
+                                        Localize.plugin_explorer_plugin_name(),
+                                        Localize.plugin_explorer_file_not_found(e.Message));
+                                }
+                                catch (Exception e)
+                                {
+                                    LogException($"Fail to run {record.FullPath} as different user", e);
+                                    Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
+                                }
+                            });
 
                             return true;
                         },
@@ -301,32 +348,48 @@ namespace Flow.Launcher.Plugin.Explorer
                         .Split("\n")
                         .Where(v => !string.IsNullOrWhiteSpace(v))
                         .ToArray();
-                    var menuItems = ShellContextMenuDisplayHelper
-                        .GetContextMenuWithIcons(record.FullPath)
-                        .Where(contextMenuItem =>
-                            (includedItems.Length == 0 || includedItems.Any(filter =>
-                                contextMenuItem.Label.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                            )) &&
-                            (excludedItems.Length == 0 || !excludedItems.Any(filter =>
-                                contextMenuItem.Label.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                            ))
-                        )
-                        // The plugin provides its own stable "Run as administrator" entry, so hide the shell's
-                        // position-id based one to avoid duplicate menu items with inconsistent behaviour.
-                        .Where(contextMenuItem => !ShellContextMenuDisplayHelper.IsRunAsAdministratorVerb(contextMenuItem.Verb));
-                    foreach (var menuItem in menuItems)
+                    try
                     {
-                        contextMenus.Add(new Result
+                        var menuItems = ShellContextMenuDisplayHelper
+                            .GetContextMenuWithIcons(record.FullPath)
+                            .Where(contextMenuItem =>
+                                (includedItems.Length == 0 || includedItems.Any(filter =>
+                                    contextMenuItem.Label.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                                )) &&
+                                (excludedItems.Length == 0 || !excludedItems.Any(filter =>
+                                    contextMenuItem.Label.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                                ))
+                            )
+                            // The plugin provides its own stable "Run as administrator" entry, so hide the shell's
+                            // position-id based one to avoid duplicate menu items with inconsistent behaviour.
+                            .Where(contextMenuItem => !ShellContextMenuDisplayHelper.IsRunAsAdministratorVerb(contextMenuItem.Verb));
+                        foreach (var menuItem in menuItems)
                         {
-                            Title = menuItem.Label,
-                            Icon = () => menuItem.Icon,
-                            Score = InlinedNativeContextMenuScore,
-                            Action = _ =>
+                            contextMenus.Add(new Result
                             {
-                                ShellContextMenuDisplayHelper.ExecuteContextMenuItem(record.FullPath, menuItem.CommandId, menuItem.Verb);
-                                return true;
-                            }
-                        });
+                                Title = menuItem.Label,
+                                Icon = () => menuItem.Icon,
+                                Score = InlinedNativeContextMenuScore,
+                                Action = _ =>
+                                {
+                                    try
+                                    {
+                                        ShellContextMenuDisplayHelper.ExecuteContextMenuItem(record.FullPath, menuItem.CommandId, menuItem.Verb);
+                                        return true;
+                                    }
+                                    catch (Exception e)
+                                    {
+                                        LogException($"Fail to execute context menu item '{menuItem.Label}' for {record.FullPath}", e);
+                                        Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
+                                        return false;
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    catch (Exception e)
+                    {
+                        LogException($"Fail to load Windows context menu for {record.FullPath}", e);
                     }
                 }
             }
@@ -390,11 +453,18 @@ namespace Flow.Launcher.Plugin.Explorer
             {
                 Title = Localize.plugin_explorer_opencontainingfolder(),
                 SubTitle = Localize.plugin_explorer_opencontainingfolder_subtitle(),
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.open-containing-folder",
+                    Label = Localize.plugin_explorer_opencontainingfolder(),
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
                     try
                     {
-                        Context.API.OpenDirectory(Path.GetDirectoryName(record.FullPath), record.FullPath);
+                        Context.API.OpenDirectory(Path.GetDirectoryName(record.FullPath) ?? record.FullPath, record.FullPath);
                     }
                     catch (Exception e)
                     {
@@ -417,6 +487,13 @@ namespace Flow.Launcher.Plugin.Explorer
             return new Result
             {
                 Title = name,
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.open-with-editor",
+                    Label = name,
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
                     try
@@ -450,6 +527,13 @@ namespace Flow.Launcher.Plugin.Explorer
             return new Result
             {
                 Title = name,
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.open-with-shell",
+                    Label = name,
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
                     try
@@ -479,6 +563,13 @@ namespace Flow.Launcher.Plugin.Explorer
             {
                 Title = Localize.plugin_explorer_excludefromindexsearch(),
                 SubTitle = Localize.plugin_explorer_path()+ " " + record.FullPath,
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.exclude-from-index",
+                    Label = Localize.plugin_explorer_excludefromindexsearch(),
+                    Kind = HistoryActionKind.Destructive,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = c_ =>
                 {
                     if (!Settings.IndexSearchExcludedSubdirectoryPaths.Any(x => string.Equals(x.Path, record.FullPath, StringComparison.OrdinalIgnoreCase)))
@@ -510,6 +601,13 @@ namespace Flow.Launcher.Plugin.Explorer
             {
                 Title = Localize.plugin_explorer_openindexingoptions(),
                 SubTitle = Localize.plugin_explorer_openindexingoptions_subtitle(),
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.open-indexing-options",
+                    Label = Localize.plugin_explorer_openindexingoptions(),
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
                     try
@@ -570,16 +668,32 @@ namespace Flow.Launcher.Plugin.Explorer
             };
         }
 
-        private static Result CreateOpenWithMenu(SearchResult record)
+        private Result CreateOpenWithMenu(SearchResult record)
         {
             return new Result
             {
                 Title = Localize.plugin_explorer_openwith(),
                 SubTitle = Localize.plugin_explorer_openwith_subtitle(),
+                HistoryAction = new HistoryActionDescriptor
+                {
+                    Id = "explorer.open-with",
+                    Label = Localize.plugin_explorer_openwith(),
+                    Kind = HistoryActionKind.Execute,
+                    ReplayMode = HistoryReplayMode.Execute
+                },
                 Action = _ =>
                 {
-                    Process.Start("rundll32.exe", $"{Path.Combine(Environment.SystemDirectory, "shell32.dll")},OpenAs_RunDLL {record.FullPath}");
-                    return true;
+                    try
+                    {
+                        using var process = Process.Start("rundll32.exe", $"{Path.Combine(Environment.SystemDirectory, "shell32.dll")},OpenAs_RunDLL \"{record.FullPath}\"");
+                        return true;
+                    }
+                    catch (Exception e)
+                    {
+                        LogException($"Fail to open {record.FullPath} with OpenAs_RunDLL", e);
+                        Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
+                        return false;
+                    }
                 },
                 IcoPath = Constants.ShowContextMenuImagePath,
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue7ac"),

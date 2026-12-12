@@ -18,7 +18,7 @@ namespace Flow.Launcher.Infrastructure.UserSettings
 
         public override int GetHashCode()
         {
-            return Key.GetHashCode();
+            return Key?.GetHashCode() ?? 0;
         }
     }
 

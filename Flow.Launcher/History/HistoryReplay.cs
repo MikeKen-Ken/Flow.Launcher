@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using Flow.Launcher.Plugin;
 using Flow.Launcher.Storage;
@@ -47,11 +48,69 @@ public static class HistoryReplay
             item.Provenance.SearchText);
     }
 
+    private const string ShellPluginId = "D409510CD0D2481F853690A07E6DC426";
+    private const string ProgramPluginId = "791FC278BA414111B8D1886DFE447410";
+    private const string ExplorerPluginId = "572be03c74c642baae319fc283e561a8";
+
     public static bool IsSemanticMatch(LastOpenedHistoryResult item, Result result)
     {
         var actionId = item.Provenance?.ActionId;
         return string.IsNullOrEmpty(actionId)
             || string.Equals(actionId, result.HistoryAction?.Id, StringComparison.Ordinal);
+    }
+
+    public static ActionContext CreateActionContext(LastOpenedHistoryResult item, ActionContext original)
+    {
+        if (item?.Provenance?.RunAsAdministrator == true)
+        {
+            return new ActionContext
+            {
+                SpecialKeyState = new SpecialKeyState
+                {
+                    CtrlPressed = true,
+                    ShiftPressed = true
+                }
+            };
+        }
+
+        return original ?? new ActionContext();
+    }
+
+    internal static bool IsElevatedShortcut(
+        Result result,
+        SpecialKeyState specialKeyState,
+        Func<string, bool> fileExists = null)
+    {
+        if (result == null || result is LastOpenedHistoryResult)
+            return false;
+
+        if (specialKeyState is not { CtrlPressed: true, ShiftPressed: true, AltPressed: false, WinPressed: false })
+            return false;
+
+        if (string.Equals(result.PluginID, ShellPluginId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(result.PluginID, ProgramPluginId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!string.Equals(result.PluginID, ExplorerPluginId, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        // Explorer uses Ctrl+Shift+Enter on folders to open the folder itself, not to elevate.
+        var exists = fileExists ?? File.Exists;
+        if (!string.IsNullOrEmpty(result.CopyText) && Path.IsPathRooted(result.CopyText) && exists(result.CopyText))
+            return true;
+
+        if (!string.IsNullOrEmpty(result.SubTitle)
+            && Path.IsPathRooted(result.SubTitle)
+            && !string.IsNullOrEmpty(result.Title)
+            && !result.Title.Contains(Path.DirectorySeparatorChar)
+            && !result.Title.Contains(Path.AltDirectorySeparatorChar))
+        {
+            return exists(Path.Combine(result.SubTitle, result.Title));
+        }
+
+        return false;
     }
 
     private static string ResolveCurrentActionKeyword(HistoryProvenance provenance, PluginMetadata metadata)
