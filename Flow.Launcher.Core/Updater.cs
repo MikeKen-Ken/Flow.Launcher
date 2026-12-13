@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -216,8 +217,8 @@ namespace Flow.Launcher.Core
             e is OperationCanceledException && e.InnerException is not TimeoutException;
 
         private static bool IsNetworkError(Exception e) =>
-            e is HttpRequestException or WebException or SocketException ||
-            e.InnerException is TimeoutException;
+            e is HttpRequestException or WebException or SocketException or IOException ||
+            e?.InnerException is TimeoutException or IOException or SocketException;
 
         // Skip api.github.com: it is a separate host, has no mirror fallback, and a missing
         // User-Agent returns 403 immediately. GitHub's /releases/latest/download already
@@ -238,11 +239,14 @@ namespace Flow.Launcher.Core
             return tips;
         }
 
+        private static readonly JsonSerializerOptions IndentedJsonOptions = new()
+        {
+            WriteIndented = true
+        };
+
         private static string Formatted<T>(T t)
         {
-            var formatted = JsonSerializer.Serialize(t, new JsonSerializerOptions { WriteIndented = true });
-
-            return formatted;
+            return JsonSerializer.Serialize(t, IndentedJsonOptions);
         }
 
         private static void ReportProgress(Action<double> reportProgress, double value)

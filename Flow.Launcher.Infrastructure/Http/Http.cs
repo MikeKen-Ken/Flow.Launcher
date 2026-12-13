@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Buffers;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Net.Http;
@@ -123,50 +125,80 @@ namespace Flow.Launcher.Infrastructure.Http
             HttpClient.DefaultProxy = ActiveProxy ?? SystemProxy ?? WebRequest.GetSystemWebProxy();
         }
 
+        private const int DownloadBufferSize = 128 * 1024;
+
         public static async Task DownloadAsync([NotNull] string url, [NotNull] string filePath, Action<double> reportProgress = null, CancellationToken token = default)
         {
             var fileCreated = false;
             try
             {
-                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token);
+                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
 
-                if (response.StatusCode == HttpStatusCode.OK)
+                if (response.IsSuccessStatusCode)
                 {
-                    var totalBytes = response.Content.Headers.ContentLength ?? -1L;
-                    var canReportProgress = totalBytes != -1;
-
-                    if (canReportProgress && reportProgress != null)
+                    var parentDirectory = Path.GetDirectoryName(filePath);
+                    if (!string.IsNullOrEmpty(parentDirectory))
                     {
-                        await using var contentStream = await response.Content.ReadAsStreamAsync(token);
-                        await using var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None, 8192, true);
-                        fileCreated = true;
+                        Directory.CreateDirectory(parentDirectory);
+                    }
 
-                        var buffer = new byte[8192];
+                    var totalBytes = response.Content.Headers.ContentLength ?? -1L;
+                    var hasKnownLength = totalBytes > 0;
+
+                    await using var contentStream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                    await using var fileStream = OpenDownloadFileStream(filePath, hasKnownLength ? totalBytes : 0);
+                    fileCreated = true;
+
+                    var buffer = ArrayPool<byte>.Shared.Rent(DownloadBufferSize);
+                    try
+                    {
                         long totalRead = 0;
                         int read;
-                        double progressValue = 0;
+                        var lastReportTick = System.Diagnostics.Stopwatch.GetTimestamp();
+                        var minProgressIntervalTicks = System.Diagnostics.Stopwatch.Frequency / 60; // ~16.6ms (max 60 Hz)
+                        var heartbeatIntervalTicks = System.Diagnostics.Stopwatch.Frequency / 4; // 250ms keep-alive for chunked streams
+                        double lastReportedProgress = 0;
 
-                        reportProgress(0);
+                        reportProgress?.Invoke(0);
 
-                        while ((read = await contentStream.ReadAsync(buffer, token)) > 0)
+                        while ((read = await contentStream.ReadAsync(buffer.AsMemory(0, DownloadBufferSize), token).ConfigureAwait(false)) > 0)
                         {
-                            await fileStream.WriteAsync(buffer.AsMemory(0, read), token);
+                            await fileStream.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
                             totalRead += read;
 
-                            progressValue = totalRead * 100.0 / totalBytes;
-
-                            token.ThrowIfCancellationRequested();
-                            reportProgress(progressValue);
+                            if (reportProgress != null)
+                            {
+                                var now = System.Diagnostics.Stopwatch.GetTimestamp();
+                                var elapsed = now - lastReportTick;
+                                if (hasKnownLength)
+                                {
+                                    var progressValue = Math.Min(99.9, totalRead * 100.0 / totalBytes);
+                                    if ((elapsed >= minProgressIntervalTicks && progressValue - lastReportedProgress >= 0.5)
+                                        || elapsed >= heartbeatIntervalTicks)
+                                    {
+                                        lastReportTick = now;
+                                        lastReportedProgress = progressValue;
+                                        reportProgress(progressValue);
+                                    }
+                                }
+                                else if (elapsed >= heartbeatIntervalTicks)
+                                {
+                                    lastReportTick = now;
+                                    reportProgress(0);
+                                }
+                            }
                         }
 
-                        if (progressValue < 100)
-                            reportProgress(100);
+                        if (hasKnownLength && totalRead != totalBytes)
+                        {
+                            throw new IOException($"Incomplete download from <{url}>: expected {totalBytes} bytes, received {totalRead} bytes.");
+                        }
+
+                        reportProgress?.Invoke(100);
                     }
-                    else
+                    finally
                     {
-                        await using var fileStream = new FileStream(filePath, FileMode.Create);
-                        fileCreated = true;
-                        await response.Content.CopyToAsync(fileStream, token);
+                        ArrayPool<byte>.Shared.Return(buffer);
                     }
                 }
                 else
@@ -193,11 +225,43 @@ namespace Flow.Launcher.Infrastructure.Http
 
                 if (e is HttpRequestException httpEx)
                 {
-                    Log.Exception(ClassName, "Http Request Error", httpEx, "DownloadAsync");
+                    Log.Warn(ClassName, $"Http request error while downloading <{url}>: {httpEx.Message}");
                 }
 
                 throw;
             }
+        }
+
+        private static FileStream OpenDownloadFileStream(string filePath, long preallocationSize)
+        {
+            if (preallocationSize > 0)
+            {
+                try
+                {
+                    return new FileStream(filePath, new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        BufferSize = 0,
+                        Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+                        PreallocationSize = preallocationSize
+                    });
+                }
+                catch (IOException)
+                {
+                    // Fall back without preallocation on filesystems that do not support it.
+                }
+            }
+
+            return new FileStream(filePath, new FileStreamOptions
+            {
+                Mode = FileMode.Create,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                BufferSize = 0,
+                Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+            });
         }
 
         /// <summary>

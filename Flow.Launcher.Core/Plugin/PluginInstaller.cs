@@ -44,12 +44,15 @@ public static class PluginInstaller
             Localize.InstallPromptTitle(),
             button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
 
+        string downloadedTempZip = null;
         try
         {
             // at minimum should provide a name, but handle plugin that is not downloaded from plugins manifest and is a url download
-            var downloadFilename = string.IsNullOrEmpty(newPlugin.Version)
-                ? $"{newPlugin.Name}-{Guid.NewGuid()}.zip"
-                : $"{newPlugin.Name}-{newPlugin.Version}.zip";
+            var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
+            var safeVersion = string.IsNullOrEmpty(newPlugin.Version) ? null : PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
+            var downloadFilename = string.IsNullOrEmpty(safeVersion)
+                ? $"{safeName}-{Guid.NewGuid():N}.zip"
+                : $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip";
 
             var filePath = Path.Combine(Path.GetTempPath(), downloadFilename);
 
@@ -57,6 +60,7 @@ public static class PluginInstaller
 
             if (!newPlugin.IsFromLocalInstallPath)
             {
+                downloadedTempZip = filePath;
                 await DownloadFileAsync(
                     $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
                     newPlugin.UrlDownload, filePath, cts);
@@ -81,17 +85,16 @@ public static class PluginInstaller
             {
                 return;
             }
-
-            if (!newPlugin.IsFromLocalInstallPath)
-            {
-                File.Delete(filePath);
-            }
         }
         catch (Exception e)
         {
             PublicApi.Instance.LogException(ClassName, "Failed to install plugin", e);
             PublicApi.Instance.ShowMsgError(Localize.ErrorInstallingPlugin());
             return; // do not restart on failure
+        }
+        finally
+        {
+            CleanupTempZipFile(downloadedTempZip);
         }
 
         if (Settings.AutoRestartAfterChanging)
@@ -214,14 +217,18 @@ public static class PluginInstaller
             Localize.UpdatePromptTitle(),
             button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return false;
 
+        string downloadedTempZip = null;
         try
         {
-            var filePath = Path.Combine(Path.GetTempPath(), $"{newPlugin.Name}-{newPlugin.Version}.zip");
+            var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
+            var safeVersion = PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
+            var filePath = Path.Combine(Path.GetTempPath(), $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip");
 
             using var cts = new CancellationTokenSource();
 
             if (!newPlugin.IsFromLocalInstallPath)
             {
+                downloadedTempZip = filePath;
                 await DownloadFileAsync(
                     $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
                     newPlugin.UrlDownload, filePath, cts);
@@ -247,6 +254,10 @@ public static class PluginInstaller
             PublicApi.Instance.LogException(ClassName, "Failed to update plugin", e);
             PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
             return false; // do not restart on failure
+        }
+        finally
+        {
+            CleanupTempZipFile(downloadedTempZip);
         }
 
         if (Settings.AutoRestartAfterChanging)
@@ -364,7 +375,9 @@ public static class PluginInstaller
     {
         var updateResults = await Task.WhenAll(resultsForUpdate.Select(async plugin =>
         {
-            var downloadToFilePath = Path.Combine(Path.GetTempPath(), $"{plugin.Name}-{plugin.NewVersion}.zip");
+            var safeName = PluginManager.SanitizeFileNameSegment(plugin.Name);
+            var safeVersion = PluginManager.SanitizeFileNameSegment(plugin.NewVersion, "0.0.0");
+            var downloadToFilePath = Path.Combine(Path.GetTempPath(), $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip");
 
             try
             {
@@ -392,6 +405,10 @@ public static class PluginInstaller
                 PublicApi.Instance.LogException(ClassName, "Failed to update plugin", e);
                 PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
                 return null;
+            }
+            finally
+            {
+                CleanupTempZipFile(downloadToFilePath);
             }
         }));
 
@@ -425,6 +442,24 @@ public static class PluginInstaller
     /// <param name="deleteFile">Whether to delete the file if it already exists.</param>
     /// <param name="showProgress">Whether to show a progress box during download.</param>
     /// <returns>A Task representing the asynchronous download operation.</returns>
+    private static void CleanupTempZipFile(string tempZipPath)
+    {
+        if (string.IsNullOrEmpty(tempZipPath))
+            return;
+
+        try
+        {
+            if (File.Exists(tempZipPath))
+            {
+                File.Delete(tempZipPath);
+            }
+        }
+        catch (Exception e)
+        {
+            PublicApi.Instance.LogWarn(ClassName, $"Failed to delete temporary plugin archive {tempZipPath}: {e.Message}");
+        }
+    }
+
     private static async Task DownloadFileAsync(string progressBoxTitle, string downloadUrl, string filePath, CancellationTokenSource cts, bool deleteFile = true, bool showProgress = true)
     {
         if (deleteFile && File.Exists(filePath))

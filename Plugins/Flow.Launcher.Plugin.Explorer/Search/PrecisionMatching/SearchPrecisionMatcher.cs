@@ -1,6 +1,6 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 
 namespace Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 
@@ -8,10 +8,13 @@ internal static class SearchPrecisionMatcher
 {
     internal static bool IsMatch(SearchResult result, SearchPrecisionQuery query, bool enforceTypeAndExtensions = false)
     {
-        if (string.IsNullOrEmpty(result.FullPath))
+        var fullPath = result.FullPath;
+        if (string.IsNullOrEmpty(fullPath))
         {
             return !query.RequiresPostFilter && !enforceTypeAndExtensions;
         }
+
+        var comparison = query.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
 
         if (enforceTypeAndExtensions)
         {
@@ -23,9 +26,8 @@ internal static class SearchPrecisionMatcher
 
             if (query.Extensions.Count > 0)
             {
-                var ext = Path.GetExtension(result.FullPath).TrimStart('.');
-                var comparer = query.CaseSensitive ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-                if (!query.Extensions.Contains(ext, comparer))
+                var extSpan = GetExtensionWithoutDot(fullPath.AsSpan());
+                if (!ContainsExtension(query.Extensions, extSpan, comparison))
                     return false;
             }
         }
@@ -35,20 +37,20 @@ internal static class SearchPrecisionMatcher
             return true;
         }
 
-        var candidate = Path.GetFileName(result.FullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var comparison = query.CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        var matchText = query.MatchText;
+        var trimmedPath = fullPath.AsSpan().TrimEnd([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+        var candidate = Path.GetFileName(trimmedPath);
+        var matchText = query.MatchText.AsSpan();
 
         if (query.CaseSensitive && query.Extensions.Count > 0)
         {
-            var candidateExtension = Path.GetExtension(candidate).TrimStart('.');
-            if (!query.Extensions.Contains(candidateExtension, StringComparer.Ordinal))
+            var candidateExtension = GetExtensionWithoutDot(candidate);
+            if (!ContainsExtension(query.Extensions, candidateExtension, StringComparison.Ordinal))
             {
                 return false;
             }
         }
 
-        if (query.Extensions.Count > 0 && !HasRequestedExtension(matchText, query.Extensions))
+        if (query.Extensions.Count > 0 && !HasRequestedExtension(matchText, query.Extensions, comparison))
         {
             candidate = Path.GetFileNameWithoutExtension(candidate);
         }
@@ -59,15 +61,21 @@ internal static class SearchPrecisionMatcher
             NameMatchMode.Prefix => candidate.StartsWith(matchText, comparison),
             NameMatchMode.Suffix => candidate.EndsWith(matchText, comparison),
             NameMatchMode.WholeWord => ContainsWholeWord(candidate, matchText, comparison),
-            _ => query.MatchTerms.All(term => candidate.Contains(term, comparison))
+            _ => ContainsAllTerms(candidate, query.MatchTerms, comparison)
         };
     }
 
-    private static bool HasRequestedExtension(string value, System.Collections.Generic.IReadOnlyList<string> extensions)
+    private static ReadOnlySpan<char> GetExtensionWithoutDot(ReadOnlySpan<char> path)
     {
-        foreach (var extension in extensions)
+        var ext = Path.GetExtension(path);
+        return !ext.IsEmpty && ext[0] == '.' ? ext[1..] : ext;
+    }
+
+    private static bool ContainsExtension(IReadOnlyList<string> extensions, ReadOnlySpan<char> candidateExt, StringComparison comparison)
+    {
+        for (var i = 0; i < extensions.Count; i++)
         {
-            if (value.EndsWith($".{extension}", StringComparison.OrdinalIgnoreCase))
+            if (candidateExt.Equals(extensions[i].AsSpan(), comparison))
             {
                 return true;
             }
@@ -76,17 +84,47 @@ internal static class SearchPrecisionMatcher
         return false;
     }
 
-    private static bool ContainsWholeWord(string candidate, string matchText, StringComparison comparison)
+    private static bool HasRequestedExtension(ReadOnlySpan<char> value, IReadOnlyList<string> extensions, StringComparison comparison)
+    {
+        for (var i = 0; i < extensions.Count; i++)
+        {
+            var ext = extensions[i].AsSpan();
+            if (value.Length > ext.Length
+                && value[value.Length - ext.Length - 1] == '.'
+                && value[(value.Length - ext.Length)..].Equals(ext, comparison))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsAllTerms(ReadOnlySpan<char> candidate, IReadOnlyList<string> terms, StringComparison comparison)
+    {
+        for (var i = 0; i < terms.Count; i++)
+        {
+            if (candidate.IndexOf(terms[i].AsSpan(), comparison) < 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool ContainsWholeWord(ReadOnlySpan<char> candidate, ReadOnlySpan<char> matchText, StringComparison comparison)
     {
         var start = 0;
         while (start <= candidate.Length - matchText.Length)
         {
-            var match = candidate.IndexOf(matchText, start, comparison);
-            if (match < 0)
+            var relativeMatch = candidate[start..].IndexOf(matchText, comparison);
+            if (relativeMatch < 0)
             {
                 return false;
             }
 
+            var match = start + relativeMatch;
             var beforeIsWord = match > 0 && char.IsLetterOrDigit(candidate[match - 1]);
             var after = match + matchText.Length;
             var afterIsWord = after < candidate.Length && char.IsLetterOrDigit(candidate[after]);

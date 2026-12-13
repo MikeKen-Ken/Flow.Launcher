@@ -163,6 +163,9 @@ public partial class SettingsPaneImportExportViewModel : BaseModel
                 Localize.importExportProgress(),
                 async reportProgress =>
                 {
+                    if (reportProgress == null)
+                        return;
+
                     result = await Task.Run(
                         () => execute(path, reportProgress, cancellation.Token),
                         cancellation.Token).ConfigureAwait(false);

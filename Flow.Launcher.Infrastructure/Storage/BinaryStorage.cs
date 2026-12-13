@@ -110,7 +110,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                     return Data;
                 }
 
-                await using var stream = new FileStream(FilePath, FileMode.Open);
+                await using var stream = new FileStream(
+                    FilePath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Open,
+                        Access = FileAccess.Read,
+                        Share = FileShare.Read,
+                        Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                    });
                 Data = await DeserializeAsync(stream, defaultData);
             }
             else
@@ -193,7 +201,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                 // User may delete the directory, so we need to check it
                 FilesFolders.ValidateDirectory(DirectoryPath);
 
-                await using (var stream = new FileStream(tempFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                await using (var stream = new FileStream(
+                    tempFilePath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                    }))
                 {
                     await MemoryPackSerializer.SerializeAsync(stream, data);
                 }

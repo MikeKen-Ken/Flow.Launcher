@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Text.Json;
+using System.Threading;
 using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.Logger;
 using Flow.Launcher.Infrastructure.UserSettings;
@@ -25,21 +26,41 @@ public static class ImportExportPendingApply
     public static string GetPendingOptionsPath(string dataDirectory) =>
         Path.Combine(dataDirectory, ImportExportConstants.FolderName, ImportExportConstants.PendingOptionsFileName);
 
-    public static void StageZip(string zipPath, string dataDirectory, bool applySettings, bool applyPlugins)
+    public static void StageZip(string zipPath, string dataDirectory, bool applySettings, bool applyPlugins, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         ClearPending(dataDirectory);
-        var pendingPath = GetPendingZipPath(dataDirectory);
-        EnsureParentDirectory(pendingPath);
-        File.Copy(zipPath, pendingPath, overwrite: true);
-        WriteOptions(dataDirectory, applySettings, applyPlugins);
+        try
+        {
+            var pendingPath = GetPendingZipPath(dataDirectory);
+            EnsureParentDirectory(pendingPath);
+            ImportExportFileCopy.CopyFile(zipPath, pendingPath, overwrite: true, token);
+            token.ThrowIfCancellationRequested();
+            WriteOptions(dataDirectory, applySettings, applyPlugins);
+        }
+        catch
+        {
+            ClearPending(dataDirectory);
+            throw;
+        }
     }
 
-    public static void StageDirectory(string packageDirectory, string dataDirectory, bool applySettings, bool applyPlugins)
+    public static void StageDirectory(string packageDirectory, string dataDirectory, bool applySettings, bool applyPlugins, CancellationToken token = default)
     {
+        token.ThrowIfCancellationRequested();
         ClearPending(dataDirectory);
-        var pendingDirectory = GetPendingDirectory(dataDirectory);
-        ImportExportFileCopy.CopyDirectory(packageDirectory, pendingDirectory, overwrite: true);
-        WriteOptions(dataDirectory, applySettings, applyPlugins);
+        try
+        {
+            var pendingDirectory = GetPendingDirectory(dataDirectory);
+            ImportExportFileCopy.CopyDirectory(packageDirectory, pendingDirectory, overwrite: true, token);
+            token.ThrowIfCancellationRequested();
+            WriteOptions(dataDirectory, applySettings, applyPlugins);
+        }
+        catch
+        {
+            ClearPending(dataDirectory);
+            throw;
+        }
     }
 
     public static bool ApplyIfNeeded() => ApplyIfNeeded(DataLocation.DataDirectory());

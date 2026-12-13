@@ -91,8 +91,9 @@ public sealed class ImportExportService
 
                 token.ThrowIfCancellationRequested();
                 reportProgress?.Invoke(40);
+                token.ThrowIfCancellationRequested();
                 ImportExportPendingApply.StageDirectory(
-                    sourceDirectory, _paths.DataDirectory, resolvedSettings, resolvedPlugins);
+                    sourceDirectory, _paths.DataDirectory, resolvedSettings, resolvedPlugins, token);
                 reportProgress?.Invoke(100);
                 return ImportExportResult.Ok(requiresRestart: true);
             });
@@ -124,7 +125,8 @@ public sealed class ImportExportService
 
                 token.ThrowIfCancellationRequested();
                 reportProgress?.Invoke(40);
-                ImportExportPendingApply.StageZip(zipPath, _paths.DataDirectory, resolvedSettings, resolvedPlugins);
+                token.ThrowIfCancellationRequested();
+                ImportExportPendingApply.StageZip(zipPath, _paths.DataDirectory, resolvedSettings, resolvedPlugins, token);
                 reportProgress?.Invoke(100);
                 return ImportExportResult.Ok(requiresRestart: true);
             });

@@ -118,14 +118,15 @@ namespace Flow.Launcher.ViewModel
 
         private int NewIndex(int i)
         {
-            var n = Results.Count;
-            if (n > 0)
+            lock (_collectionLock)
             {
-                i = (n + i) % n;
-                return i;
-            }
-            else
-            {
+                var n = Results.Count;
+                if (n > 0)
+                {
+                    i = (n + i) % n;
+                    return i;
+                }
+
                 // SelectedIndex returns -1 if selection is empty.
                 return -1;
             }
@@ -171,7 +172,10 @@ namespace Flow.Launcher.ViewModel
 
         public void SelectLastResult()
         {
-            SelectedIndex = NewIndex(Results.Count - 1);
+            lock (_collectionLock)
+            {
+                SelectedIndex = Results.Count > 0 ? Results.Count - 1 : -1;
+            }
         }
 
         public void Clear()
@@ -183,13 +187,13 @@ namespace Flow.Launcher.ViewModel
         public void KeepResultsFor(PluginMetadata metadata)
         {
             lock (_collectionLock)
-                Results.Update(Results.Where(r => r.Result.PluginID == metadata.ID).ToList());
+                Results.Update(Results.Where(r => r?.Result != null && r.Result.PluginID == metadata.ID).ToList());
         }
 
         public void KeepResultsExcept(PluginMetadata metadata)
         {
             lock (_collectionLock)
-                Results.Update(Results.Where(r => r.Result.PluginID != metadata.ID).ToList());
+                Results.Update(Results.Where(r => r?.Result != null && r.Result.PluginID != metadata.ID).ToList());
         }
 
         /// <summary>
@@ -246,25 +250,36 @@ namespace Flow.Launcher.ViewModel
 
         private List<ResultViewModel> NewResults(List<Result> newRawResults, string resultId)
         {
-            if (newRawResults.Count == 0)
+            List<ResultViewModel> combined;
+            lock (_collectionLock)
             {
-                lock (_collectionLock)
+                if (newRawResults.Count == 0)
                 {
                     return [.. Results];
                 }
+
+                combined = new List<ResultViewModel>(Results.Count + newRawResults.Count);
+                foreach (var existing in Results)
+                {
+                    if (existing?.Result != null && existing.Result.PluginID != resultId)
+                    {
+                        combined.Add(existing);
+                    }
+                }
             }
 
-            var newResults = newRawResults.Select(r => new ResultViewModel(r, _settings));
+            foreach (var raw in newRawResults)
+            {
+                combined.Add(new ResultViewModel(raw, _settings));
+            }
 
-            return Results.Where(r => r.Result.PluginID != resultId)
-                .Concat(newResults)
-                .OrderByDescending(r => r.Result.Score)
-                .ToList();
+            combined.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+            return combined;
         }
 
         private List<ResultViewModel> NewResults(ICollection<ResultsForUpdate> resultsForUpdates)
         {
-            if (!resultsForUpdates.Any())
+            if (resultsForUpdates.Count == 0)
             {
                 App.API.LogDebug(ClassName, "No results for updates, returning existing results");
                 lock (_collectionLock)
@@ -273,19 +288,79 @@ namespace Flow.Launcher.ViewModel
                 }
             }
 
-            var newResults = resultsForUpdates.SelectMany(u => u.Results, (u, r) => new ResultViewModel(r, _settings));
+            var shouldClear = false;
+            var incomingTotal = 0;
+            string singleUpdatedId = null;
+            HashSet<string> updatedPluginIds = null;
 
-            if (resultsForUpdates.Any(x => x.ShouldClearExistingResults))
+            if (resultsForUpdates.Count == 1)
             {
-                App.API.LogDebug(ClassName, $"Existing results are cleared for query");
-                return newResults.OrderByDescending(rv => rv.Result.Score).ToList();
+                foreach (var u in resultsForUpdates)
+                {
+                    shouldClear = u.ShouldClearExistingResults;
+                    incomingTotal = u.Results.Count;
+                    singleUpdatedId = u.ID;
+                }
+            }
+            else
+            {
+                updatedPluginIds = new HashSet<string>(resultsForUpdates.Count, StringComparer.Ordinal);
+                foreach (var u in resultsForUpdates)
+                {
+                    shouldClear |= u.ShouldClearExistingResults;
+                    incomingTotal += u.Results.Count;
+                    updatedPluginIds.Add(u.ID);
+                }
+            }
+
+            if (shouldClear)
+            {
+                App.API.LogDebug(ClassName, "Existing results are cleared for query");
+                var clearedList = new List<ResultViewModel>(incomingTotal);
+                foreach (var u in resultsForUpdates)
+                {
+                    foreach (var r in u.Results)
+                    {
+                        clearedList.Add(new ResultViewModel(r, _settings));
+                    }
+                }
+
+                clearedList.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+                return clearedList;
             }
 
             App.API.LogDebug(ClassName, $"Keeping existing results for {resultsForUpdates.Count} queries");
-            return Results.Where(r => r?.Result != null && resultsForUpdates.All(u => u.ID != r.Result.PluginID))
-                              .Concat(newResults)
-                              .OrderByDescending(rv => rv.Result.Score)
-                              .ToList();
+            List<ResultViewModel> merged;
+            lock (_collectionLock)
+            {
+                merged = new List<ResultViewModel>(Results.Count + incomingTotal);
+                foreach (var existing in Results)
+                {
+                    if (existing?.Result == null)
+                        continue;
+
+                    var pluginId = existing.Result.PluginID;
+                    var isReplaced = pluginId != null && (updatedPluginIds != null
+                        ? updatedPluginIds.Contains(pluginId)
+                        : pluginId == singleUpdatedId);
+
+                    if (!isReplaced)
+                    {
+                        merged.Add(existing);
+                    }
+                }
+            }
+
+            foreach (var u in resultsForUpdates)
+            {
+                foreach (var r in u.Results)
+                {
+                    merged.Add(new ResultViewModel(r, _settings));
+                }
+            }
+
+            merged.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+            return merged;
         }
         #endregion
 

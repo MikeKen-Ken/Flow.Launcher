@@ -12,6 +12,14 @@ using Flow.Launcher.Plugin.SharedCommands;
 
 namespace Flow.Launcher.Infrastructure.Storage
 {
+    internal static class JsonStorageDefaults
+    {
+        internal static readonly JsonSerializerOptions IndentedOptions = new()
+        {
+            WriteIndented = true
+        };
+    }
+
     /// <summary>
     /// Serialize object using json format.
     /// </summary>
@@ -238,8 +246,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                 // User may delete the directory, so we need to check it
                 FilesFolders.ValidateDirectory(DirectoryPath);
 
-                var serialized = JsonSerializer.Serialize(Data,
-                    new JsonSerializerOptions { WriteIndented = true });
+                var serialized = JsonSerializer.Serialize(Data, JsonStorageDefaults.IndentedOptions);
 
                 File.WriteAllText(tempFilePath, serialized);
 
@@ -261,10 +268,17 @@ namespace Flow.Launcher.Infrastructure.Storage
                 // User may delete the directory, so we need to check it
                 FilesFolders.ValidateDirectory(DirectoryPath);
 
-                await using (var tempOutput = new FileStream(tempFilePath, FileMode.Create, FileAccess.Write, FileShare.None))
+                await using (var tempOutput = new FileStream(
+                    tempFilePath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.Asynchronous | FileOptions.SequentialScan
+                    }))
                 {
-                    await JsonSerializer.SerializeAsync(tempOutput, Data,
-                        new JsonSerializerOptions { WriteIndented = true });
+                    await JsonSerializer.SerializeAsync(tempOutput, Data, JsonStorageDefaults.IndentedOptions);
                 }
 
                 AtomicWriteSetting(tempFilePath);

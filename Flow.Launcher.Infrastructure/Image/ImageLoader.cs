@@ -26,9 +26,14 @@ namespace Flow.Launcher.Infrastructure.Image
         private static readonly ConcurrentDictionary<string, string> GuidToKey = new();
         private static ImageHashGenerator _hashGenerator;
         private static readonly bool EnableImageHash = true;
-        public static ImageSource MissingImage => ImageCache[Constant.MissingImgIcon, false];
-        public static ImageSource LoadingImage => ImageCache[Constant.LoadingImgIcon, false];
-        public static ImageSource FolderImage => ImageCache[Constant.FolderIcon, false];
+        private static ImageSource _defaultImage;
+        private static ImageSource _missingImage;
+        private static ImageSource _loadingImage;
+        private static ImageSource _folderImage;
+        public static ImageSource DefaultImage => _defaultImage ?? ImageCache[Constant.DefaultIcon, false];
+        public static ImageSource MissingImage => _missingImage ?? ImageCache[Constant.MissingImgIcon, false];
+        public static ImageSource LoadingImage => _loadingImage ?? ImageCache[Constant.LoadingImgIcon, false];
+        public static ImageSource FolderImage => _folderImage ?? ImageCache[Constant.FolderIcon, false];
         public const int SmallIconSize = 64;
         public const int FullIconSize = 256;
         public const int FullImageSize = 320;
@@ -55,12 +60,10 @@ namespace Flow.Launcher.Infrastructure.Image
 
                 ImageCache.Initialize(usage);
 
-                foreach (var icon in new[] { Constant.DefaultIcon, Constant.MissingImgIcon, Constant.LoadingImgIcon, Constant.FolderIcon })
-                {
-                    ImageSource img = new BitmapImage(new Uri(icon));
-                    img.Freeze();
-                    ImageCache[icon, false] = img;
-                }
+                _defaultImage = LoadPinnedBuiltinIcon(Constant.DefaultIcon);
+                _missingImage = LoadPinnedBuiltinIcon(Constant.MissingImgIcon);
+                _loadingImage = LoadPinnedBuiltinIcon(Constant.LoadingImgIcon);
+                _folderImage = LoadPinnedBuiltinIcon(Constant.FolderIcon);
 
                 return usage;
             });
@@ -76,6 +79,19 @@ namespace Flow.Launcher.Infrastructure.Image
                 });
                 Log.Info(ClassName, $"Number of preload images is <{ImageCache.CacheSize()}>, Images Number: {ImageCache.CacheSize()}, Unique Items {ImageCache.UniqueImagesInCache()}");
             });
+        }
+
+        private static ImageSource LoadPinnedBuiltinIcon(string iconPath)
+        {
+            if (!File.Exists(iconPath))
+            {
+                return null;
+            }
+
+            ImageSource img = new BitmapImage(new Uri(iconPath));
+            img.Freeze();
+            ImageCache[iconPath, false] = img;
+            return img;
         }
 
         public static void Save()
@@ -384,32 +400,36 @@ namespace Flow.Launcher.Infrastructure.Image
             var imageResult = await LoadInternalAsync(path, loadFullImage);
 
             var img = imageResult.ImageSource;
+            var isBuiltinFallback = img != null && (ReferenceEquals(img, _folderImage) || ReferenceEquals(img, _missingImage));
             if (imageResult.ImageType != ImageType.Error && imageResult.ImageType != ImageType.Cache)
             {
-                // we need to get image hash
-                string hash = EnableImageHash ? _hashGenerator.GetHashFromImage(img) : null;
-                if (hash != null)
+                if (!isBuiltinFallback)
                 {
-                    if (GuidToKey.TryGetValue(hash, out string key))
+                    // we need to get image hash
+                    string hash = EnableImageHash ? _hashGenerator.GetHashFromImage(img) : null;
+                    if (hash != null)
                     {
-                        // image already exists
-                        img = ImageCache[key, loadFullImage] ?? img;
-                    }
-                    else if (cacheImage)
-                    {
-                        if (GuidToKey.Count > 2048)
+                        if (GuidToKey.TryGetValue(hash, out string key))
                         {
-                            foreach (var entry in GuidToKey)
+                            // image already exists
+                            img = ImageCache[key, loadFullImage] ?? img;
+                        }
+                        else if (cacheImage)
+                        {
+                            if (GuidToKey.Count > 2048)
                             {
-                                if (!ImageCache.ContainsKey(entry.Value, false) && !ImageCache.ContainsKey(entry.Value, true))
+                                foreach (var entry in GuidToKey)
                                 {
-                                    GuidToKey.TryRemove(entry.Key, out _);
+                                    if (!ImageCache.ContainsKey(entry.Value, false) && !ImageCache.ContainsKey(entry.Value, true))
+                                    {
+                                        GuidToKey.TryRemove(entry.Key, out _);
+                                    }
                                 }
                             }
-                        }
 
-                        // save guid key
-                        GuidToKey[hash] = path;
+                            // save guid key
+                            GuidToKey[hash] = path;
+                        }
                     }
                 }
 

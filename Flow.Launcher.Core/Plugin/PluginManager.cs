@@ -931,6 +931,50 @@ namespace Flow.Launcher.Core.Plugin
 
         #region Internal Functions
 
+        private static readonly char[] InvalidFileNameChars = Path.GetInvalidFileNameChars();
+        private static readonly HashSet<string> ReservedDosDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        };
+
+        internal static string SanitizeFileNameSegment(string value, string fallback = "plugin")
+        {
+            if (string.IsNullOrWhiteSpace(value))
+                return fallback;
+
+            var chars = value.Trim().ToCharArray();
+            for (var i = 0; i < chars.Length; i++)
+            {
+                if (Array.IndexOf(InvalidFileNameChars, chars[i]) >= 0)
+                {
+                    chars[i] = '_';
+                }
+            }
+
+            var sanitized = new string(chars).Trim().TrimEnd('.');
+            if (sanitized.Length > 64)
+            {
+                sanitized = sanitized[..64].Trim().TrimEnd('.');
+            }
+
+            if (string.IsNullOrEmpty(sanitized) || sanitized is "." or "..")
+                return fallback;
+
+            var stem = sanitized;
+            var dotIdx = stem.IndexOf('.');
+            if (dotIdx >= 0)
+                stem = stem[..dotIdx];
+
+            if (ReservedDosDeviceNames.Contains(stem))
+            {
+                sanitized = $"_{sanitized}";
+            }
+
+            return sanitized;
+        }
+
         internal static bool InstallPlugin(UserPlugin plugin, string zipFilePath, bool checkModified)
         {
             if (checkModified && PluginModified(plugin.ID))
@@ -940,13 +984,14 @@ namespace Flow.Launcher.Core.Plugin
                 return false;
             }
 
-            // Unzip plugin files to temp folder
+            // Unzip plugin files to temp folder inside try..finally so partial extractions are never leaked
             var tempFolderPluginPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString());
-            System.IO.Compression.ZipFile.ExtractToDirectory(zipFilePath, tempFolderPluginPath);
 
             try
             {
-                if (!plugin.IsFromLocalInstallPath)
+                System.IO.Compression.ZipFile.ExtractToDirectory(zipFilePath, tempFolderPluginPath);
+
+                if (!plugin.IsFromLocalInstallPath && File.Exists(zipFilePath))
                     File.Delete(zipFilePath);
 
                 var pluginFolderPath = GetContainingFolderPathAfterUnzip(tempFolderPluginPath);
@@ -996,7 +1041,9 @@ namespace Flow.Launcher.Core.Plugin
                     }
                 }
 
-                var folderName = string.IsNullOrEmpty(plugin.Version) ? $"{plugin.Name}-{Guid.NewGuid()}" : $"{plugin.Name}-{plugin.Version}";
+                var safeName = SanitizeFileNameSegment(plugin.Name);
+                var safeVersion = string.IsNullOrEmpty(plugin.Version) ? null : SanitizeFileNameSegment(plugin.Version, "0.0.0");
+                var folderName = string.IsNullOrEmpty(safeVersion) ? $"{safeName}-{Guid.NewGuid()}" : $"{safeName}-{safeVersion}";
 
                 var defaultPluginIDs = new List<string>
                     {

@@ -138,7 +138,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     if (Settings.IndexProvider is EverythingSearchManager everythingManager)
                     {
                         var needsOversample = precisionQuery.RequiresPostFilter
-                            || Settings.ExcludedFileTypes.Any()
+                            || Settings.GetNormalizedExcludedFileTypes().Count > 0
                             || Settings.IndexSearchExcludedSubdirectoryPaths.Count > 0;
                         var maxCount = needsOversample
                             ? Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000)
@@ -338,15 +338,23 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                    && WindowsIndex.WindowsIndex.PathIsIndexed(pathToDirectory);
         }
 
-        private bool IsExcludedFile(SearchResult result)
+        internal bool IsExcludedFile(SearchResult result)
         {
             if (string.IsNullOrEmpty(result.FullPath))
                 return false;
 
-            string[] excludedFileTypes = Settings.ExcludedFileTypes.Split([','], StringSplitOptions.RemoveEmptyEntries);
-            string fileExtension = Path.GetExtension(result.FullPath).TrimStart('.');
+            var excludedSet = Settings.GetNormalizedExcludedFileTypes();
+            if (excludedSet.Count == 0)
+                return false;
 
-            return excludedFileTypes.Contains(fileExtension, StringComparer.OrdinalIgnoreCase);
+            var extSpan = Path.GetExtension(result.FullPath.AsSpan());
+            if (!extSpan.IsEmpty && extSpan[0] == '.')
+                extSpan = extSpan[1..];
+
+            if (extSpan.IsEmpty)
+                return false;
+
+            return excludedSet.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extSpan);
         }
 
         private List<Result> GetQuickAccessResultsFilteredByActionKeyword(Query query, List<ActionKeyword> actions)

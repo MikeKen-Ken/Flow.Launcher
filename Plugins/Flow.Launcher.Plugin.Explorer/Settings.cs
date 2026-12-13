@@ -27,6 +27,38 @@ namespace Flow.Launcher.Plugin.Explorer
 
         public string ExcludedFileTypes { get; set; } = "";
 
+        private sealed record ExcludedFileTypesSnapshot(string Raw, HashSet<string> Types);
+
+        private volatile ExcludedFileTypesSnapshot _excludedFileTypesSnapshot =
+            new(string.Empty, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+
+        internal HashSet<string> GetNormalizedExcludedFileTypes()
+        {
+            var raw = ExcludedFileTypes ?? string.Empty;
+            var snapshot = _excludedFileTypesSnapshot;
+            if (string.Equals(raw, snapshot.Raw, StringComparison.Ordinal))
+            {
+                return snapshot.Types;
+            }
+
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                var span = raw.AsSpan();
+                foreach (var range in span.Split(','))
+                {
+                    var token = span[range].Trim().TrimStart(['.', '*']);
+                    if (!token.IsEmpty)
+                    {
+                        set.Add(token.ToString());
+                    }
+                }
+            }
+
+            _excludedFileTypesSnapshot = new ExcludedFileTypesSnapshot(raw, set);
+            return set;
+        }
+
         public bool UseLocationAsWorkingDir { get; set; } = false;
 
         public bool ShowInlinedWindowsContextMenu { get; set; } = false;

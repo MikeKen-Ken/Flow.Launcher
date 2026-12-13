@@ -269,19 +269,24 @@ public partial class PreviewPanel : UserControl
         }
     }
 
+    internal static string FormatTimestamp(DateTime date, string previewPanelDateFormat, string previewPanelTimeFormat, bool showFileAgeInPreviewPanel)
+    {
+        var formattedDate = date.ToString(
+            $"{previewPanelDateFormat} {previewPanelTimeFormat}",
+            CultureInfo.CurrentCulture
+        );
+
+        return showFileAgeInPreviewPanel
+            ? $"{GetFileAge(date)} - {formattedDate}"
+            : formattedDate;
+    }
+
     public static string GetFileCreatedAt(string filePath, string previewPanelDateFormat, string previewPanelTimeFormat, bool showFileAgeInPreviewPanel)
     {
         try
         {
             var createdDate = File.GetCreationTime(filePath);
-            var formattedDate = createdDate.ToString(
-                $"{previewPanelDateFormat} {previewPanelTimeFormat}",
-                CultureInfo.CurrentCulture
-            );
-
-            var result = formattedDate;
-            if (showFileAgeInPreviewPanel) result = $"{GetFileAge(createdDate)} - {formattedDate}";
-            return result;
+            return FormatTimestamp(createdDate, previewPanelDateFormat, previewPanelTimeFormat, showFileAgeInPreviewPanel);
         }
         catch (FileNotFoundException)
         {
@@ -310,14 +315,7 @@ public partial class PreviewPanel : UserControl
         try
         {
             var lastModifiedDate = File.GetLastWriteTime(filePath);
-            var formattedDate = lastModifiedDate.ToString(
-                $"{previewPanelDateFormat} {previewPanelTimeFormat}",
-                CultureInfo.CurrentCulture
-            );
-
-            var result = formattedDate;
-            if (showFileAgeInPreviewPanel) result = $"{GetFileAge(lastModifiedDate)} - {formattedDate}";
-            return result;
+            return FormatTimestamp(lastModifiedDate, previewPanelDateFormat, previewPanelTimeFormat, showFileAgeInPreviewPanel);
         }
         catch (FileNotFoundException)
         {
@@ -352,7 +350,8 @@ public partial class PreviewPanel : UserControl
             var enumerationOptions = new EnumerationOptions
             {
                 RecurseSubdirectories = true,
-                IgnoreInaccessible = true
+                IgnoreInaccessible = true,
+                AttributesToSkip = FileAttributes.ReparsePoint
             };
             long size = directoryInfo.EnumerateFiles("*", enumerationOptions)
                 .AsParallel()
@@ -413,14 +412,7 @@ public partial class PreviewPanel : UserControl
         try
         {
             var createdDate = Directory.GetCreationTime(folderPath);
-            var formattedDate = createdDate.ToString(
-                $"{previewPanelDateFormat} {previewPanelTimeFormat}",
-                CultureInfo.CurrentCulture
-            );
-
-            var result = formattedDate;
-            if (showFileAgeInPreviewPanel) result = $"{GetFileAge(createdDate)} - {formattedDate}";
-            return result;
+            return FormatTimestamp(createdDate, previewPanelDateFormat, previewPanelTimeFormat, showFileAgeInPreviewPanel);
         }
         catch (FileNotFoundException)
         {
@@ -449,14 +441,7 @@ public partial class PreviewPanel : UserControl
         try
         {
             var lastModifiedDate = Directory.GetLastWriteTime(folderPath);
-            var formattedDate = lastModifiedDate.ToString(
-                $"{previewPanelDateFormat} {previewPanelTimeFormat}",
-                CultureInfo.CurrentCulture
-            );
-
-            var result = formattedDate;
-            if (showFileAgeInPreviewPanel) result = $"{GetFileAge(lastModifiedDate)} - {formattedDate}";
-            return result;
+            return FormatTimestamp(lastModifiedDate, previewPanelDateFormat, previewPanelTimeFormat, showFileAgeInPreviewPanel);
         }
         catch (FileNotFoundException)
         {

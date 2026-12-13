@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -75,6 +76,9 @@ namespace Flow.Launcher.Plugin.SharedCommands
             FileInfo[] files = dir.GetFiles();
             foreach (FileInfo file in files)
             {
+                if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
                 string temppath = Path.Combine(targetPath, file.Name);
                 file.CopyTo(temppath, false);
             }
@@ -82,10 +86,19 @@ namespace Flow.Launcher.Plugin.SharedCommands
             // Recursively copy subdirectories by calling itself on each subdirectory until there are no more to copy
             foreach (DirectoryInfo subdir in dirs)
             {
+                if ((subdir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    continue;
+
                 string temppath = Path.Combine(targetPath, subdir.Name);
                 CopyDirectoryRecursive(subdir.FullName, temppath);
             }
         }
+
+        private static readonly EnumerationOptions SafeRecursiveVerificationOptions = new()
+        {
+            RecurseSubdirectories = true,
+            AttributesToSkip = FileAttributes.ReparsePoint
+        };
 
         /// <summary>
         /// Check if the files and directories are identical between <paramref name="fromPath"/> 
@@ -101,14 +114,45 @@ namespace Flow.Launcher.Plugin.SharedCommands
             {
                 var fromDir = new DirectoryInfo(fromPath);
                 var toDir = new DirectoryInfo(toPath);
-
-                if (fromDir.GetFiles("*", SearchOption.AllDirectories).Length != toDir.GetFiles("*", SearchOption.AllDirectories).Length)
+                if (!fromDir.Exists || !toDir.Exists)
                     return false;
 
-                if (fromDir.GetDirectories("*", SearchOption.AllDirectories).Length != toDir.GetDirectories("*", SearchOption.AllDirectories).Length)
+                var fromRoot = fromDir.FullName;
+                var toRoot = toDir.FullName;
+
+                var fromSubDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var dir in fromDir.EnumerateDirectories("*", SafeRecursiveVerificationOptions))
+                {
+                    fromSubDirs.Add(Path.GetRelativePath(fromRoot, dir.FullName));
+                }
+
+                var toDirCount = 0;
+                foreach (var dir in toDir.EnumerateDirectories("*", SafeRecursiveVerificationOptions))
+                {
+                    toDirCount++;
+                    if (!fromSubDirs.Contains(Path.GetRelativePath(toRoot, dir.FullName)))
+                        return false;
+                }
+
+                if (toDirCount != fromSubDirs.Count)
                     return false;
 
-                return true;
+                var fromFiles = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                foreach (var file in fromDir.EnumerateFiles("*", SafeRecursiveVerificationOptions))
+                {
+                    fromFiles[Path.GetRelativePath(fromRoot, file.FullName)] = file.Length;
+                }
+
+                var toFileCount = 0;
+                foreach (var file in toDir.EnumerateFiles("*", SafeRecursiveVerificationOptions))
+                {
+                    toFileCount++;
+                    var relativePath = Path.GetRelativePath(toRoot, file.FullName);
+                    if (!fromFiles.TryGetValue(relativePath, out var expectedLength) || expectedLength != file.Length)
+                        return false;
+                }
+
+                return toFileCount == fromFiles.Count;
             }
             catch (Exception)
             {
@@ -164,8 +208,36 @@ namespace Flow.Launcher.Plugin.SharedCommands
 
             try
             {
-                // First, try to delete all files in the directory tree
-                var files = Directory.GetFiles(path, "*", SearchOption.AllDirectories);
+                // Traverse without following directory reparse points (junctions/symlinks) so linked target trees are never deleted!
+                var directoriesToVisit = new Stack<string>();
+                var allDirectories = new List<string>();
+                var reparseDirectories = new List<string>();
+                var files = new List<string>();
+                directoriesToVisit.Push(path);
+
+                while (directoriesToVisit.Count > 0)
+                {
+                    var currentDir = directoriesToVisit.Pop();
+                    foreach (var file in Directory.EnumerateFiles(currentDir))
+                    {
+                        files.Add(file);
+                    }
+
+                    foreach (var subDir in Directory.EnumerateDirectories(currentDir))
+                    {
+                        var dirInfo = new DirectoryInfo(subDir);
+                        if ((dirInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            reparseDirectories.Add(subDir);
+                        }
+                        else
+                        {
+                            allDirectories.Add(subDir);
+                            directoriesToVisit.Push(subDir);
+                        }
+                    }
+                }
+
                 foreach (var file in files)
                 {
                     bool fileDeleted = false;
@@ -213,8 +285,24 @@ namespace Flow.Launcher.Plugin.SharedCommands
                     }
                 }
 
+                // Remove directory junctions / symlinks without recursing into their targets
+                foreach (var reparseDir in reparseDirectories)
+                {
+                    try
+                    {
+                        if (Directory.Exists(reparseDir))
+                        {
+                            Directory.Delete(reparseDir, false);
+                        }
+                    }
+                    catch
+                    {
+                        fullyDeleted = false;
+                    }
+                }
+
                 // Then, try to delete all empty directories (from deepest to shallowest)
-                var directories = Directory.GetDirectories(path, "*", SearchOption.AllDirectories)
+                var directories = allDirectories
                     .OrderByDescending(d => d.Length) // Delete deeper directories first
                     .ToArray();
 

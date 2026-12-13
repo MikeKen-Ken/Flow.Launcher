@@ -349,7 +349,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
         internal static Result CreateFileResult(string filePath, Query query, int score = 0, bool windowsIndexed = false, string name = null, List<int> highlightData = null)
         {
-            var isMedia = IsMedia(Path.GetExtension(filePath));
+            var isMedia = IsMedia(Path.GetExtension(filePath.AsSpan()));
             var title = name ?? Path.GetFileName(filePath) ?? string.Empty;
             var directory = Path.GetDirectoryName(filePath) ?? string.Empty;
 
@@ -409,11 +409,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             return result;
         }
 
-        private static bool IsMedia(string extension)
+        private static bool IsMedia(ReadOnlySpan<char> extension)
         {
-            if (string.IsNullOrEmpty(extension)) { return false; }
+            if (extension.IsEmpty)
+                return false;
 
-            return MediaExtensions.Contains(extension.ToLowerInvariant());
+            return MediaExtensionSet.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension);
         }
 
         internal static void OpenFile(string filePath, string workingDir = "", bool asAdmin = false)
@@ -438,10 +439,22 @@ namespace Flow.Launcher.Plugin.Explorer.Search
         {
             try
             {
-                var fileSize = PreviewPanel.GetFileSize(filePath);
-                var fileCreatedAt = PreviewPanel.GetFileCreatedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                var fileModifiedAt = PreviewPanel.GetFileLastModifiedAt(filePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                var info = new FileInfo(filePath);
+                if (!info.Exists)
+                {
+                    var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                    return Localize.plugin_explorer_plugin_tooltip_more_info(filePath, unknown, unknown, unknown, Environment.NewLine);
+                }
+
+                var fileSize = ToReadableSize(info.Length, 2);
+                var fileCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                var fileModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
                 return Localize.plugin_explorer_plugin_tooltip_more_info(filePath, fileSize, fileCreatedAt, fileModifiedAt, Environment.NewLine);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Context.API.LogDebug(ClassName, $"Unable to read file tooltip metadata for {filePath}: {e.Message}");
+                return filePath;
             }
             catch (Exception e)
             {
@@ -454,10 +467,22 @@ namespace Flow.Launcher.Plugin.Explorer.Search
         {
             try
             {
-                var folderSize = PreviewPanel.GetFolderSize(folderPath);
-                var folderCreatedAt = PreviewPanel.GetFolderCreatedAt(folderPath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                var folderModifiedAt = PreviewPanel.GetFolderLastModifiedAt(folderPath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                var info = new System.IO.DirectoryInfo(folderPath);
+                if (!info.Exists)
+                {
+                    var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                    return Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, unknown, unknown, unknown, Environment.NewLine);
+                }
+
+                var folderSize = PreviewPanel.GetFastFolderSize(Settings, folderPath);
+                var folderCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                var folderModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
                 return Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, folderSize, folderCreatedAt, folderModifiedAt, Environment.NewLine);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Context.API.LogDebug(ClassName, $"Unable to read folder tooltip metadata for {folderPath}: {e.Message}");
+                return folderPath;
             }
             catch (Exception e)
             {
@@ -471,8 +496,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             return Localize.plugin_explorer_plugin_tooltip_more_info_volume(volumePath, freespace, totalspace, Environment.NewLine);
         }
 
-        private static readonly string[] MediaExtensions = 
-        { 
+        private static readonly HashSet<string> MediaExtensionSet = new(StringComparer.OrdinalIgnoreCase)
+        {
             ".jpg", ".png", ".avi", ".mkv", ".bmp", ".gif", ".wmv", ".mp3", ".flac", ".mp4",
             ".m4a", ".m4v", ".heic", ".mov", ".flv", ".webm"
         };
