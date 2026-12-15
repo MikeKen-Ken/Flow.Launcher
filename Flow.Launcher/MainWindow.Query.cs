@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
 using Flow.Launcher.Helper;
+using Flow.Launcher.ViewModel;
 
 namespace Flow.Launcher
 {
@@ -48,12 +49,30 @@ namespace Flow.Launcher
             e.Handled = true;
         }
 
+        /// <summary>
+        /// Setting Text directly, as UI Automation's ValuePattern.SetValue does, replaces the one-way
+        /// binding with a local value, even when the text is unchanged. Restore it on the next query
+        /// change so the box keeps following QueryText.
+        /// </summary>
+        internal static void EnsureOneWayTextBinding(TextBox textBox, string propertyPath)
+        {
+            if (textBox.GetBindingExpression(TextBox.TextProperty) == null)
+            {
+                textBox.SetBinding(TextBox.TextProperty, new Binding(propertyPath) { Mode = BindingMode.OneWay });
+            }
+        }
+
+        private void RestoreQueryTextBinding()
+        {
+            EnsureOneWayTextBinding(QueryTextBox, nameof(MainViewModel.QueryText));
+        }
+
         private void QueryTextBox_KeyUp(object sender, KeyEventArgs e)
         {
             if (_viewModel.QueryText != QueryTextBox.Text)
             {
                 BindingExpression be = QueryTextBox.GetBindingExpression(TextBox.TextProperty);
-                be.UpdateSource();
+                be?.UpdateSource();
             }
         }
 

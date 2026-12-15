@@ -327,6 +327,18 @@ namespace Flow.Launcher
                         });
                         break;
                     }
+                case nameof(MainViewModel.QueryText):
+                    if (Dispatcher.CheckAccess())
+                    {
+                        RestoreQueryTextBinding();
+                    }
+                    else if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+#pragma warning disable VSTHRD001 // Guarded fallback when QueryText changes off the UI thread
+                        Dispatcher.Invoke(RestoreQueryTextBinding);
+#pragma warning restore VSTHRD001
+                    }
+                    break;
                 case nameof(MainViewModel.QueryTextCursorMovedToEnd):
                     if (_viewModel.QueryTextCursorMovedToEnd)
                     {

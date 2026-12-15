@@ -221,10 +221,13 @@ namespace Flow.Launcher.Infrastructure
 
         private static nint GetWindowStyle(HWND hWnd, WINDOW_LONG_PTR_INDEX nIndex)
         {
+            PInvoke.SetLastError(WIN32_ERROR.NO_ERROR); // Clear any existing error
+
             var style = PInvoke.GetWindowLongPtr(hWnd, nIndex);
-            if (style == 0 && Marshal.GetLastPInvokeError() != 0)
+            var lastError = Marshal.GetLastPInvokeError();
+            if (style == 0 && lastError != 0)
             {
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
+                throw new Win32Exception(lastError);
             }
             return style;
         }
@@ -234,9 +237,10 @@ namespace Flow.Launcher.Infrastructure
             PInvoke.SetLastError(WIN32_ERROR.NO_ERROR); // Clear any existing error
 
             var result = PInvoke.SetWindowLongPtr(hWnd, nIndex, dwNewLong);
-            if (result == 0 && Marshal.GetLastPInvokeError() != 0)
+            var lastError = Marshal.GetLastPInvokeError();
+            if (result == 0 && lastError != 0)
             {
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
+                throw new Win32Exception(lastError);
             }
 
             return result;
