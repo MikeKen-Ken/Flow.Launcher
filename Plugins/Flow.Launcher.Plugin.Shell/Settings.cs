@@ -61,7 +61,7 @@ namespace Flow.Launcher.Plugin.Shell
             }
         }
 
-        private bool _runAsAdministrator = true;
+        private bool _runAsAdministrator = false;
         public bool RunAsAdministrator
         {
             get => _runAsAdministrator;

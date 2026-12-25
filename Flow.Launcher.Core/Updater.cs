@@ -229,7 +229,7 @@ namespace Flow.Launcher.Core
         {
             token.ThrowIfCancellationRequested();
             var latestUrl = $"{repository.TrimEnd('/')}/releases/latest/download";
-            return Task.FromResult(new UpdateManager(latestUrl, urlDownloader: new HttpFileDownloader()));
+            return Task.FromResult(new UpdateManager(latestUrl, urlDownloader: new HttpFileDownloader(token)));
         }
 
         private static string NewVersionTips(string version)

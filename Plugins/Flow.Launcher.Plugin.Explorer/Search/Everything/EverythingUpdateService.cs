@@ -42,6 +42,17 @@ public sealed class EverythingUpdateService : IDisposable
         @"^[A-Za-z0-9._-]+$",
         RegexOptions.Compiled);
 
+    private static readonly Regex SimpleVersionRegex = new(
+        @"^\d+(?:\.\d+)*(?<suffix>[ab])?$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly string[] AllowedPackageIds =
+    [
+        WingetStable14PackageId,
+        WingetBeta15PackageId,
+        WingetAlpha15PackageId
+    ];
+
     private readonly Settings _settings;
     private readonly SemaphoreSlim _operationLock = new(1, 1);
     private CancellationTokenSource? _periodicCts;
@@ -70,13 +81,55 @@ public sealed class EverythingUpdateService : IDisposable
         try
         {
             var info = FileVersionInfo.GetVersionInfo(exePath);
-            return (info.FileVersion ?? info.ProductVersion ?? string.Empty).Trim();
+            return SelectPreferredInstalledVersion(info.FileVersion, info.ProductVersion);
         }
         catch
         {
             return string.Empty;
         }
     }
+
+    internal static string SelectPreferredInstalledVersion(string? fileVersion, string? productVersion)
+    {
+        var cleanFile = fileVersion?.Trim() ?? string.Empty;
+        var cleanProduct = productVersion?.Trim() ?? string.Empty;
+
+        if (!string.IsNullOrEmpty(cleanProduct))
+        {
+            var prodMatch = SimpleVersionRegex.Match(cleanProduct);
+            if (prodMatch.Success && prodMatch.Groups["suffix"].Length > 0)
+            {
+                if (string.IsNullOrEmpty(cleanFile))
+                    return cleanProduct;
+
+                var fileParsed = ParseVersionComponents(cleanFile);
+                var prodParsed = ParseVersionComponents(cleanProduct);
+                if (CompareNumericParts(fileParsed.Numbers, prodParsed.Numbers) == 0)
+                    return cleanProduct;
+            }
+        }
+
+        return !string.IsNullOrEmpty(cleanFile) ? cleanFile : cleanProduct;
+    }
+
+    private static int CompareNumericParts(int[] left, int[] right)
+    {
+        var maxLen = Math.Max(left.Length, right.Length);
+        for (var i = 0; i < maxLen; i++)
+        {
+            var ln = i < left.Length ? left[i] : 0;
+            var rn = i < right.Length ? right[i] : 0;
+            if (ln != rn)
+                return ln.CompareTo(rn);
+        }
+
+        return 0;
+    }
+
+    internal static bool IsUpgradePackageIdAllowed(string? packageId) =>
+        !string.IsNullOrWhiteSpace(packageId)
+        && ValidPackageIdRegex.IsMatch(packageId)
+        && AllowedPackageIds.Contains(packageId, StringComparer.OrdinalIgnoreCase);
 
     public string ResolveTargetPackageId(string? installedVersion = null)
     {
@@ -93,24 +146,89 @@ public sealed class EverythingUpdateService : IDisposable
 
     public static string? ResolveWingetExecutablePath()
     {
+        var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        var systemDir = Environment.GetFolderPath(Environment.SpecialFolder.System);
+
+        // Prefer the official AppExecutionAlias path first to prevent PATH hijacking before runas elevation.
+        if (!string.IsNullOrEmpty(localAppData))
+        {
+            var localWindowsApps = Path.Combine(localAppData, "Microsoft", "WindowsApps", "winget.exe");
+            if (File.Exists(localWindowsApps) && IsTrustedWingetPath(localWindowsApps, localAppData, programFiles, systemDir))
+                return localWindowsApps;
+        }
+
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
         if (!string.IsNullOrEmpty(pathEnv))
         {
             foreach (var dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             {
                 var candidate = Path.Combine(dir.Trim(), "winget.exe");
-                if (File.Exists(candidate))
+                if (File.Exists(candidate) && IsTrustedWingetPath(candidate, localAppData, programFiles, systemDir))
                     return candidate;
             }
         }
 
-        var localWindowsApps = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Microsoft",
-            "WindowsApps",
-            "winget.exe");
+        return null;
+    }
 
-        return File.Exists(localWindowsApps) ? localWindowsApps : null;
+    internal static bool IsTrustedWingetPath(
+        string? candidatePath,
+        string? localAppData,
+        string? programFiles,
+        string? systemDir)
+    {
+        if (string.IsNullOrWhiteSpace(candidatePath))
+            return false;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(candidatePath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (!string.Equals(Path.GetFileName(fullPath), "winget.exe", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var candidateDir = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrEmpty(candidateDir))
+            return false;
+
+        if (!string.IsNullOrEmpty(localAppData)
+            && IsSameOrUnderDirectory(candidateDir, Path.Combine(localAppData, "Microsoft", "WindowsApps")))
+            return true;
+
+        if (!string.IsNullOrEmpty(programFiles)
+            && IsSameOrUnderDirectory(candidateDir, Path.Combine(programFiles, "WindowsApps")))
+            return true;
+
+        if (!string.IsNullOrEmpty(systemDir)
+            && IsSameOrUnderDirectory(candidateDir, systemDir))
+            return true;
+
+        return false;
+    }
+
+    private static bool IsSameOrUnderDirectory(string candidateDir, string trustedRoot)
+    {
+        string fullCandidate;
+        string fullRoot;
+        try
+        {
+            fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidateDir));
+            fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trustedRoot));
+        }
+        catch
+        {
+            return false;
+        }
+
+        return string.Equals(fullCandidate, fullRoot, StringComparison.OrdinalIgnoreCase)
+            || fullCandidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<EverythingUpdateCheckResult> CheckForUpdateAsync(
@@ -126,7 +244,7 @@ public sealed class EverythingUpdateService : IDisposable
             ? ResolveTargetPackageId(installedVersion)
             : packageIdOverride;
 
-        if (!ValidPackageIdRegex.IsMatch(packageId))
+        if (!IsUpgradePackageIdAllowed(packageId))
         {
             return new EverythingUpdateCheckResult(
                 false,
@@ -270,7 +388,7 @@ public sealed class EverythingUpdateService : IDisposable
                 ? ResolveTargetPackageId(currentVersion)
                 : packageIdOverride;
 
-            if (!ValidPackageIdRegex.IsMatch(packageId))
+            if (!IsUpgradePackageIdAllowed(packageId))
             {
                 return new EverythingUpgradeResult(false, currentPath, currentVersion, "Invalid package ID.");
             }
@@ -327,6 +445,7 @@ public sealed class EverythingUpdateService : IDisposable
             {
                 if (!upgradedSuccessfully && !string.IsNullOrEmpty(pathToStart))
                 {
+                    await WaitForProcessExitAsync(pathToStart, TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
                     TryStartEverything(pathToStart);
                 }
             }
@@ -527,7 +646,7 @@ public sealed class EverythingUpdateService : IDisposable
         string packageId,
         CancellationToken token)
     {
-        if (!ValidPackageIdRegex.IsMatch(packageId))
+        if (!IsUpgradePackageIdAllowed(packageId))
             throw new ArgumentException("Invalid package ID.", nameof(packageId));
 
         var installArgs = $"install --id {packageId} --exact --silent --accept-package-agreements --accept-source-agreements";
@@ -603,11 +722,45 @@ public sealed class EverythingUpdateService : IDisposable
             {
                 await proc.WaitForExitAsync(token).ConfigureAwait(false);
             }
-            await Task.Delay(500, token).ConfigureAwait(false);
+
+            await WaitForProcessExitAsync(currentExePath, TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
         }
         catch
         {
             // Ignore non-fatal exit attempts; winget/installer handles running instances.
+        }
+    }
+
+    private static async Task WaitForProcessExitAsync(string exePath, TimeSpan timeout, CancellationToken token)
+    {
+        var processName = Path.GetFileNameWithoutExtension(exePath);
+        if (string.IsNullOrEmpty(processName))
+            return;
+
+        var deadline = Environment.TickCount64 + (long)timeout.TotalMilliseconds;
+        while (Environment.TickCount64 < deadline)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsProcessRunning(processName))
+                return;
+
+            await Task.Delay(100, token).ConfigureAwait(false);
+        }
+    }
+
+    private static bool IsProcessRunning(string processName)
+    {
+        var processes = Process.GetProcessesByName(processName);
+        try
+        {
+            return processes.Length > 0;
+        }
+        finally
+        {
+            foreach (var p in processes)
+            {
+                p.Dispose();
+            }
         }
     }
 
@@ -654,14 +807,14 @@ public sealed class EverythingUpdateService : IDisposable
 
         try
         {
-            if (Process.GetProcessesByName(Path.GetFileNameWithoutExtension(exePath)).Length == 0)
+            if (!IsProcessRunning(Path.GetFileNameWithoutExtension(exePath)))
             {
                 Process.Start(new ProcessStartInfo
                 {
                     FileName = exePath,
                     Arguments = "-startup",
                     UseShellExecute = true
-                });
+                })?.Dispose();
             }
         }
         catch

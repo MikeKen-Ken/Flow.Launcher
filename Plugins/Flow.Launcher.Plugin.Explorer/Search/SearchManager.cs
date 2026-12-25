@@ -150,11 +150,15 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                             maxCount,
                             token);
                     }
+                    else if (Settings.IndexProvider is WindowsIndex.WindowsIndexSearchManager windowsIndexManager)
+                    {
+                        searchResults = windowsIndexManager.SearchAsync(precisionQuery, token);
+                    }
                     else
                     {
-                        var providerSearch = string.IsNullOrEmpty(precisionQuery.WindowsIndexSearch)
-                            ? searchText
-                            : precisionQuery.WindowsIndexSearch;
+                        var providerSearch = precisionQuery.HasStructuredFilters
+                            ? precisionQuery.WindowsIndexSearch
+                            : searchText;
                         searchResults = Settings.IndexProvider.SearchAsync(providerSearch, token);
                     }
                     engineName = Enum.GetName(Settings.IndexSearchEngine);
@@ -271,13 +275,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
             if (recursiveIndicatorIndex > 0 && Settings.PathEnumerationEngine != Settings.PathEnumerationEngineOption.DirectEnumeration)
             {
-                directoryResult =
-                    Settings.PathEnumerator.EnumerateAsync(
-                        path[..recursiveIndicatorIndex].Trim(),
+                var scopePath = path[..recursiveIndicatorIndex].Trim();
+                directoryResult = Settings.PathEnumerator is WindowsIndex.WindowsIndexSearchManager windowsIndexPathManager
+                    ? windowsIndexPathManager.EnumerateAsync(scopePath, precisionQuery, true, token)
+                    : Settings.PathEnumerator.EnumerateAsync(
+                        scopePath,
                         path[(recursiveIndicatorIndex + 1)..],
                         true,
                         token);
-
             }
             else
             {
@@ -295,6 +300,9 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                         continue;
 
                     results.Add(ResultManager.CreateResult(query, directory));
+
+                    if (results.Count >= Settings.MaxResult + 1)
+                        break;
                 }
             }
             catch (OperationCanceledException)

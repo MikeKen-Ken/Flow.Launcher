@@ -1609,9 +1609,10 @@ namespace Flow.Launcher.ViewModel
                 {
                     copiedItem.AsyncAction = async c =>
                     {
-                        // Unknown future replay modes take the safer confirmation path.
+                        // Unknown future replay modes and destructive actions take the safer query-only path.
                         if (item.Provenance != null
-                            && item.Provenance.ReplayMode != HistoryReplayMode.Execute)
+                            && (item.Provenance.ReplayMode != HistoryReplayMode.Execute
+                                || item.Provenance.ActionKind == HistoryActionKind.Destructive))
                         {
                             ResultHelper.NavigateToHistoryQuery(item);
                             return false;
@@ -2564,46 +2565,15 @@ namespace Flow.Launcher.ViewModel
                 return;
             }
 
-            if (reset)
+            if (reset && ExternalPreviewVisible)
             {
-                lastHistoryIndex = 1;
-
-                if (ExternalPreviewVisible)
-                {
-                    await CloseExternalPreviewAsync();
-                }
-
-                BackToQueryResults();
-
-                switch (Settings.LastQueryMode)
-                {
-                    case LastQueryMode.Empty:
-                        // Re-query even when the box is already empty so a history click
-                        // that did not change the query still rebuilds newest-first order.
-                        await ChangeQueryTextAsync(string.Empty, true);
-                        break;
-                    case LastQueryMode.Preserved:
-                    case LastQueryMode.Selected:
-                        LastQuerySelected = Settings.LastQueryMode == LastQueryMode.Preserved;
-                        break;
-                    case LastQueryMode.ActionKeywordPreserved:
-                    case LastQueryMode.ActionKeywordSelected:
-                        var newQuery = _lastQuery.ActionKeyword;
-
-                        if (!string.IsNullOrEmpty(newQuery))
-                            newQuery += " ";
-                        await ChangeQueryTextAsync(newQuery);
-
-                        if (Settings.LastQueryMode == LastQueryMode.ActionKeywordSelected)
-                            LastQuerySelected = false;
-                        break;
-                }
+                await CloseExternalPreviewAsync();
             }
 
-            // When application is exiting, the Application.Current will be null
+            // Cloak the window first so it disappears on frame 0 before any reset/re-query work runs.
+            // When application is exiting, Application.Current will be null.
             Application.Current?.Dispatcher.Invoke(() =>
             {
-                // When application is exiting, the Application.Current will be null
                 if (Application.Current?.MainWindow is MainWindow mainWindow)
                 {
                     // Set clock and search icon opacity
@@ -2637,8 +2607,42 @@ namespace Flow.Launcher.ViewModel
                 _taskbarShownByFlow = false;
             }
 
+            if (reset)
+            {
+                lastHistoryIndex = 1;
+
+                BackToQueryResults();
+
+                switch (Settings.LastQueryMode)
+                {
+                    case LastQueryMode.Empty:
+                        // Re-query even when the box is already empty so a history click
+                        // that did not change the query still rebuilds newest-first order.
+                        await ChangeQueryTextAsync(string.Empty, true);
+                        break;
+                    case LastQueryMode.Preserved:
+                    case LastQueryMode.Selected:
+                        LastQuerySelected = Settings.LastQueryMode == LastQueryMode.Preserved;
+                        break;
+                    case LastQueryMode.ActionKeywordPreserved:
+                    case LastQueryMode.ActionKeywordSelected:
+                        var newQuery = _lastQuery.ActionKeyword;
+
+                        if (!string.IsNullOrEmpty(newQuery))
+                            newQuery += " ";
+                        await ChangeQueryTextAsync(newQuery);
+
+                        if (Settings.LastQueryMode == LastQueryMode.ActionKeywordSelected)
+                            LastQuerySelected = false;
+                        break;
+                }
+            }
+
             // Delay for a while to make sure clock will not flicker
-            await Task.Delay(50);
+            if (Application.Current?.MainWindow != null)
+            {
+                await Task.Delay(50);
+            }
 
             // Update WPF properties
             MainWindowVisibilityStatus = false;

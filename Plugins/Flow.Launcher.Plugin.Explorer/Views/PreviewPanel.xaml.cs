@@ -22,23 +22,26 @@ public partial class PreviewPanel : UserControl
 {
     private static readonly string ClassName = nameof(PreviewPanel);
 
-    public string FilePath { get; }
-    public string FileName { get; }
+    [ThreadStatic]
+    private static PreviewPanel? _recycledPanel;
+
+    public string FilePath { get; private set; } = string.Empty;
+    public string FileName { get; private set; } = string.Empty;
 
     [ObservableProperty]
     private string _fileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
-    
+
     [ObservableProperty]
     private string _createdAt = "";
-    
+
     [ObservableProperty]
     private string _lastModifiedAt = "";
 
     [ObservableProperty]
-    private ImageSource _previewImage = new BitmapImage();
+    private ImageSource? _previewImage;
 
-    private CancellationTokenSource? _cts = new();
-    private Settings Settings { get; }
+    private CancellationTokenSource? _cts;
+    private Settings Settings { get; set; }
 
     public Visibility FileSizeVisibility => Settings.ShowFileSizeInPreviewPanel
         ? Visibility.Visible
@@ -57,20 +60,66 @@ public partial class PreviewPanel : UserControl
         ? Visibility.Visible
         : Visibility.Collapsed;
 
+    internal static PreviewPanel Acquire(Settings settings, string filePath, ResultType type)
+    {
+        var recycled = _recycledPanel;
+        if (recycled is not null
+            && recycled.Dispatcher.CheckAccess()
+            && recycled.Parent is null
+            && VisualTreeHelper.GetParent(recycled) is null)
+        {
+            _recycledPanel = null;
+            recycled.Bind(settings, filePath, type);
+            return recycled;
+        }
+
+        return new PreviewPanel(settings, filePath, type);
+    }
+
     public PreviewPanel(Settings settings, string filePath, ResultType type)
     {
         Settings = settings;
+        InitializeComponent();
+        Unloaded += OnUnloaded;
+        Bind(settings, filePath, type);
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        DisposeCts();
+        PreviewImage = null;
+
+        if (_recycledPanel is null && Parent is null && VisualTreeHelper.GetParent(this) is null)
+        {
+            _recycledPanel = this;
+        }
+    }
+
+    internal void Bind(Settings settings, string filePath, ResultType type)
+    {
+        DisposeCts();
+        Settings = settings;
         FilePath = filePath;
         FileName = Path.GetFileName(filePath);
+        FileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+        CreatedAt = string.Empty;
+        LastModifiedAt = string.Empty;
+        PreviewImage = null;
 
-        InitializeComponent();
+        OnPropertyChanged(nameof(FilePath));
+        OnPropertyChanged(nameof(FileName));
+        OnPropertyChanged(nameof(FileSizeVisibility));
+        OnPropertyChanged(nameof(CreatedAtVisibility));
+        OnPropertyChanged(nameof(LastModifiedAtVisibility));
+        OnPropertyChanged(nameof(FileInfoVisibility));
 
+        _cts = new CancellationTokenSource();
         var token = _cts.Token;
-        Unloaded += (_, _) => DisposeCts();
-
         _ = LoadMetadataAsync(type, token);
         _ = LoadImageAsync(token);
     }
+
+    internal static void ClearRecycledPanel() => _recycledPanel = null;
 
     private void DisposeCts()
     {

@@ -128,8 +128,16 @@ public static class ImportExportPendingApply
             return new ImportExportPendingOptions { ApplySettings = true, ApplyPlugins = true };
         }
 
-        return JsonSerializer.Deserialize<ImportExportPendingOptions>(File.ReadAllText(optionsPath), JsonOptions)
-               ?? new ImportExportPendingOptions { ApplySettings = true, ApplyPlugins = true };
+        try
+        {
+            return JsonSerializer.Deserialize<ImportExportPendingOptions>(File.ReadAllText(optionsPath), JsonOptions)
+                   ?? new ImportExportPendingOptions { ApplySettings = true, ApplyPlugins = true };
+        }
+        catch (JsonException e)
+        {
+            Log.Warn(ClassName, $"Corrupted pending import options '{optionsPath}', falling back to defaults: {e.Message}");
+            return new ImportExportPendingOptions { ApplySettings = true, ApplyPlugins = true };
+        }
     }
 
     private static void ClearPending(string dataDirectory)

@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Text;
 using System.Text.RegularExpressions;
+using Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 using Microsoft.Search.Interop;
 
 namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
@@ -76,6 +78,97 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
             var query = $"SELECT TOP {Settings.MaxResult} {CreateBaseQuery().QuerySelectColumns} FROM {SystemIndex} WHERE {scopeConstraint} {queryConstraint} ORDER BY {OrderIdentifier}";
 
             return query;
+        }
+
+        /// <summary>
+        /// Filter-aware directory search that keeps structured filter tokens out of System.FileName
+        /// and pushes type/extension constraints into System.ItemType.
+        /// </summary>
+        internal string Directory(ReadOnlySpan<char> path, SearchPrecisionQuery precisionQuery, bool recursive = false)
+        {
+            var maxResults = precisionQuery.RequiresPostFilter
+                ? Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000)
+                : Settings.MaxResult;
+            var scopeConstraint = recursive
+                ? RecursiveDirectoryConstraint(path)
+                : TopLevelDirectoryConstraint(path);
+
+            var sql = new StringBuilder();
+            sql.Append($"SELECT TOP {maxResults} {CreateBaseQuery().QuerySelectColumns} FROM {SystemIndex} WHERE {scopeConstraint}");
+
+            if (!string.IsNullOrWhiteSpace(precisionQuery.WindowsIndexSearch))
+            {
+                foreach (var rawTerm in precisionQuery.WindowsIndexSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var term = rawTerm.Length >= 2 && rawTerm[0] == '"' && rawTerm[^1] == '"'
+                        ? rawTerm[1..^1]
+                        : rawTerm;
+                    if (term.Length == 0)
+                        continue;
+
+                    var escapedTerm = EscapeSqlLiteral(term);
+                    sql.Append($" AND (System.FileName LIKE '{escapedTerm}%' OR CONTAINS(System.FileName,'\"{escapedTerm}*\"'))");
+                }
+            }
+
+            AppendTypeAndExtensionConstraints(sql, precisionQuery);
+            sql.Append($" ORDER BY {OrderIdentifier}");
+            return sql.ToString();
+        }
+
+        /// <summary>
+        /// Filter-aware global files and folders search that keeps structured filter tokens out of AQS
+        /// and pushes type/extension constraints into System.ItemType.
+        /// </summary>
+        internal string FilesAndFolders(SearchPrecisionQuery precisionQuery)
+        {
+            var userSearchString = precisionQuery.WindowsIndexSearch.AsSpan();
+            if (userSearchString.IsWhiteSpace())
+                userSearchString = "*";
+
+            var replacedSearchString = ReplaceSpecialCharacterWithTwoSideWhiteSpace(userSearchString);
+            var baseQuery = CreateBaseQuery();
+            if (precisionQuery.RequiresPostFilter)
+            {
+                baseQuery.QueryMaxResults = Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000);
+            }
+
+            var sql = new StringBuilder();
+            sql.Append(baseQuery.GenerateSQLFromUserQuery(replacedSearchString));
+            sql.Append($" AND {RestrictionsForAllFilesAndFoldersSearch}");
+            AppendTypeAndExtensionConstraints(sql, precisionQuery);
+            sql.Append($" ORDER BY {OrderIdentifier}");
+            return sql.ToString();
+        }
+
+        private static void AppendTypeAndExtensionConstraints(StringBuilder sql, SearchPrecisionQuery precisionQuery)
+        {
+            if (precisionQuery.RequestedFoldersOnly)
+            {
+                sql.Append(" AND System.ItemType = 'Directory'");
+                return;
+            }
+
+            if (precisionQuery.Extensions.Count > 0)
+            {
+                sql.Append(" AND (");
+                for (var i = 0; i < precisionQuery.Extensions.Count; i++)
+                {
+                    if (i > 0)
+                        sql.Append(" OR ");
+
+                    var escapedExt = EscapeSqlLiteral(precisionQuery.Extensions[i]);
+                    sql.Append($"System.ItemType = '.{escapedExt}'");
+                }
+
+                sql.Append(')');
+                return;
+            }
+
+            if (precisionQuery.RequestedFilesOnly)
+            {
+                sql.Append(" AND System.ItemType <> 'Directory'");
+            }
         }
 
         ///<summary>

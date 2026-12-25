@@ -137,4 +137,28 @@ public class SearchPrecisionQueryTest
                 enforceTypeAndExtensions: true),
             Is.False);
     }
+
+    [Test]
+    public void Parse_NonRecursivePathWithFilterChip_ExtractsFilenameAndStructuredFlags()
+    {
+        var query = SearchPrecisionQuery.Parse(@"C:\Docs\report ext:pdf exact:");
+
+        Assert.That(query.MatchText, Is.EqualTo("report"));
+        Assert.That(query.WindowsIndexSearch, Is.EqualTo("report"));
+        Assert.That(query.Extensions, Is.EqualTo(new[] { "pdf" }));
+        Assert.That(query.HasStructuredFilters, Is.True);
+        Assert.That(query.Mode, Is.EqualTo(NameMatchMode.Exact));
+    }
+
+    [Test]
+    public void Parse_FilterOnlyQuery_HasEmptyWindowsIndexSearchAndStructuredFlag()
+    {
+        var query = SearchPrecisionQuery.Parse("ext:pdf");
+
+        Assert.That(query.MatchText, Is.Empty);
+        Assert.That(query.WindowsIndexSearch, Is.Empty);
+        Assert.That(query.Extensions, Is.EqualTo(new[] { "pdf" }));
+        Assert.That(query.HasStructuredFilters, Is.True);
+        Assert.That(query.RequestedFilesOnly, Is.True);
+    }
 }

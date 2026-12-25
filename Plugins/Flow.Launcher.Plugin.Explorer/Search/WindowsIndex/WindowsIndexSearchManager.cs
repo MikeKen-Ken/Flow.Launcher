@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Plugin.Explorer.Exceptions;
 using Flow.Launcher.Plugin.Explorer.Search.IProvider;
+using Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 
 namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
 {
@@ -88,6 +89,21 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
             return WindowsIndexFilesAndFoldersSearchAsync(search, token: token);
         }
 
+        internal IAsyncEnumerable<SearchResult> SearchAsync(SearchPrecisionQuery precisionQuery, CancellationToken token)
+        {
+            try
+            {
+                return WindowsIndex.WindowsIndexSearchAsync(
+                    QueryConstructor.CreateQueryHelper().ConnectionString,
+                    QueryConstructor.FilesAndFolders(precisionQuery),
+                    token);
+            }
+            catch (COMException)
+            {
+                return HandledEngineNotAvailableExceptionAsync();
+            }
+        }
+
         public IAsyncEnumerable<SearchResult> ContentSearchAsync(string plainSearch, string contentSearch, CancellationToken token)
         {
             return WindowsIndexFileContentSearchAsync(contentSearch, token);
@@ -96,6 +112,25 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
         public IAsyncEnumerable<SearchResult> EnumerateAsync(string path, string search, bool recursive, CancellationToken token)
         {
             return WindowsIndexTopLevelFolderSearchAsync(search, path, recursive, token);
+        }
+
+        internal IAsyncEnumerable<SearchResult> EnumerateAsync(
+            string path,
+            SearchPrecisionQuery precisionQuery,
+            bool recursive,
+            CancellationToken token)
+        {
+            try
+            {
+                return WindowsIndex.WindowsIndexSearchAsync(
+                    QueryConstructor.CreateQueryHelper().ConnectionString,
+                    QueryConstructor.Directory(path, precisionQuery, recursive),
+                    token);
+            }
+            catch (COMException)
+            {
+                return HandledEngineNotAvailableExceptionAsync();
+            }
         }
 
         private IAsyncEnumerable<SearchResult> HandledEngineNotAvailableExceptionAsync()

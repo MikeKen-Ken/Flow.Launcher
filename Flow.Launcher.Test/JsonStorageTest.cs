@@ -152,6 +152,92 @@ namespace Flow.Launcher.Test
             }
         }
 
+        [Test]
+        public async Task LoadAndSave_WhenAccessedConcurrentlyAcrossInstances_HasZeroErrorsAndValidDataAsync()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"json-storage-conc-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var filePath = Path.Combine(tempDir, "settings.json");
+                var seed = new JsonStorage<JsonStoragePayload>(filePath);
+                (await seed.LoadAsync()).Value = "seed";
+                await seed.SaveAsync();
+
+                var tasks = new Task[8];
+                for (var t = 0; t < 4; t++)
+                {
+                    var writerId = t;
+                    tasks[t] = Task.Run(async () =>
+                    {
+                        var storage = new JsonStorage<JsonStoragePayload>(filePath);
+                        var payload = await storage.LoadAsync();
+                        for (var i = 0; i < 25; i++)
+                        {
+                            payload.Value = $"w{writerId}-{i}";
+                            await storage.SaveAsync();
+                        }
+                    });
+                }
+
+                for (var t = 4; t < 8; t++)
+                {
+                    tasks[t] = Task.Run(async () =>
+                    {
+                        for (var i = 0; i < 25; i++)
+                        {
+                            var reader = new JsonStorage<JsonStoragePayload>(filePath);
+                            var payload = await reader.LoadAsync();
+                            Assert.That(payload.Value, Is.Not.Null.And.Not.Empty);
+                        }
+                    });
+                }
+
+                await Task.WhenAll(tasks);
+
+                var finalData = await new JsonStorage<JsonStoragePayload>(filePath).LoadAsync();
+                Assert.That(finalData.Value, Does.StartWith("w"));
+                Assert.That(Directory.GetFiles(tempDir, "*.tmp"), Is.Empty);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
+        [Test]
+        public void Load_WhenMainFileIsExternallyLocked_ReturnsBackupWithoutCorruptingBackup()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"json-storage-lock-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var filePath = Path.Combine(tempDir, "settings.json");
+                var backupPath = $"{filePath}.bak";
+                File.WriteAllText(filePath, "{\"Value\":\"main\"}");
+                File.WriteAllText(backupPath, "{\"Value\":\"backup\"}");
+
+                using var exclusiveLock = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                var data = new JsonStorage<JsonStoragePayload>(filePath).Load();
+
+                Assert.That(data.Value, Is.EqualTo("backup"));
+                Assert.That(File.Exists(backupPath), Is.True);
+                Assert.That(Directory.GetFiles(tempDir, "settings-*.json"), Is.Empty);
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
         private sealed class JsonStoragePayload
         {
             public string Value { get; set; } = string.Empty;

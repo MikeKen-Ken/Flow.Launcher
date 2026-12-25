@@ -28,6 +28,12 @@ internal sealed record SearchPrecisionQuery(
     internal bool RequiresPostFilter =>
         !string.IsNullOrEmpty(MatchText) && (CaseSensitive || Mode != NameMatchMode.Contains);
 
+    internal bool HasStructuredFilters =>
+        Extensions.Count > 0
+        || RequestedFilesOnly
+        || RequestedFoldersOnly
+        || !string.Equals(ProviderSearch, WindowsIndexSearch, StringComparison.Ordinal);
+
     internal static SearchPrecisionQuery Parse(string search)
     {
         var providerTokens = new List<string>();
@@ -52,7 +58,19 @@ internal sealed record SearchPrecisionQuery(
 
         var providerSearch = string.Join(' ', providerTokens);
         var bodySeparator = providerSearch.IndexOfRecursiveScopeSeparator();
-        var nameBody = bodySeparator >= 0 ? providerSearch[(bodySeparator + 1)..] : providerSearch;
+        string nameBody;
+        if (bodySeparator >= 0)
+        {
+            nameBody = providerSearch[(bodySeparator + 1)..];
+        }
+        else if (providerSearch.IsLocationPathString())
+        {
+            nameBody = ExtractNonRecursivePathNameBody(providerTokens);
+        }
+        else
+        {
+            nameBody = providerSearch;
+        }
         var nameTokens = new List<string>();
         var windowsIndexTokens = new List<string>();
         var extensions = new List<string>();
@@ -94,6 +112,41 @@ internal sealed record SearchPrecisionQuery(
             RequestedFoldersOnly: requestedFolders && !requestedFiles,
             WindowsIndexSearch: string.Join(' ', windowsIndexTokens).Trim());
     }
+
+    private static string ExtractNonRecursivePathNameBody(IReadOnlyList<string> providerTokens)
+    {
+        var firstFilterIndex = providerTokens.Count;
+        for (var i = 0; i < providerTokens.Count; i++)
+        {
+            if (IsFilterToken(providerTokens[i]))
+            {
+                firstFilterIndex = i;
+                break;
+            }
+        }
+
+        var pathPrefix = firstFilterIndex > 0
+            ? string.Join(' ', providerTokens.Take(firstFilterIndex))
+            : string.Empty;
+        var lastSeparator = pathPrefix.LastIndexOfAny(['\\', '/']);
+        var trailingName = lastSeparator >= 0 ? pathPrefix[(lastSeparator + 1)..] : pathPrefix;
+
+        if (firstFilterIndex >= providerTokens.Count)
+        {
+            return trailingName;
+        }
+
+        var filterSuffix = string.Join(' ', providerTokens.Skip(firstFilterIndex));
+        return string.IsNullOrEmpty(trailingName) ? filterSuffix : $"{trailingName} {filterSuffix}";
+    }
+
+    private static bool IsFilterToken(string token) =>
+        token.StartsWith("ext:", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("file:", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("files:", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("folder:", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("folders:", StringComparison.OrdinalIgnoreCase)
+        || IsPropertyFilter(token);
 
     private static bool TryReadTypeFilter(string token, out bool isFile, out bool isFolder)
     {

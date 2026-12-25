@@ -153,7 +153,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 {
                     FilePath = path,
                 },
-                PreviewPanel = new Lazy<UserControl>(() => new PreviewPanel(Settings, path, ResultType.Folder)),
+                PreviewPanel = new Lazy<UserControl>(() => PreviewPanel.Acquire(Settings, path, ResultType.Folder)),
                 Action = c =>
                 {
                     if (c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Alt)
@@ -372,7 +372,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                                         highlightData,
                 Score = score,
                 CopyText = filePath,
-                PreviewPanel = new Lazy<UserControl>(() => new PreviewPanel(Settings, filePath, ResultType.File)),
+                PreviewPanel = new Lazy<UserControl>(() => PreviewPanel.Acquire(Settings, filePath, ResultType.File)),
                 Action = c =>
                 {
                     if (c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Alt)
@@ -435,21 +435,66 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 _ = Task.Run(() => Settings.EverythingManagerInstance.IncrementRunCounterAsync(fileOrFolder));
         }
 
+        private const int MaxTooltipCacheEntries = 512;
+        private const long TooltipCacheTtlMs = 10_000;
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Tick, string Tooltip)> _tooltipCache =
+            new(StringComparer.OrdinalIgnoreCase);
+
+        internal static void ClearTooltipCache() => _tooltipCache.Clear();
+
+        private static string BuildTooltipCacheKey(string kind, string path) =>
+            $"{kind}|{Settings.PreviewPanelDateFormat}|{Settings.PreviewPanelTimeFormat}|{Settings.ShowFileAgeInPreviewPanel}|{path}";
+
+        private static bool TryGetCachedTooltip(string key, out string tooltip)
+        {
+            if (_tooltipCache.TryGetValue(key, out var entry)
+                && Environment.TickCount64 - entry.Tick < TooltipCacheTtlMs)
+            {
+                tooltip = entry.Tooltip;
+                return true;
+            }
+
+            tooltip = null;
+            return false;
+        }
+
+        private static void StoreCachedTooltip(string key, string tooltip)
+        {
+            if (_tooltipCache.Count >= MaxTooltipCacheEntries)
+            {
+                _tooltipCache.Clear();
+            }
+
+            _tooltipCache[key] = (Environment.TickCount64, tooltip);
+        }
+
         private static string GetFileMoreInfoTooltip(string filePath)
         {
+            var cacheKey = BuildTooltipCacheKey("F", filePath);
+            if (TryGetCachedTooltip(cacheKey, out var cached))
+            {
+                return cached;
+            }
+
             try
             {
                 var info = new FileInfo(filePath);
+                string tooltip;
                 if (!info.Exists)
                 {
                     var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
-                    return Localize.plugin_explorer_plugin_tooltip_more_info(filePath, unknown, unknown, unknown, Environment.NewLine);
+                    tooltip = Localize.plugin_explorer_plugin_tooltip_more_info(filePath, unknown, unknown, unknown, Environment.NewLine);
+                }
+                else
+                {
+                    var fileSize = ToReadableSize(info.Length, 2);
+                    var fileCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                    var fileModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                    tooltip = Localize.plugin_explorer_plugin_tooltip_more_info(filePath, fileSize, fileCreatedAt, fileModifiedAt, Environment.NewLine);
                 }
 
-                var fileSize = ToReadableSize(info.Length, 2);
-                var fileCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                var fileModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                return Localize.plugin_explorer_plugin_tooltip_more_info(filePath, fileSize, fileCreatedAt, fileModifiedAt, Environment.NewLine);
+                StoreCachedTooltip(cacheKey, tooltip);
+                return tooltip;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
@@ -465,19 +510,31 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
         private static string GetFolderMoreInfoTooltip(string folderPath)
         {
+            var cacheKey = BuildTooltipCacheKey("D", folderPath);
+            if (TryGetCachedTooltip(cacheKey, out var cached))
+            {
+                return cached;
+            }
+
             try
             {
                 var info = new System.IO.DirectoryInfo(folderPath);
+                string tooltip;
                 if (!info.Exists)
                 {
                     var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
-                    return Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, unknown, unknown, unknown, Environment.NewLine);
+                    tooltip = Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, unknown, unknown, unknown, Environment.NewLine);
+                }
+                else
+                {
+                    var folderSize = PreviewPanel.GetFastFolderSize(Settings, folderPath);
+                    var folderCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                    var folderModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                    tooltip = Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, folderSize, folderCreatedAt, folderModifiedAt, Environment.NewLine);
                 }
 
-                var folderSize = PreviewPanel.GetFastFolderSize(Settings, folderPath);
-                var folderCreatedAt = PreviewPanel.FormatTimestamp(info.CreationTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                var folderModifiedAt = PreviewPanel.FormatTimestamp(info.LastWriteTime, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
-                return Localize.plugin_explorer_plugin_tooltip_more_info(folderPath, folderSize, folderCreatedAt, folderModifiedAt, Environment.NewLine);
+                StoreCachedTooltip(cacheKey, tooltip);
+                return tooltip;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {

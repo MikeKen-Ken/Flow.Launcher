@@ -23,8 +23,6 @@ namespace Flow.Launcher.Infrastructure.Storage
     {
         private static readonly string ClassName = "BinaryStorage";
 
-        private readonly SemaphoreSlim _saveLock = new(1, 1);
-
         protected T? Data;
 
         public const string FileSuffix = ".cache";
@@ -32,6 +30,8 @@ namespace Flow.Launcher.Infrastructure.Storage
         protected string FilePath { get; init; } = null!;
 
         protected string DirectoryPath { get; init; } = null!;
+
+        private SemaphoreSlim GetFileLock() => StorageFileIo.GetFileLock(FilePath);
 
         // Let the derived class to set the file path
         protected BinaryStorage()
@@ -60,26 +60,66 @@ namespace Flow.Launcher.Infrastructure.Storage
         {
             if (Data != null) return Data;
 
-            if (File.Exists(FilePath))
+            var fileLock = GetFileLock();
+            fileLock.Wait();
+            try
             {
-                if (new FileInfo(FilePath).Length == 0)
-                {
-                    Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
-                    Data = defaultData;
-                    Save();
-                    return Data;
-                }
+                if (Data != null) return Data;
 
-                var bytes = File.ReadAllBytes(FilePath);
-                Data = Deserialize(bytes, defaultData);
+                if (File.Exists(FilePath))
+                {
+                    byte[]? bytes = null;
+                    var readFailed = false;
+                    try
+                    {
+                        bytes = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllBytesShared(FilePath));
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        bytes = null;
+                    }
+                    catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        readFailed = true;
+                        Log.Warn(ClassName, $"Failed to read cache file <{FilePath}>: {e.Message}");
+                    }
+
+                    if (readFailed)
+                    {
+                        Data = defaultData;
+                        return Data;
+                    }
+
+                    if (bytes == null)
+                    {
+                        Log.Info(ClassName, "Cache file not exist, load default data");
+                        Data = defaultData;
+                        SaveCoreLocked(Data);
+                        return Data;
+                    }
+
+                    if (bytes.Length == 0)
+                    {
+                        Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
+                        Data = defaultData;
+                        SaveCoreLocked(Data);
+                        return Data;
+                    }
+
+                    Data = Deserialize(bytes, defaultData);
+                }
+                else
+                {
+                    Log.Info(ClassName, "Cache file not exist, load default data");
+                    Data = defaultData;
+                    SaveCoreLocked(Data);
+                }
+                return Data;
             }
-            else
+            finally
             {
-                Log.Info(ClassName, "Cache file not exist, load default data");
-                Data = defaultData;
-                Save();
+                fileLock.Release();
             }
-            return Data;
         }
 
         private T Deserialize(ReadOnlySpan<byte> bytes, T defaultData)
@@ -100,35 +140,73 @@ namespace Flow.Launcher.Infrastructure.Storage
         {
             if (Data != null) return Data;
 
-            if (File.Exists(FilePath))
+            var fileLock = GetFileLock();
+            await fileLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                if (new FileInfo(FilePath).Length == 0)
+                if (Data != null) return Data;
+
+                if (File.Exists(FilePath))
                 {
-                    Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
+                    byte[]? bytes = null;
+                    var readFailed = false;
+                    try
+                    {
+                        bytes = await StorageFileIo.ExecuteWithRetryAsync(async () =>
+                        {
+                            await using var stream = StorageFileIo.OpenReadSharedAsync(FilePath);
+                            using var memory = new MemoryStream(stream.CanSeek && stream.Length is > 0 and <= int.MaxValue ? (int)stream.Length : 0);
+                            await stream.CopyToAsync(memory).ConfigureAwait(false);
+                            return memory.ToArray();
+                        }).ConfigureAwait(false);
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        bytes = null;
+                    }
+                    catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        readFailed = true;
+                        Log.Warn(ClassName, $"Failed to read cache file <{FilePath}>: {e.Message}");
+                    }
+
+                    if (readFailed)
+                    {
+                        Data = defaultData;
+                        return Data;
+                    }
+
+                    if (bytes == null)
+                    {
+                        Log.Info(ClassName, "Cache file not exist, load default data");
+                        Data = defaultData;
+                        await SaveCoreLockedAsync(Data).ConfigureAwait(false);
+                        return Data;
+                    }
+
+                    if (bytes.Length == 0)
+                    {
+                        Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
+                        Data = defaultData;
+                        await SaveCoreLockedAsync(Data).ConfigureAwait(false);
+                        return Data;
+                    }
+
+                    Data = Deserialize(bytes, defaultData);
+                }
+                else
+                {
+                    Log.Info(ClassName, "Cache file not exist, load default data");
                     Data = defaultData;
-                    await SaveAsync();
-                    return Data;
+                    await SaveCoreLockedAsync(Data).ConfigureAwait(false);
                 }
 
-                await using var stream = new FileStream(
-                    FilePath,
-                    new FileStreamOptions
-                    {
-                        Mode = FileMode.Open,
-                        Access = FileAccess.Read,
-                        Share = FileShare.Read,
-                        Options = FileOptions.Asynchronous | FileOptions.SequentialScan
-                    });
-                Data = await DeserializeAsync(stream, defaultData);
+                return Data;
             }
-            else
+            finally
             {
-                Log.Info(ClassName, "Cache file not exist, load default data");
-                Data = defaultData;
-                await SaveAsync();
+                fileLock.Release();
             }
-
-            return Data;
         }
 
         private async ValueTask<T> DeserializeAsync(Stream stream, T defaultData)
@@ -169,7 +247,20 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public void Save(T data)
         {
-            _saveLock.Wait();
+            var fileLock = GetFileLock();
+            fileLock.Wait();
+            try
+            {
+                SaveCoreLocked(data);
+            }
+            finally
+            {
+                fileLock.Release();
+            }
+        }
+
+        private void SaveCoreLocked(T data)
+        {
             var tempFilePath = CreateTempFilePath();
             try
             {
@@ -177,13 +268,25 @@ namespace Flow.Launcher.Infrastructure.Storage
                 FilesFolders.ValidateDirectory(DirectoryPath);
 
                 var serialized = MemoryPackSerializer.Serialize(data);
-                File.WriteAllBytes(tempFilePath, serialized);
-                File.Move(tempFilePath, FilePath, overwrite: true);
+                using (var stream = new FileStream(
+                    tempFilePath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.SequentialScan
+                    }))
+                {
+                    stream.Write(serialized);
+                    stream.Flush(flushToDisk: false);
+                }
+
+                StorageFileIo.ExecuteWithRetry(() => File.Move(tempFilePath, FilePath, overwrite: true));
             }
             finally
             {
                 CleanupTempFile(tempFilePath);
-                _saveLock.Release();
             }
         }
 
@@ -194,7 +297,20 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public async ValueTask SaveAsync(T data)
         {
-            await _saveLock.WaitAsync();
+            var fileLock = GetFileLock();
+            await fileLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await SaveCoreLockedAsync(data).ConfigureAwait(false);
+            }
+            finally
+            {
+                fileLock.Release();
+            }
+        }
+
+        private async ValueTask SaveCoreLockedAsync(T data)
+        {
             var tempFilePath = CreateTempFilePath();
             try
             {
@@ -211,15 +327,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                         Options = FileOptions.Asynchronous | FileOptions.SequentialScan
                     }))
                 {
-                    await MemoryPackSerializer.SerializeAsync(stream, data);
+                    await MemoryPackSerializer.SerializeAsync(stream, data).ConfigureAwait(false);
+                    await stream.FlushAsync().ConfigureAwait(false);
                 }
 
-                File.Move(tempFilePath, FilePath, overwrite: true);
+                StorageFileIo.ExecuteWithRetry(() => File.Move(tempFilePath, FilePath, overwrite: true));
             }
             finally
             {
                 CleanupTempFile(tempFilePath);
-                _saveLock.Release();
             }
         }
 

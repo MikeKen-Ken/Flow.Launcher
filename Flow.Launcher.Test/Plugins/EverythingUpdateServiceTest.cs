@@ -67,4 +67,48 @@ public class EverythingUpdateServiceTest
 
         Assert.That(criteria, Is.EqualTo("report*"));
     }
+
+    [TestCase(@"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\winget.exe", true)]
+    [TestCase(@"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0_x64\winget.exe", true)]
+    [TestCase(@"C:\Windows\System32\winget.exe", true)]
+    [TestCase(@"C:\Users\Alice\Downloads\winget.exe", false)]
+    [TestCase(@"C:\Users\Alice\AppData\Local\Microsoft\WindowsAppsFake\winget.exe", false)]
+    [TestCase(@"C:\Temp\winget.exe", false)]
+    [TestCase(@"C:\Windows\System32\cmd.exe", false)]
+    public void IsTrustedWingetPath_AllowsOnlyTrustedSystemLocations(string candidate, bool expected)
+    {
+        var trusted = EverythingUpdateService.IsTrustedWingetPath(
+            candidate,
+            localAppData: @"C:\Users\Alice\AppData\Local",
+            programFiles: @"C:\Program Files",
+            systemDir: @"C:\Windows\System32");
+
+        Assert.That(trusted, Is.EqualTo(expected));
+    }
+
+    [TestCase("1.5.0.1409", "1.5.0.1409a", "1.5.0.1409a")]
+    [TestCase("1.5.0.1423", "1.5.0.1423b", "1.5.0.1423b")]
+    [TestCase("1.5.0.1423", "1.5.0.1423", "1.5.0.1423")]
+    [TestCase("1.4.1.1032", "1.4.1.1032", "1.4.1.1032")]
+    [TestCase("1.4.1.1032", "1.5.0.1423b", "1.4.1.1032")]
+    [TestCase("", "1.5.0.1423b", "1.5.0.1423b")]
+    public void SelectPreferredInstalledVersion_PreservesAlphaBetaSuffixFromProductVersion(
+        string fileVersion,
+        string productVersion,
+        string expected)
+    {
+        Assert.That(
+            EverythingUpdateService.SelectPreferredInstalledVersion(fileVersion, productVersion),
+            Is.EqualTo(expected));
+    }
+
+    [TestCase(EverythingUpdateService.WingetStable14PackageId, true)]
+    [TestCase(EverythingUpdateService.WingetBeta15PackageId, true)]
+    [TestCase(EverythingUpdateService.WingetAlpha15PackageId, true)]
+    [TestCase("evil.ArbitraryPackage", false)]
+    [TestCase("voidtools.Everything --force", false)]
+    public void IsUpgradePackageIdAllowed_AllowsOnlyKnownVoidtoolsPackages(string packageId, bool expected)
+    {
+        Assert.That(EverythingUpdateService.IsUpgradePackageIdAllowed(packageId), Is.EqualTo(expected));
+    }
 }

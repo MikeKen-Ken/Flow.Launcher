@@ -49,35 +49,45 @@ namespace Flow.Launcher.Core.Plugin
             return Execute(startInfo);
         }
 
+        private const string BootstrapScript =
+            """
+            import os, runpy, sys
+            for key in ('FLOW_PLUGIN_ROOT', 'FLOW_PLUGIN_LIB', 'FLOW_PLUGIN_PYWIN32_LIB', 'FLOW_PLUGIN_PYWIN32', 'FLOW_PLUGIN_DIR'):
+                value = os.environ.get(key)
+                if value:
+                    sys.path.append(value)
+            runpy.run_path(os.environ['FLOW_PLUGIN_ENTRY'], None, '__main__')
+            """;
+
+        internal static string BuildBootstrapScript() => BootstrapScript;
+
+        internal static void ConfigurePythonEntryEnvironment(ProcessStartInfo startInfo, string pluginDirectory, string executeFilePath)
+        {
+            var libDirectory = Path.Combine(pluginDirectory, "lib");
+            var libPyWin32Directory = Path.Combine(libDirectory, "win32");
+            var libPyWin32LibDirectory = Path.Combine(libPyWin32Directory, "lib");
+
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_ROOT"] = pluginDirectory;
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_LIB"] = libDirectory;
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_PYWIN32_LIB"] = libPyWin32LibDirectory;
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_PYWIN32"] = libPyWin32Directory;
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_DIR"] = Path.Combine(pluginDirectory, "plugin");
+            startInfo.EnvironmentVariables["FLOW_PLUGIN_ENTRY"] = executeFilePath;
+        }
+
         public override async Task InitAsync(PluginInitContext context)
         {
-            // Run .py files via `-c <code>`
+            // Run .py files via a static `-c` bootstrap that reads paths from environment variables,
+            // preventing code injection from quotes/backslashes/newlines in plugin paths.
             if (context.CurrentPluginMetadata.ExecuteFilePath.EndsWith(".py", StringComparison.OrdinalIgnoreCase))
             {
-                var rootDirectory = context.CurrentPluginMetadata.PluginDirectory;
-                var libDirectory = Path.Combine(rootDirectory, "lib");
-                var libPyWin32Directory = Path.Combine(libDirectory, "win32");
-                var libPyWin32LibDirectory = Path.Combine(libPyWin32Directory, "lib");
-                var pluginDirectory = Path.Combine(rootDirectory, "plugin");
+                ConfigurePythonEntryEnvironment(
+                    _startInfo,
+                    context.CurrentPluginMetadata.PluginDirectory,
+                    context.CurrentPluginMetadata.ExecuteFilePath);
 
-                // This makes it easier for plugin authors to import their own modules.
-                // They won't have to add `.`, `./lib`, or `./plugin` to their sys.path manually.
-                // Instead of running the .py file directly, we pass the code we want to run as a CLI argument.
-                // This code sets sys.path for the plugin author and then runs the .py file via runpy.
                 _startInfo.ArgumentList.Add("-c");
-                _startInfo.ArgumentList.Add(
-                    $"""
-                     import sys
-                     sys.path.append(r'{rootDirectory}')
-                     sys.path.append(r'{libDirectory}')
-                     sys.path.append(r'{libPyWin32LibDirectory}')
-                     sys.path.append(r'{libPyWin32Directory}')
-                     sys.path.append(r'{pluginDirectory}')
-
-                     import runpy
-                     runpy.run_path(r'{context.CurrentPluginMetadata.ExecuteFilePath}', None, '__main__')
-                     """
-                );
+                _startInfo.ArgumentList.Add(BuildBootstrapScript());
                 // Plugins always expect the JSON data to be in the third argument
                 // (we're always setting it as _startInfo.ArgumentList[2] = ...).
                 _startInfo.ArgumentList.Add("");

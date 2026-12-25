@@ -293,6 +293,32 @@ public partial class QueryFilterBar : UserControl
         HookPickerOutsideClick(true);
     }
 
+    private void OnFilterBarPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (AnyPopupOpen)
+        {
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            RestoreQueryBoxFocus();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Left or Key.Right && e.OriginalSource is Button focusedButton)
+        {
+            var direction = e.Key == Key.Right
+                ? FocusNavigationDirection.Next
+                : FocusNavigationDirection.Previous;
+            if (focusedButton.MoveFocus(new TraversalRequest(direction)))
+            {
+                e.Handled = true;
+            }
+        }
+    }
+
     private void OnHistorySearchClick(object sender, RoutedEventArgs e)
     {
         CloseAllPopups();

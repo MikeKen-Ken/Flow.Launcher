@@ -37,6 +37,11 @@ public class QueryFilterBarLayoutTest
                 "History", "Path", "File", "Folder", "exe", "lnk", "Extension", "NameMatch", "CaseSensitive", "Menu"
             }));
 
+            Assert.That(
+                FindButtons(bar).Where(button => Describe(button) is not null).All(button => button.Focusable && button.IsTabStop),
+                Is.True,
+                "All filter bar chips must be keyboard-focusable and tab stops.");
+
             Click(FindButtons(bar).Single(button => button.DataContext is QueryFilterQuickExtensionViewModel { Extension: "exe" }));
             Click(FindButtons(bar).Single(button => button.DataContext is QueryFilterQuickExtensionViewModel { Extension: "lnk" }));
             vm.SyncQuickSelection(query);

@@ -74,7 +74,7 @@ public class UpdatePluginVersionsScriptTest
     private static (int ExitCode, string Output) RunScript(string repoRoot, string extraArguments)
     {
         var scriptPath = Path.Combine(FindRepoRoot(), "Scripts", "update_plugin_versions.ps1");
-        var arguments = $"-NoProfile -File \"{scriptPath}\" -RepoRoot \"{repoRoot}\" {extraArguments}";
+        var arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -RepoRoot \"{repoRoot}\" {extraArguments}";
         var startInfo = new ProcessStartInfo
         {
             FileName = GetPowerShellPath(),

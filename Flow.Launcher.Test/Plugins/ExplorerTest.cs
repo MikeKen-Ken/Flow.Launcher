@@ -2,6 +2,7 @@
 using Flow.Launcher.Plugin.Explorer;
 using Flow.Launcher.Plugin.Explorer.Search;
 using Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo;
+using Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 using Flow.Launcher.Plugin.Explorer.Search.WindowsIndex;
 using Flow.Launcher.Plugin.SharedCommands;
 using NUnit.Framework;
@@ -481,6 +482,86 @@ namespace Flow.Launcher.Test.Plugins
             {
                 ClassicAssert.IsTrue(ResultManager.IsHomeFolderPath(path),
                     $"Expected '{path}' to be recognized as inside a home folder");
+            }
+        }
+
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexDirectorySearch_WhenFilterChipOnly_ThenPushesItemTypeWithoutFileNameLike()
+        {
+            var queryConstructor = new QueryConstructor(new Settings());
+            var precisionQuery = SearchPrecisionQuery.Parse(@"C:\Docs\>ext:pdf");
+
+            var sql = queryConstructor.Directory(@"C:\Docs", precisionQuery, recursive: true);
+
+            Assert.That(sql, Does.Contain("scope='file:C:\\Docs'"));
+            Assert.That(sql, Does.Contain("AND (System.ItemType = '.pdf')"));
+            Assert.That(sql, Does.Not.Contain("ext:pdf"));
+            Assert.That(sql, Does.Not.Contain("System.FileName LIKE"));
+        }
+
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexDirectorySearch_WhenFolderChipAndMultiTerms_ThenSplitsTermsAndFiltersDirectory()
+        {
+            var queryConstructor = new QueryConstructor(new Settings());
+            var precisionQuery = SearchPrecisionQuery.Parse(@"C:\Docs\>alpha beta folder: match:exact");
+
+            var sql = queryConstructor.Directory(@"C:\Docs", precisionQuery, recursive: true);
+
+            Assert.That(sql, Does.Contain("SELECT TOP 800 "));
+            Assert.That(sql, Does.Contain("AND (System.FileName LIKE 'alpha%' OR CONTAINS(System.FileName,'\"alpha*\"'))"));
+            Assert.That(sql, Does.Contain("AND (System.FileName LIKE 'beta%' OR CONTAINS(System.FileName,'\"beta*\"'))"));
+            Assert.That(sql, Does.Contain("AND System.ItemType = 'Directory'"));
+            Assert.That(sql, Does.Not.Contain("folder:"));
+        }
+
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexGlobalSearch_WhenFilterChipOnly_ThenUsesWildcardAndItemTypeConstraint()
+        {
+            var queryConstructor = new QueryConstructor(new Settings());
+            var precisionQuery = SearchPrecisionQuery.Parse("ext:pdf;docx");
+
+            var sql = queryConstructor.FilesAndFolders(precisionQuery);
+
+            Assert.That(sql, Does.Contain("WorkId IS NOT NULL"));
+            Assert.That(sql, Does.Contain("AND scope='file:'"));
+            Assert.That(sql, Does.Contain("AND (System.ItemType = '.pdf' OR System.ItemType = '.docx')"));
+            Assert.That(sql, Does.Not.Contain("ext:pdf"));
+        }
+
+        [Test]
+        [Apartment(System.Threading.ApartmentState.STA)]
+        public void PreviewPanel_Acquire_ReusesUnloadedPanelAndUpdatesBindings()
+        {
+            var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
+            var api = new Moq.Mock<IPublicAPI>();
+            api.Setup(a => a.GetTranslation(Moq.It.IsAny<string>())).Returns((string key) => key);
+            api.Setup(a => a.LoadImageAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<bool>(), Moq.It.IsAny<bool>()))
+                .Returns(System.Threading.Tasks.ValueTask.FromResult<System.Windows.Media.ImageSource>(null));
+            Flow.Launcher.Plugin.Explorer.Main.Context = new PluginInitContext { API = api.Object };
+
+            try
+            {
+                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ClearRecycledPanel();
+                var settings = new Settings();
+                var first = Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.Acquire(settings, @"C:\Docs\first.txt", ResultType.File);
+                first.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
+
+                var second = Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.Acquire(settings, @"C:\Docs\second.pdf", ResultType.File);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(second, Is.SameAs(first));
+                    Assert.That(second.FilePath, Is.EqualTo(@"C:\Docs\second.pdf"));
+                    Assert.That(second.FileName, Is.EqualTo("second.pdf"));
+                });
+            }
+            finally
+            {
+                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ClearRecycledPanel();
+                Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
             }
         }
     }

@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Plugin.SharedCommands;
 using Flow.Launcher.Plugin.Shell.Views;
@@ -14,9 +15,11 @@ using Keys = System.Windows.Forms.Keys;
 
 namespace Flow.Launcher.Plugin.Shell
 {
-    public class Main : IPlugin, ISettingProvider, IPluginI18n, IContextMenu, IDisposable
+    public class Main : IAsyncPlugin, ISettingProvider, IPluginI18n, IContextMenu, IDisposable
     {
         private static readonly string ClassName = nameof(Main);
+        private static readonly TimeSpan FilesystemAutocompleteTimeout = TimeSpan.FromMilliseconds(250);
+        private const int MaxAutocompleteResults = 200;
 
         internal static PluginInitContext Context { get; private set; }
 
@@ -26,6 +29,59 @@ namespace Flow.Launcher.Plugin.Shell
         private readonly KeyboardSimulator _keyboardSimulator = new(new InputSimulator());
 
         private Settings _settings;
+
+        public Task InitAsync(PluginInitContext context)
+        {
+            Init(context);
+            return Task.CompletedTask;
+        }
+
+        public async Task<List<Result>> QueryAsync(Query query, CancellationToken token)
+        {
+            var results = new List<Result>();
+            var cmd = query.Search;
+            if (string.IsNullOrEmpty(cmd))
+            {
+                return ResultsFromHistory();
+            }
+
+            var queryCmd = GetCurrentCmd(cmd);
+            results.Add(queryCmd);
+            var history = GetHistoryCmds(cmd, queryCmd);
+            results.AddRange(history);
+
+            if (IsIncompleteUncPrefix(cmd))
+            {
+                return results;
+            }
+
+            var seen = new HashSet<string>(results.Select(r => r.Title), StringComparer.OrdinalIgnoreCase);
+
+            try
+            {
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
+                timeoutCts.CancelAfter(FilesystemAutocompleteTimeout);
+                var lookupToken = timeoutCts.Token;
+
+                var autocomplete = await Task.Run(() => CollectFilesystemAutocomplete(cmd, seen, lookupToken), lookupToken)
+                    .ConfigureAwait(false);
+
+                foreach (var entry in autocomplete)
+                {
+                    results.Add(CreateCommandResult(entry));
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // Keep immediate command & history results when cancelled or slow drive/UNC times out.
+            }
+            catch (Exception e)
+            {
+                Context?.API?.LogException(ClassName, $"Exception when query for <{query}>", e);
+            }
+
+            return results;
+        }
 
         public List<Result> Query(Query query)
         {
@@ -42,63 +98,120 @@ namespace Flow.Launcher.Plugin.Shell
                 var history = GetHistoryCmds(cmd, queryCmd);
                 results.AddRange(history);
 
+                if (IsIncompleteUncPrefix(cmd))
+                {
+                    return results;
+                }
+
                 try
                 {
-                    string basedir = null;
-                    string dir = null;
-                    string excmd = Environment.ExpandEnvironmentVariables(cmd);
-                    if (Directory.Exists(excmd) && (cmd.EndsWith('/') || cmd.EndsWith('\\')))
+                    var seen = new HashSet<string>(results.Select(r => r.Title), StringComparer.OrdinalIgnoreCase);
+                    var autocomplete = CollectFilesystemAutocomplete(cmd, seen, CancellationToken.None);
+                    foreach (var entry in autocomplete)
                     {
-                        basedir = excmd;
-                        dir = cmd;
-                    }
-                    else if (Directory.Exists(Path.GetDirectoryName(excmd) ?? string.Empty))
-                    {
-                        basedir = Path.GetDirectoryName(excmd);
-                        var dirName = Path.GetDirectoryName(cmd);
-                        dir = string.IsNullOrEmpty(dirName)
-                            ? string.Empty
-                            : (dirName.EndsWith('/') || dirName.EndsWith('\\'))
-                                ? dirName
-                                : cmd[..(dirName.Length + 1)];
-                    }
-
-                    if (basedir != null)
-                    {
-                        var autocomplete =
-                            Directory.GetFileSystemEntries(basedir)
-                                .Select(o => dir + Path.GetFileName(o))
-                                .Where(o => o.StartsWith(cmd, StringComparison.OrdinalIgnoreCase) &&
-                                            !results.Any(p => o.Equals(p.Title, StringComparison.OrdinalIgnoreCase))).ToList();
-
-                        autocomplete.Sort();
-
-                        results.AddRange(autocomplete.ConvertAll(m => new Result
-                        {
-                            Title = m,
-                            IcoPath = Image,
-                            RecordKey = m,
-                            HistoryAction = CreateHistoryAction(),
-                            Action = c =>
-                            {
-                                var runAsAdministrator =
-                                    c.SpecialKeyState.CtrlPressed &&
-                                    c.SpecialKeyState.ShiftPressed &&
-                                    !c.SpecialKeyState.AltPressed &&
-                                    !c.SpecialKeyState.WinPressed;
-
-                                return Execute(Process.Start, PrepareProcessStartInfo(m, runAsAdministrator));
-                            },
-                            CopyText = m
-                        }));
+                        results.Add(CreateCommandResult(entry));
                     }
                 }
                 catch (Exception e)
                 {
-                    Context.API.LogException(ClassName, $"Exception when query for <{query}>", e);
+                    Context?.API?.LogException(ClassName, $"Exception when query for <{query}>", e);
                 }
                 return results;
             }
+        }
+
+        internal static bool IsIncompleteUncPrefix(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return false;
+
+            if (path == "\\" || path == "\\\\")
+                return true;
+
+            if (path.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                // "\\server" or "\\server\" without a share name stalls SMB discovery.
+                var remainder = path.AsSpan(2).TrimEnd(['\\', '/']);
+                return remainder.IsEmpty || remainder.IndexOfAny(['\\', '/']) < 0;
+            }
+
+            return false;
+        }
+
+        private Result CreateCommandResult(string command) => new()
+        {
+            Title = command,
+            IcoPath = Image,
+            RecordKey = command,
+            HistoryAction = CreateHistoryAction(),
+            Action = c =>
+            {
+                var runAsAdministrator =
+                    c.SpecialKeyState.CtrlPressed &&
+                    c.SpecialKeyState.ShiftPressed &&
+                    !c.SpecialKeyState.AltPressed &&
+                    !c.SpecialKeyState.WinPressed;
+
+                return Execute(Process.Start, PrepareProcessStartInfo(command, runAsAdministrator));
+            },
+            CopyText = command
+        };
+
+        private static List<string> CollectFilesystemAutocomplete(
+            string cmd,
+            HashSet<string> seen,
+            CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+
+            string basedir = null;
+            string dir = null;
+            string excmd = Environment.ExpandEnvironmentVariables(cmd);
+            if (IsIncompleteUncPrefix(excmd))
+            {
+                return [];
+            }
+
+            if (Directory.Exists(excmd) && (cmd.EndsWith('/') || cmd.EndsWith('\\')))
+            {
+                basedir = excmd;
+                dir = cmd;
+            }
+            else
+            {
+                var parent = Path.GetDirectoryName(excmd);
+                if (!string.IsNullOrEmpty(parent) && !IsIncompleteUncPrefix(parent) && Directory.Exists(parent))
+                {
+                    basedir = parent;
+                    var dirName = Path.GetDirectoryName(cmd);
+                    dir = string.IsNullOrEmpty(dirName)
+                        ? string.Empty
+                        : (dirName.EndsWith('/') || dirName.EndsWith('\\'))
+                            ? dirName
+                            : cmd[..(dirName.Length + 1)];
+                }
+            }
+
+            if (basedir == null)
+            {
+                return [];
+            }
+
+            var matches = new List<string>();
+            foreach (var entry in Directory.EnumerateFileSystemEntries(basedir))
+            {
+                token.ThrowIfCancellationRequested();
+                var candidate = dir + Path.GetFileName(entry);
+                if (candidate.StartsWith(cmd, StringComparison.OrdinalIgnoreCase) && seen.Add(candidate))
+                {
+                    matches.Add(candidate);
+                    if (matches.Count >= MaxAutocompleteResults)
+                        break;
+                }
+            }
+
+            matches.Sort(StringComparer.OrdinalIgnoreCase);
+            return matches;
         }
 
         private List<Result> GetHistoryCmds(string cmd, Result result)

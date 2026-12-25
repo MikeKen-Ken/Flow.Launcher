@@ -14,15 +14,14 @@ namespace Flow.Launcher
 
         public void UpdatePosition()
         {
-            // Initialize call twice to workaround multi-display alignment issue- https://github.com/Flow-Launcher/Flow.Launcher/issues/2910
             if (_viewModel.IsDialogJumpWindowUnderDialog())
             {
+                // Keep double-call workaround for dialog jump multi-display alignment (#2910).
                 InitializeDialogJumpPosition();
                 InitializeDialogJumpPosition();
             }
             else
             {
-                InitializePosition();
                 InitializePosition();
             }
         }
@@ -38,9 +37,23 @@ namespace Flow.Launcher
 
         private void InitializePosition()
         {
-            // Initialize call twice to workaround multi-display alignment issue- https://github.com/Flow-Launcher/Flow.Launcher/issues/2910
+            if (_settings.SearchWindowScreen == SearchWindowScreens.RememberLastLaunchLocation)
+            {
+                // Run once so resolution/DPI adjustments are never overwritten by a second pass.
+                InitializePositionInner();
+                return;
+            }
+
+            GetDpi(out var dpiXBefore, out var dpiYBefore);
             InitializePositionInner();
-            InitializePositionInner();
+            GetDpi(out var dpiXAfter, out var dpiYAfter);
+
+            // Re-run only when moving across monitors actually changed DPI (#2910).
+            if (Math.Abs(dpiXAfter - dpiXBefore) > 0.01 || Math.Abs(dpiYAfter - dpiYBefore) > 0.01)
+            {
+                InitializePositionInner();
+            }
+
             return;
 
             void InitializePositionInner()

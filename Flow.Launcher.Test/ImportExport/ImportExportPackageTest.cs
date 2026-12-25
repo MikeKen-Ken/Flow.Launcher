@@ -206,6 +206,61 @@ namespace Flow.Launcher.Test.ImportExport
             }
         }
 
+        [Test]
+        public void ExtractToDirectory_RejectsZipSlipTraversalEntry()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "FlowLauncherZipSlip-" + System.Guid.NewGuid().ToString("N"));
+            var dest = Path.Combine(root, "extract");
+            var zipPath = Path.Combine(root, "evil.zip");
+            Directory.CreateDirectory(root);
+
+            try
+            {
+                using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+                {
+                    var entry = archive.CreateEntry("../escaped.txt");
+                    using var writer = new StreamWriter(entry.Open());
+                    writer.Write("owned");
+                }
+
+                Assert.Throws<InvalidDataException>(() => ImportExportPackage.ExtractToDirectory(zipPath, dest));
+                Assert.That(File.Exists(Path.Combine(root, "escaped.txt")), Is.False);
+            }
+            finally
+            {
+                Cleanup(root);
+            }
+        }
+
+        [Test]
+        public void ReplaceDirectory_WhenStagingCopyFails_LeavesOriginalUntouchedWithNoBackupArtifact()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "FlowLauncherAtomicReplace-" + System.Guid.NewGuid().ToString("N"));
+            var source = Path.Combine(root, "src");
+            var dest = Path.Combine(root, "plugins");
+            Directory.CreateDirectory(source);
+            Directory.CreateDirectory(dest);
+
+            var lockedSource = Path.Combine(source, "bad.dll");
+            var liveFile = Path.Combine(dest, "live.dll");
+            File.WriteAllText(lockedSource, "new");
+            File.WriteAllText(liveFile, "keep-live");
+
+            try
+            {
+                using var handle = new FileStream(lockedSource, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                Assert.Throws<IOException>(() => ImportExportFileCopy.ReplaceDirectory(source, dest));
+
+                Assert.That(File.ReadAllText(liveFile), Is.EqualTo("keep-live"));
+                Assert.That(Directory.GetDirectories(root, "plugins.bak_*"), Is.Empty);
+                Assert.That(Directory.GetDirectories(root, "plugins.new_*"), Is.Empty);
+            }
+            finally
+            {
+                Cleanup(root);
+            }
+        }
+
         private static void SeedSampleData(ImportExportPaths paths, string theme)
         {
             Directory.CreateDirectory(paths.SettingsDirectory);

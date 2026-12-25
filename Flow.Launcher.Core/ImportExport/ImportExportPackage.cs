@@ -9,6 +9,10 @@ namespace Flow.Launcher.Core.ImportExport;
 
 public static class ImportExportPackage
 {
+    internal const int MaxExtractedEntryCount = 20_000;
+    internal const long MaxExtractedTotalBytes = 512L * 1024 * 1024;
+    private const int ExtractBufferSize = 64 * 1024;
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true
@@ -128,7 +132,65 @@ public static class ImportExportPackage
         }
 
         Directory.CreateDirectory(destinationDirectory);
-        ZipFile.ExtractToDirectory(zipPath, destinationDirectory);
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory))
+            + Path.DirectorySeparatorChar;
+
+        using (var archive = ZipFile.OpenRead(zipPath))
+        {
+            if (archive.Entries.Count > MaxExtractedEntryCount)
+                throw new InvalidDataException($"Archive contains too many entries ({archive.Entries.Count} > {MaxExtractedEntryCount}).");
+
+            long totalExtractedBytes = 0;
+            var buffer = new byte[ExtractBufferSize];
+
+            foreach (var entry in archive.Entries)
+            {
+                var normalizedEntryName = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+                if (Path.IsPathRooted(normalizedEntryName))
+                    throw new InvalidDataException($"Unsafe rooted archive entry path: '{entry.FullName}'.");
+
+                var targetPath = Path.GetFullPath(Path.Combine(fullRoot, normalizedEntryName));
+                if (!targetPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(targetPath + Path.DirectorySeparatorChar, fullRoot, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException($"Unsafe archive entry path escapes destination: '{entry.FullName}'.");
+                }
+
+                if (string.IsNullOrEmpty(entry.Name))
+                {
+                    Directory.CreateDirectory(targetPath);
+                    continue;
+                }
+
+                var parentDir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(parentDir))
+                {
+                    Directory.CreateDirectory(parentDir);
+                }
+
+                using var input = entry.Open();
+                using var output = new FileStream(
+                    targetPath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.SequentialScan
+                    });
+
+                int read;
+                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    totalExtractedBytes += read;
+                    if (totalExtractedBytes > MaxExtractedTotalBytes)
+                        throw new InvalidDataException($"Archive exceeds maximum allowed extracted size ({MaxExtractedTotalBytes} bytes).");
+
+                    output.Write(buffer, 0, read);
+                }
+            }
+        }
+
         return ReadManifestFromDirectory(destinationDirectory);
     }
 

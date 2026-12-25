@@ -115,27 +115,48 @@ internal static class ImportExportFileCopy
         token.ThrowIfCancellationRequested();
 
         var normalizedDestination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        var staged = $"{normalizedDestination}.new_{Guid.NewGuid():N}";
         string backup = null;
-
-        if (Directory.Exists(normalizedDestination))
-        {
-            backup = $"{normalizedDestination}.bak_{Guid.NewGuid():N}";
-            Directory.Move(normalizedDestination, backup);
-        }
+        var destinationMoved = false;
 
         try
         {
-            CopyDirectory(source, normalizedDestination, overwrite: true, token);
+            // Stage the full copy first so failures/cancellations never touch the live destination.
+            CopyDirectory(source, staged, overwrite: true, token);
+            token.ThrowIfCancellationRequested();
+
+            if (Directory.Exists(normalizedDestination))
+            {
+                backup = $"{normalizedDestination}.bak_{Guid.NewGuid():N}";
+                Directory.Move(normalizedDestination, backup);
+                destinationMoved = true;
+            }
+
+            Directory.Move(staged, normalizedDestination);
+            staged = null;
         }
         catch
         {
-            TryDeleteDirectory(normalizedDestination);
-            if (backup != null && Directory.Exists(backup) && !Directory.Exists(normalizedDestination))
+            if (destinationMoved && backup != null && Directory.Exists(backup) && !Directory.Exists(normalizedDestination))
             {
-                Directory.Move(backup, normalizedDestination);
+                try
+                {
+                    Directory.Move(backup, normalizedDestination);
+                }
+                catch (Exception restoreEx)
+                {
+                    Log.Error(ClassName, $"Failed to restore backup directory '{backup}' to '{normalizedDestination}': {restoreEx.Message}");
+                }
             }
 
             throw;
+        }
+        finally
+        {
+            if (staged != null)
+            {
+                TryDeleteDirectory(staged);
+            }
         }
 
         if (backup != null)

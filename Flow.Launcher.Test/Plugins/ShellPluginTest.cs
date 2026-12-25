@@ -2,6 +2,8 @@ using System;
 using System.Diagnostics;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using Flow.Launcher.Plugin;
 using Flow.Launcher.Plugin.Shell;
 using Moq;
@@ -191,6 +193,45 @@ namespace Flow.Launcher.Test.Plugins
 
             Assert.That(info.FileName, Is.EqualTo("pwsh.exe"));
             Assert.That(info.ArgumentList, Does.Contain("-Command"));
+        }
+
+        [TestCase(@"\", true)]
+        [TestCase(@"\\", true)]
+        [TestCase(@"\\server", true)]
+        [TestCase(@"\\server\", true)]
+        [TestCase(@"\\server\share", false)]
+        [TestCase(@"\\server\share\dir\", false)]
+        [TestCase(@"C:\Windows", false)]
+        public void IsIncompleteUncPrefix_BlocksOnlyIncompleteNetworkPrefixes(string path, bool expected)
+        {
+            Assert.That(Main.IsIncompleteUncPrefix(path), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task QueryAsync_WithIncompleteUncOrCanceledToken_ReturnsCurrentCommandWithoutBlockingAsync()
+        {
+            var api = new Mock<IPublicAPI>();
+            api.Setup(a => a.LoadSettingJsonStorage<Flow.Launcher.Plugin.Shell.Settings>())
+                .Returns(new Flow.Launcher.Plugin.Shell.Settings());
+            api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+
+            var plugin = new Main();
+            await plugin.InitAsync(new PluginInitContext { API = api.Object });
+
+            var uncResults = await plugin.QueryAsync(new Query { Search = @"\\nonexistent-host" }, CancellationToken.None);
+            Assert.That(uncResults.Select(r => r.Title), Does.Contain(@"\\nonexistent-host"));
+
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var canceledResults = await plugin.QueryAsync(new Query { Search = @"C:\Windows\" }, cts.Token);
+            Assert.That(canceledResults.Select(r => r.Title), Does.Contain(@"C:\Windows\"));
+        }
+
+        [Test]
+        public void DefaultShellSettings_DoNotElevateCommandsByDefault()
+        {
+            var settings = new Flow.Launcher.Plugin.Shell.Settings();
+            Assert.That(settings.RunAsAdministrator, Is.False);
         }
 
         [TestCase(false)]

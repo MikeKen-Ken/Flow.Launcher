@@ -32,12 +32,23 @@ namespace Flow.Launcher.Core
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
                 return false;
 
+            if (!uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return false;
+
             if (!uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase))
                 return false;
 
             var path = uri.AbsolutePath;
             return path.Contains("/releases/download/", StringComparison.OrdinalIgnoreCase)
                 || path.Contains("/releases/latest/download/", StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal static bool IsReleaseManifestUrl(string url)
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+                return false;
+
+            return uri.AbsolutePath.EndsWith("/RELEASES", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

@@ -140,40 +140,41 @@ namespace Flow.Launcher
                 return;
             }
 
-            try
-            {
-                ImportExportPendingApply.ApplyIfNeeded();
-            }
-            catch (Exception e)
-            {
-                Log.Error(nameof(App), $"Failed to apply pending import package: {e.Message}");
-            }
-
-            // Initialize settings so that we can get language code
-            try
-            {
-                var storage = new FlowLauncherJsonStorage<Settings>();
-                _settings = storage.Load();
-                _settings.SetStorage(storage);
-            }
-            catch (Exception e)
-            {
-                ShowErrorMsgBoxAndFailFast("Cannot load setting storage, please check local data directory", e);
-                return;
-            }
-
-            // Initialize system language before changing culture info
-            Internationalization.InitSystemLanguageCode();
-
-            // Change culture info before application creation to localize WinForm windows
-            if (_settings.Language != Constant.SystemLanguageCode)
-            {
-                Internationalization.ChangeCultureInfo(_settings.Language);
-            }
-
-            // Start the application as a single instance
+            // Start the application as a single instance BEFORE applying pending imports
+            // or loading settings, so a second launch can never tear live files from a running instance.
             if (SingleInstance<App>.InitializeAsFirstInstance())
             {
+                try
+                {
+                    ImportExportPendingApply.ApplyIfNeeded();
+                }
+                catch (Exception e)
+                {
+                    Log.Error(nameof(App), $"Failed to apply pending import package: {e.Message}");
+                }
+
+                // Initialize settings so that we can get language code
+                try
+                {
+                    var storage = new FlowLauncherJsonStorage<Settings>();
+                    _settings = storage.Load();
+                    _settings.SetStorage(storage);
+                }
+                catch (Exception e)
+                {
+                    ShowErrorMsgBoxAndFailFast("Cannot load setting storage, please check local data directory", e);
+                    return;
+                }
+
+                // Initialize system language before changing culture info
+                Internationalization.InitSystemLanguageCode();
+
+                // Change culture info before application creation to localize WinForm windows
+                if (_settings.Language != Constant.SystemLanguageCode)
+                {
+                    Internationalization.ChangeCultureInfo(_settings.Language);
+                }
+
                 using var application = new App();
                 application.InitializeComponent();
                 application.Run();
@@ -241,9 +242,6 @@ namespace Flow.Launcher
 
                 Http.Proxy = _settings.Proxy;
 
-                // Initialize plugin manifest before initializing plugins so that they can use the manifest instantly
-                await API.UpdatePluginManifestAsync();
-
                 await imageLoaderTask;
 
                 _mainWindow = new MainWindow();
@@ -276,6 +274,25 @@ namespace Flow.Launcher
 
                 API.SaveAppAllSettings();
                 API.LogInfo(ClassName, "End Flow Launcher startup ------------------------------------------------------");
+
+                // Warm up plugin manifest in background so startup/first frame never waits on network I/O.
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await API.UpdatePluginManifestAsync(token: _backgroundUpdatesCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                    catch (Exception ex)
+                    {
+                        API.LogException(ClassName, "Background plugin manifest update failed", ex);
+                    }
+                });
 
                 _ = API.StopwatchLogInfoAsync(ClassName, "Startup cost", async () =>
                 {

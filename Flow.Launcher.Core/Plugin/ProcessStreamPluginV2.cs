@@ -105,8 +105,13 @@ namespace Flow.Launcher.Core.Plugin
                 if (!process.HasExited)
                 {
                     process.Kill(true);
-                    await process.WaitForExitAsync();
+                    using var timeoutCts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(3));
+                    await process.WaitForExitAsync(timeoutCts.Token);
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                // Avoid hanging Flow.Launcher shutdown/reload if a wedged plugin process does not exit promptly.
             }
             catch (InvalidOperationException)
             {

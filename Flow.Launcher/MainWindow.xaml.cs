@@ -62,6 +62,7 @@ namespace Flow.Launcher
 
         // Window Event: Key Event
         private bool _isArrowKeyPressed = false;
+        private bool _isImeComposing = false;
 
         // Modal dialogs such as the search-in-folder picker deactivate this window.
         // Hide-on-lost-focus must wait until those dialogs close, or the picker collapses with the owner.
@@ -102,6 +103,11 @@ namespace Flow.Launcher
 
             InitializeComponent();
             UpdatePosition();
+
+            TextCompositionManager.AddPreviewTextInputStartHandler(QueryTextBox, QueryTextBox_PreviewTextInputStart);
+            TextCompositionManager.AddPreviewTextInputUpdateHandler(QueryTextBox, QueryTextBox_PreviewTextInputUpdate);
+            TextCompositionManager.AddPreviewTextInputHandler(QueryTextBox, QueryTextBox_PreviewTextInput);
+            QueryTextBox.LostKeyboardFocus += QueryTextBox_LostKeyboardFocus;
 
             SyncSoundEffectsState();
             RegisterSoundEffectsEvent();
@@ -511,6 +517,8 @@ namespace Flow.Launcher
 
         private async void OnDeactivated(object sender, EventArgs e)
         {
+            _isImeComposing = false;
+
             if (_viewModel.IsDialogJumpWindowUnderDialog() || _hideOnLostFocusSuspension > 0)
             {
                 return;
@@ -534,7 +542,8 @@ namespace Flow.Launcher
                     await Task.Delay(100);
                 }
 
-                if (_hideOnLostFocusSuspension > 0)
+                // Skip hide if the user re-activated the launcher or focused back inside during the delay.
+                if (_hideOnLostFocusSuspension > 0 || IsActive || IsKeyboardFocusWithin)
                 {
                     return;
                 }
@@ -548,6 +557,12 @@ namespace Flow.Launcher
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            // Never hijack keystrokes while an IME candidate list or composition is active.
+            if (e.Key == Key.ImeProcessed || _isImeComposing)
+            {
+                return;
+            }
+
             // When a code-block in the markdown preview is focused
             // Let it capture input of text navigation keys (arrows, page, home/end) instead
             // Non-navigation keys pass through normally.
@@ -557,6 +572,7 @@ namespace Flow.Launcher
                 return;
             }
 
+            var inQueryTextBox = IsInQueryTextBox(e.OriginalSource as DependencyObject);
             var specialKeyState = GlobalHotkey.CheckModifiers();
             switch (e.Key)
             {
@@ -579,8 +595,10 @@ namespace Flow.Launcher
                     e.Handled = true;
                     break;
                 case Key.Right:
-                    // Bound only on the query list. The history page leaves Right unbound.
-                    if (_viewModel.QueryResultsSelected()
+                    // Bound only on the query list while focus is in the query box.
+                    // The history page and filter bar chips keep Right for themselves.
+                    if (inQueryTextBox
+                        && _viewModel.QueryResultsSelected()
                         && QueryTextBox.CaretIndex == QueryTextBox.Text.Length)
                     {
                         if (!_viewModel.RestoreSelectedHistorySearch())
@@ -589,7 +607,7 @@ namespace Flow.Launcher
                     }
                     break;
                 case Key.Left:
-                    if (!_viewModel.QueryResultsSelected() && QueryTextBox.CaretIndex == 0)
+                    if (inQueryTextBox && !_viewModel.QueryResultsSelected() && QueryTextBox.CaretIndex == 0)
                     {
                         _viewModel.EscCommand.Execute(null);
                         e.Handled = true;
@@ -602,7 +620,7 @@ namespace Flow.Launcher
                         && !specialKeyState.ShiftPressed
                         && !specialKeyState.WinPressed
                         && !PreviewMarkdownScrollViewer.IsCodeBlockFocused(e.OriginalSource)
-                        && IsInQueryTextBox(e.OriginalSource as DependencyObject))
+                        && inQueryTextBox)
                     {
                         QueryTextBox.SelectAll();
                         e.Handled = true;
@@ -772,8 +790,41 @@ namespace Flow.Launcher
 
         #region Search Delay
 
+        internal static bool ShouldDeferQueryForIme(bool isImeComposing) => isImeComposing;
+
+        private void QueryTextBox_PreviewTextInputStart(object sender, TextCompositionEventArgs e)
+        {
+            _isImeComposing = !string.IsNullOrEmpty(e.TextComposition?.CompositionText);
+        }
+
+        private void QueryTextBox_PreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
+        {
+            _isImeComposing = !string.IsNullOrEmpty(e.TextComposition?.CompositionText);
+        }
+
+        private void QueryTextBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
+        {
+            var wasComposing = _isImeComposing;
+            _isImeComposing = false;
+            if (wasComposing && QueryTextBox.Text != _viewModel.QueryText)
+            {
+                _viewModel.QueryText = QueryTextBox.Text;
+                _viewModel.Query(_settings.SearchQueryResultsWithDelay);
+            }
+        }
+
+        private void QueryTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+        {
+            _isImeComposing = false;
+        }
+
         private void QueryTextBox_TextChanged1(object sender, TextChangedEventArgs e)
         {
+            if (ShouldDeferQueryForIme(_isImeComposing))
+            {
+                return;
+            }
+
             var textBox = (TextBox)sender;
             _viewModel.QueryText = textBox.Text;
             _viewModel.Query(_settings.SearchQueryResultsWithDelay);
@@ -837,6 +888,10 @@ namespace Flow.Launcher
                     _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
                     _settings.PropertyChanged -= Settings_PropertyChanged;
                     QueryTextBox.TextChanged -= QueryTextBox_ClockPanelTextChanged;
+                    QueryTextBox.LostKeyboardFocus -= QueryTextBox_LostKeyboardFocus;
+                    TextCompositionManager.RemovePreviewTextInputStartHandler(QueryTextBox, QueryTextBox_PreviewTextInputStart);
+                    TextCompositionManager.RemovePreviewTextInputUpdateHandler(QueryTextBox, QueryTextBox_PreviewTextInputUpdate);
+                    TextCompositionManager.RemovePreviewTextInputHandler(QueryTextBox, QueryTextBox_PreviewTextInput);
                     if (_resultListBoxVisibilityDescriptor != null && _resultListBoxVisibilityChangedHandler != null)
                     {
                         _resultListBoxVisibilityDescriptor.RemoveValueChanged(ResultContextMenu, _resultListBoxVisibilityChangedHandler);

@@ -33,9 +33,9 @@ namespace Flow.Launcher.Infrastructure.Storage
         public const string DirectoryName = Constant.Settings;
         public const string FileSuffix = ".json";
 
-        private readonly SemaphoreSlim _saveLock = new(1, 1);
-
         protected string FilePath { get; init; } = null!;
+
+        private SemaphoreSlim GetFileLock() => StorageFileIo.GetFileLock(FilePath);
 
         private string TempFilePath => $"{FilePath}.tmp";
 
@@ -65,12 +65,21 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public void Delete()
         {
-            foreach (var path in new[] { FilePath, BackupFilePath, TempFilePath })
+            var fileLock = GetFileLock();
+            fileLock.Wait();
+            try
             {
-                if (File.Exists(path))
+                foreach (var path in new[] { FilePath, BackupFilePath, TempFilePath })
                 {
-                    File.Delete(path);
+                    if (File.Exists(path))
+                    {
+                        StorageFileIo.ExecuteWithRetry(() => File.Delete(path));
+                    }
                 }
+            }
+            finally
+            {
+                fileLock.Release();
             }
         }
 
@@ -79,44 +88,63 @@ namespace Flow.Launcher.Infrastructure.Storage
             if (Data != null)
                 return Data;
 
-            string? serialized = null;
-
-            if (File.Exists(FilePath))
+            var fileLock = GetFileLock();
+            await fileLock.WaitAsync().ConfigureAwait(false);
+            try
             {
-                try
-                {
-                    serialized = await File.ReadAllTextAsync(FilePath);
-                }
-                catch (IOException e)
-                {
-                    Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
-                }
-            }
+                if (Data != null)
+                    return Data;
 
-            if (!string.IsNullOrEmpty(serialized))
-            {
-                try
-                {
-                    Data = JsonSerializer.Deserialize<T>(serialized) ?? await LoadBackupOrDefaultAsync();
-                }
-                catch (JsonException)
-                {
-                    Data = await LoadBackupOrDefaultAsync();
-                }
-            }
-            else
-            {
-                Data = await LoadBackupOrDefaultAsync();
-            }
+                string? serialized = null;
+                var readFailed = false;
 
-            return Data.NonNull();
+                if (File.Exists(FilePath))
+                {
+                    try
+                    {
+                        serialized = await StorageFileIo.ExecuteWithRetryAsync(
+                            () => StorageFileIo.ReadAllTextSharedAsync(FilePath)).ConfigureAwait(false);
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        serialized = null;
+                    }
+                    catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        readFailed = true;
+                        Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(serialized))
+                {
+                    try
+                    {
+                        Data = JsonSerializer.Deserialize<T>(serialized) ?? await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
+                    }
+                    catch (JsonException)
+                    {
+                        Data = await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    Data = await LoadBackupOrDefaultAsync(backupOrigin: !readFailed).ConfigureAwait(false);
+                }
+
+                return Data.NonNull();
+            }
+            finally
+            {
+                fileLock.Release();
+            }
         }
 
-        private async ValueTask<T> LoadBackupOrDefaultAsync()
+        private async ValueTask<T> LoadBackupOrDefaultAsync(bool backupOrigin)
         {
-            var backup = await TryLoadBackupAsync();
+            var backup = await TryLoadBackupAsync().ConfigureAwait(false);
 
-            return backup ?? LoadDefault();
+            return backup ?? LoadDefault(backupOrigin);
         }
 
         private async ValueTask<T?> TryLoadBackupAsync()
@@ -128,10 +156,15 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             try
             {
-                await using var source = File.OpenRead(BackupFilePath);
-                data = await JsonSerializer.DeserializeAsync<T>(source) ?? default;
+                var serialized = await StorageFileIo.ExecuteWithRetryAsync(
+                    () => StorageFileIo.ReadAllTextSharedAsync(BackupFilePath)).ConfigureAwait(false);
+                data = JsonSerializer.Deserialize<T>(serialized);
             }
-            catch (System.Exception e) when (e is JsonException or IOException)
+            catch (FileNotFoundException)
+            {
+                return default;
+            }
+            catch (System.Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
             {
                 return default;
             }
@@ -144,12 +177,24 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         private void RestoreBackup()
         {
+            var tempFilePath = CreateTempFilePath();
             try
             {
-                if (File.Exists(FilePath))
-                    File.Replace(BackupFilePath, FilePath, null);
-                else
-                    File.Move(BackupFilePath, FilePath);
+                // Stage backup into a temp file first so an interrupted restore cannot destroy both files.
+                StorageFileIo.ExecuteWithRetry(() => File.Copy(BackupFilePath, tempFilePath, overwrite: true));
+                StorageFileIo.ExecuteWithRetry(() => File.Move(tempFilePath, FilePath, overwrite: true));
+
+                try
+                {
+                    if (File.Exists(BackupFilePath))
+                    {
+                        StorageFileIo.ExecuteWithRetry(() => File.Delete(BackupFilePath), maxAttempts: 3);
+                    }
+                }
+                catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn(ClassName, $"Restored {FilePath} from {BackupFilePath} but failed to remove backup: {e.Message}");
+                }
 
                 Log.Info(ClassName, $"Failed to load settings.json, {BackupFilePath} restored successfully");
             }
@@ -159,48 +204,74 @@ namespace Flow.Launcher.Infrastructure.Storage
                 // Log.Exception rethrows in DEBUG builds, which would abort loading here.
                 Log.Warn(ClassName, $"Loaded {BackupFilePath} but failed to restore it to {FilePath}: {e.Message}");
             }
+            finally
+            {
+                CleanupTempFile(tempFilePath);
+            }
         }
 
         public T Load()
         {
-            string? serialized = null;
-
-            if (File.Exists(FilePath))
+            var fileLock = GetFileLock();
+            fileLock.Wait();
+            try
             {
-                try
-                {
-                    serialized = File.ReadAllText(FilePath);
-                }
-                catch (IOException e)
-                {
-                    Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
-                }
-            }
+                string? serialized = null;
+                var readFailed = false;
 
-            if (!string.IsNullOrEmpty(serialized))
-            {
-                try
+                if (File.Exists(FilePath))
                 {
-                    Data = JsonSerializer.Deserialize<T>(serialized) ?? TryLoadBackup() ?? LoadDefault();
+                    try
+                    {
+                        serialized = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllTextShared(FilePath));
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        serialized = null;
+                    }
+                    catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                    {
+                        readFailed = true;
+                        Log.Warn(ClassName, $"Failed to read {FilePath}: {e.Message}");
+                    }
                 }
-                catch (JsonException)
-                {
-                    Data = TryLoadBackup() ?? LoadDefault();
-                }
-            }
-            else
-            {
-                Data = TryLoadBackup() ?? LoadDefault();
-            }
 
-            return Data.NonNull();
+                if (!string.IsNullOrEmpty(serialized))
+                {
+                    try
+                    {
+                        Data = JsonSerializer.Deserialize<T>(serialized) ?? TryLoadBackup() ?? LoadDefault(backupOrigin: true);
+                    }
+                    catch (JsonException)
+                    {
+                        Data = TryLoadBackup() ?? LoadDefault(backupOrigin: true);
+                    }
+                }
+                else
+                {
+                    Data = TryLoadBackup() ?? LoadDefault(backupOrigin: !readFailed);
+                }
+
+                return Data.NonNull();
+            }
+            finally
+            {
+                fileLock.Release();
+            }
         }
 
-        private T LoadDefault()
+        private T LoadDefault(bool backupOrigin = true)
         {
-            if (File.Exists(FilePath))
+            if (backupOrigin && File.Exists(FilePath))
             {
-                BackupOriginFile();
+                try
+                {
+                    BackupOriginFile();
+                }
+                catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn(ClassName, $"Failed to backup corrupted file {FilePath}: {e.Message}");
+                }
             }
 
             return new T();
@@ -213,14 +284,19 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             try
             {
-                var data = JsonSerializer.Deserialize<T>(File.ReadAllText(BackupFilePath));
+                var serialized = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllTextShared(BackupFilePath));
+                var data = JsonSerializer.Deserialize<T>(serialized);
 
                 if (data != null)
                     RestoreBackup();
 
                 return data;
             }
-            catch (System.Exception e) when (e is JsonException or IOException)
+            catch (FileNotFoundException)
+            {
+                return default;
+            }
+            catch (System.Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
             {
                 return default;
             }
@@ -239,7 +315,8 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         public void Save()
         {
-            _saveLock.Wait();
+            var fileLock = GetFileLock();
+            fileLock.Wait();
             var tempFilePath = CreateTempFilePath();
             try
             {
@@ -248,20 +325,35 @@ namespace Flow.Launcher.Infrastructure.Storage
 
                 var serialized = JsonSerializer.Serialize(Data, JsonStorageDefaults.IndentedOptions);
 
-                File.WriteAllText(tempFilePath, serialized);
+                using (var tempOutput = new FileStream(
+                    tempFilePath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.Write,
+                        Share = FileShare.None,
+                        Options = FileOptions.SequentialScan
+                    }))
+                using (var writer = new StreamWriter(tempOutput))
+                {
+                    writer.Write(serialized);
+                    writer.Flush();
+                    tempOutput.Flush(flushToDisk: false);
+                }
 
                 AtomicWriteSetting(tempFilePath);
             }
             finally
             {
                 CleanupTempFile(tempFilePath);
-                _saveLock.Release();
+                fileLock.Release();
             }
         }
 
         public async Task SaveAsync()
         {
-            await _saveLock.WaitAsync();
+            var fileLock = GetFileLock();
+            await fileLock.WaitAsync().ConfigureAwait(false);
             var tempFilePath = CreateTempFilePath();
             try
             {
@@ -278,7 +370,8 @@ namespace Flow.Launcher.Infrastructure.Storage
                         Options = FileOptions.Asynchronous | FileOptions.SequentialScan
                     }))
                 {
-                    await JsonSerializer.SerializeAsync(tempOutput, Data, JsonStorageDefaults.IndentedOptions);
+                    await JsonSerializer.SerializeAsync(tempOutput, Data, JsonStorageDefaults.IndentedOptions).ConfigureAwait(false);
+                    await tempOutput.FlushAsync().ConfigureAwait(false);
                 }
 
                 AtomicWriteSetting(tempFilePath);
@@ -286,21 +379,30 @@ namespace Flow.Launcher.Infrastructure.Storage
             finally
             {
                 CleanupTempFile(tempFilePath);
-                _saveLock.Release();
+                fileLock.Release();
             }
         }
 
         private void AtomicWriteSetting(string tempFilePath)
         {
-            if (!File.Exists(FilePath))
+            StorageFileIo.ExecuteWithRetry(() =>
             {
-                File.Move(tempFilePath, FilePath, overwrite: true);
-            }
-            else
-            {
-                var finalFilePath = new FileInfo(FilePath).LinkTarget ?? FilePath;
-                File.Replace(tempFilePath, finalFilePath, BackupFilePath);
-            }
+                if (!File.Exists(FilePath))
+                {
+                    File.Move(tempFilePath, FilePath, overwrite: true);
+                    return;
+                }
+
+                try
+                {
+                    var finalFilePath = new FileInfo(FilePath).LinkTarget ?? FilePath;
+                    File.Replace(tempFilePath, finalFilePath, BackupFilePath);
+                }
+                catch (FileNotFoundException)
+                {
+                    File.Move(tempFilePath, FilePath, overwrite: true);
+                }
+            });
         }
 
         private static void CleanupTempFile(string tempFilePath)

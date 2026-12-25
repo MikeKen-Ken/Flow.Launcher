@@ -2,7 +2,7 @@
 
 namespace Flow.Launcher.Plugin.ProcessKiller
 {
-    internal sealed record ProcessSnapshot(int Id, string Name, string Path);
+    internal sealed record ProcessSnapshot(int Id, string Name, string Path, long? StartTimeUtcTicks = null);
 
     internal class ProcessResult(ProcessSnapshot process, int score, string title, MatchResult match, string tooltip)
     {

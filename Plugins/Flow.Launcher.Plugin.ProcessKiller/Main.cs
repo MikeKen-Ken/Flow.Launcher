@@ -91,7 +91,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             var processlist = new List<ProcessResult>();
             var processWindowTitle =
                 _settings.ShowWindowTitle || _settings.PutVisibleWindowProcessesTop ?
-                ProcessHelper.GetProcessesWithNonEmptyWindowTitle() :
+                processHelper.GetProcessesWithNonEmptyWindowTitleCached() :
                 [];
             if (string.IsNullOrWhiteSpace(searchTerm))
             {
@@ -232,19 +232,21 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             return sortedResults;
         }
 
-        private static bool KillProcesses(IEnumerable<ProcessSnapshot> targets)
+        private bool KillProcesses(IEnumerable<ProcessSnapshot> targets)
         {
             string firstError = null;
             var failedCount = 0;
 
             foreach (var target in targets)
             {
-                if (!ProcessHelper.TryKill(target.Id, target.Name, out var error))
+                if (!ProcessHelper.TryKill(target.Id, target.Name, target.StartTimeUtcTicks, out var error))
                 {
                     failedCount++;
                     firstError ??= $"{target.Name} ({target.Id}): {error}";
                 }
             }
+
+            processHelper.InvalidateCache();
 
             if (failedCount > 0)
             {

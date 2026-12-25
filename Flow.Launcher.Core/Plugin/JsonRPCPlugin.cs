@@ -165,6 +165,9 @@ namespace Flow.Launcher.Core.Plugin
             return startInfo;
         }
 
+        private const int SyncExecuteTimeoutMs = 30_000;
+        private const int StreamCleanupTimeoutMs = 2_000;
+
         protected string Execute(ProcessStartInfo startInfo)
         {
             try
@@ -174,10 +177,19 @@ namespace Flow.Launcher.Core.Plugin
 
                 using var standardOutput = process.StandardOutput;
                 using var standardError = process.StandardError;
+                var outputTask = standardOutput.ReadToEndAsync();
                 var errorTask = standardError.ReadToEndAsync();
-                var result = standardOutput.ReadToEnd();
-                var error = errorTask.GetAwaiter().GetResult();
-                process.WaitForExit();
+
+                if (!process.WaitForExit(SyncExecuteTimeoutMs))
+                {
+                    TryKillProcessTree(process);
+                    Context.API.LogError(ClassName,
+                        $"Timed out after {SyncExecuteTimeoutMs}ms waiting for plugin process <{startInfo.FileName}>.");
+                    return string.Empty;
+                }
+
+                var result = outputTask.Wait(StreamCleanupTimeoutMs) ? outputTask.GetAwaiter().GetResult() : string.Empty;
+                var error = errorTask.Wait(StreamCleanupTimeoutMs) ? errorTask.GetAwaiter().GetResult() : string.Empty;
 
                 if (string.IsNullOrEmpty(result))
                 {
@@ -207,6 +219,23 @@ namespace Flow.Launcher.Core.Plugin
             }
         }
 
+        private void TryKillProcessTree(Process process)
+        {
+            try
+            {
+                if (!process.HasExited)
+                    process.Kill(entireProcessTree: true);
+            }
+            catch (InvalidOperationException)
+            {
+                // Process already exited.
+            }
+            catch (Exception e)
+            {
+                Context.API.LogException(ClassName, "Exception when kill process", e);
+            }
+        }
+
         protected async Task<Stream> ExecuteAsync(ProcessStartInfo startInfo, CancellationToken token = default)
         {
             using var process = Process.Start(startInfo);
@@ -222,23 +251,12 @@ namespace Flow.Launcher.Core.Plugin
             var sourceCopyTask = process.StandardOutput.BaseStream.CopyToAsync(sourceBuffer, token);
             var errorCopyTask = process.StandardError.BaseStream.CopyToAsync(errorBuffer, token);
 
-            await using var registeredEvent = token.Register(() =>
-            {
-                try
-                {
-                    if (!process.HasExited)
-                        process.Kill();
-                }
-                catch (Exception e)
-                {
-                    Context.API.LogException(ClassName, "Exception when kill process", e);
-                }
-            });
+            await using var registeredEvent = token.Register(() => TryKillProcessTree(process));
 
             try
             {
-                // token expire won't instantly trigger the exception, 
-                // manually kill process at before
+                // token expire won't instantly trigger the exception,
+                // manually kill process tree first
                 await process.WaitForExitAsync(token);
                 await Task.WhenAll(sourceCopyTask, errorCopyTask);
             }
@@ -246,11 +264,13 @@ namespace Flow.Launcher.Core.Plugin
             {
                 try
                 {
-                    await Task.WhenAll(sourceCopyTask, errorCopyTask);
+                    // Guard against grandchild processes inheriting stdout/stderr pipe handles.
+                    await Task.WhenAll(sourceCopyTask, errorCopyTask)
+                        .WaitAsync(TimeSpan.FromMilliseconds(StreamCleanupTimeoutMs));
                 }
                 catch
                 {
-                    // Ignore cancellation/stream errors before disposing buffers
+                    // Ignore cancellation/timeout/stream errors before disposing buffers
                 }
 
                 await sourceBuffer.DisposeAsync();

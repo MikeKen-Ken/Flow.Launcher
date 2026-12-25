@@ -204,6 +204,33 @@ namespace Flow.Launcher.Test.ImportExport
             }
         }
 
+        [Test]
+        public void PendingApply_WhenOptionsJsonIsCorrupt_FallsBackAndAppliesPackage()
+        {
+            var source = CreateDataTree();
+            var destination = CreateDataTree();
+            try
+            {
+                SeedSettings(source, "{\"recovered\":true}");
+                var zipPath = Path.Combine(source.DataDirectory, "corrupt-opts.zip");
+                ImportExportPackage.CreateZip(zipPath, source, includeSettings: true, includePlugins: false);
+
+                ImportExportPendingApply.StageZip(zipPath, destination.DataDirectory, applySettings: true, applyPlugins: false);
+                File.WriteAllText(ImportExportPendingApply.GetPendingOptionsPath(destination.DataDirectory), "{broken");
+
+                var applied = ImportExportPendingApply.ApplyIfNeeded(destination.DataDirectory);
+
+                Assert.That(applied, Is.True);
+                Assert.That(File.ReadAllText(Path.Combine(destination.SettingsDirectory, "Settings.json")),
+                    Does.Contain("recovered"));
+            }
+            finally
+            {
+                Cleanup(source.DataDirectory);
+                Cleanup(destination.DataDirectory);
+            }
+        }
+
         private static void SeedSettings(ImportExportPaths paths, string json)
         {
             Directory.CreateDirectory(paths.SettingsDirectory);

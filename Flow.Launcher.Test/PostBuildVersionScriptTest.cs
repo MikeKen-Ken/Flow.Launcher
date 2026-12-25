@@ -43,7 +43,7 @@ public class PostBuildVersionScriptTest
         var startInfo = new ProcessStartInfo
         {
             FileName = GetPowerShellPath(),
-            Arguments = $"-NoProfile -File \"{scriptPath}\" -PrintPackageVersion",
+            Arguments = $"-NoProfile -ExecutionPolicy Bypass -File \"{scriptPath}\" -PrintPackageVersion",
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
