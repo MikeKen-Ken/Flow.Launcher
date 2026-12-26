@@ -28,9 +28,15 @@ namespace Flow.Launcher
             ProgressBoxEx progressBox = null;
             try
             {
-                if (!Application.Current.Dispatcher.CheckAccess())
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher == null)
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    throw new InvalidOperationException("Application dispatcher is unavailable.");
+                }
+
+                if (!dispatcher.CheckAccess())
+                {
+                    await dispatcher.InvokeAsync(() =>
                     {
                         progressBox = new ProgressBoxEx(cancelProgress)
                         {
@@ -54,22 +60,24 @@ namespace Flow.Launcher
             }
             catch (Exception e)
             {
-                App.API.LogError(ClassName, $"An error occurred: {e.Message}");
+                App.API?.LogError(ClassName, $"An error occurred: {e.Message}");
 
+                // Preserve existing PluginInstaller cancellation & retry contract (reportProgress == null).
                 await reportProgressAsync(null).ConfigureAwait(false);
             }
             finally
             {
-                if (!Application.Current.Dispatcher.CheckAccess())
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
                 {
-                    await Application.Current.Dispatcher.InvokeAsync(() =>
+                    if (!dispatcher.CheckAccess())
+                    {
+                        await dispatcher.InvokeAsync(() => progressBox?.Close());
+                    }
+                    else
                     {
                         progressBox?.Close();
-                    });
-                }
-                else
-                {
-                    progressBox?.Close();
+                    }
                 }
             }
         }

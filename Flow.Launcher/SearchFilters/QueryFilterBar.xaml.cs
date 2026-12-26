@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -309,13 +310,31 @@ public partial class QueryFilterBar : UserControl
 
         if (e.Key is Key.Left or Key.Right && e.OriginalSource is Button focusedButton)
         {
-            var direction = e.Key == Key.Right
-                ? FocusNavigationDirection.Next
-                : FocusNavigationDirection.Previous;
-            if (focusedButton.MoveFocus(new TraversalRequest(direction)))
+            var focusableButtons = new List<Button>();
+            CollectFocusableButtons(this, focusableButtons);
+            var index = focusableButtons.IndexOf(focusedButton);
+            if (index >= 0 && focusableButtons.Count > 0)
             {
+                var step = e.Key == Key.Right ? 1 : -1;
+                var nextIndex = (index + step + focusableButtons.Count) % focusableButtons.Count;
+                focusableButtons[nextIndex].Focus();
                 e.Handled = true;
             }
+        }
+    }
+
+    private static void CollectFocusableButtons(DependencyObject root, List<Button> buttons)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Button { IsVisible: true, IsEnabled: true, Focusable: true, IsTabStop: true } button)
+            {
+                buttons.Add(button);
+            }
+
+            CollectFocusableButtons(child, buttons);
         }
     }
 

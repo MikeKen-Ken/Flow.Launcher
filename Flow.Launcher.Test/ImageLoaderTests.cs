@@ -240,5 +240,24 @@ namespace Flow.Launcher.Test
         }
 
         #endregion
+
+        [Test]
+        public void PruneStaleGuidEntries_RemovesOnlyEvictedPathsWithoutTouchingCache()
+        {
+            var dict = new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+            dict["h1"] = @"C:\live\one.png";
+            dict["h2"] = @"C:\stale\two.png";
+            dict["h3"] = @"C:\LIVE\ONE.PNG";
+
+            var removed = ImageLoader.PruneStaleGuidEntries(dict, [@"C:\live\one.png"]);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(removed, Is.EqualTo(1));
+                Assert.That(dict.ContainsKey("h1"), Is.True);
+                Assert.That(dict.ContainsKey("h3"), Is.True);
+                Assert.That(dict.ContainsKey("h2"), Is.False);
+            });
+        }
     }
 }

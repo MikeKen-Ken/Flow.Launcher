@@ -65,6 +65,8 @@ public static class ImportExportPendingApply
 
     public static bool ApplyIfNeeded() => ApplyIfNeeded(DataLocation.DataDirectory());
 
+    private const int MaxPendingApplyAttempts = 3;
+
     public static bool ApplyIfNeeded(string dataDirectory)
     {
         var pendingZip = GetPendingZipPath(dataDirectory);
@@ -76,9 +78,10 @@ public static class ImportExportPendingApply
             return false;
         }
 
+        ImportExportPendingOptions options = null;
         try
         {
-            var options = ReadOptions(dataDirectory);
+            options = ReadOptions(dataDirectory);
             var paths = new ImportExportPaths
             {
                 DataDirectory = dataDirectory,
@@ -101,22 +104,52 @@ public static class ImportExportPendingApply
             Log.Info(ClassName, "Applied pending import package.");
             return true;
         }
+        catch (Exception e) when (e is InvalidDataException or JsonException or NotSupportedException or PathTooLongException)
+        {
+            // Permanent corruption/invalid package: drop immediately to avoid startup loops.
+            Log.Error(ClassName, $"Discarding invalid pending import package: {e.Message}");
+            ClearPending(dataDirectory);
+            return false;
+        }
         catch (Exception e)
         {
-            Log.Error(ClassName, $"Failed to apply pending import package: {e.Message}");
+            var attempts = (options?.Attempts ?? 0) + 1;
+            if (attempts >= MaxPendingApplyAttempts)
+            {
+                Log.Error(ClassName, $"Failed to apply pending import package after {attempts} attempts; clearing pending state: {e.Message}");
+                ClearPending(dataDirectory);
+            }
+            else
+            {
+                Log.Error(ClassName, $"Failed to apply pending import package (attempt {attempts}/{MaxPendingApplyAttempts}); will retry next launch: {e.Message}");
+                try
+                {
+                    var next = options ?? new ImportExportPendingOptions { ApplySettings = true, ApplyPlugins = true };
+                    next.Attempts = attempts;
+                    WriteOptions(dataDirectory, next);
+                }
+                catch
+                {
+                    // Best-effort retry counter persistence.
+                }
+            }
+
             return false;
         }
     }
 
-    private static void WriteOptions(string dataDirectory, bool applySettings, bool applyPlugins)
+    private static void WriteOptions(string dataDirectory, bool applySettings, bool applyPlugins) =>
+        WriteOptions(dataDirectory, new ImportExportPendingOptions
+        {
+            ApplySettings = applySettings,
+            ApplyPlugins = applyPlugins,
+            Attempts = 0
+        });
+
+    private static void WriteOptions(string dataDirectory, ImportExportPendingOptions options)
     {
         var optionsPath = GetPendingOptionsPath(dataDirectory);
         EnsureParentDirectory(optionsPath);
-        var options = new ImportExportPendingOptions
-        {
-            ApplySettings = applySettings,
-            ApplyPlugins = applyPlugins
-        };
         File.WriteAllText(optionsPath, JsonSerializer.Serialize(options, JsonOptions));
     }
 
@@ -161,5 +194,7 @@ public static class ImportExportPendingApply
         public bool ApplySettings { get; set; }
 
         public bool ApplyPlugins { get; set; }
+
+        public int Attempts { get; set; }
     }
 }

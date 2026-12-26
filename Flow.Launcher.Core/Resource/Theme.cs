@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -39,6 +40,10 @@ namespace Flow.Launcher.Core.Resource
         private readonly List<string> _themeDirectories = new();
         private ResourceDictionary _oldResource;
         private string _oldTheme;
+        private string _cachedThemeName;
+        private ResourceDictionary _cachedThemeDict;
+        private Style _cachedOriginalWindowBorderStyle;
+        private long _refreshSequence;
         private const string Folder = Constant.Themes;
         private const string Extension = ".xaml";
         private static string DirectoryPath => Path.Combine(Constant.ProgramDirectory, Folder);
@@ -134,6 +139,7 @@ namespace Flow.Launcher.Core.Resource
                 // Apply font settings and window width to the theme resource.
                 ApplyFontSettings(dict);
                 ApplyWindowWidthSetting(dict);
+                CacheActiveThemeDictionary(theme, dict);
                 UpdateResourceDictionary(dict);
 
                 // Must apply blur and drop shadow effects using the already loaded dictionary
@@ -249,6 +255,49 @@ namespace Flow.Launcher.Core.Resource
                 style.Setters.Add(new Setter(TextBlock.FontWeightProperty, fontWeight));
                 style.Setters.Add(new Setter(TextBlock.FontStretchProperty, fontStretch));
             }
+        }
+
+        private void CacheActiveThemeDictionary(string theme, ResourceDictionary dict)
+        {
+            _cachedThemeName = theme;
+            _cachedThemeDict = dict;
+            if (dict != null && dict.Contains("WindowBorderStyle") && dict["WindowBorderStyle"] is Style style)
+            {
+                var snapshot = new Style(typeof(Border));
+                ThemeHelper.CopyStyle(style, snapshot);
+                _cachedOriginalWindowBorderStyle = snapshot;
+            }
+            else
+            {
+                _cachedOriginalWindowBorderStyle = null;
+            }
+        }
+
+        private ResourceDictionary GetCachedOrLoadThemeDictionary(string theme)
+        {
+            if (_cachedThemeDict != null
+                && string.Equals(_cachedThemeName, theme, StringComparison.OrdinalIgnoreCase))
+            {
+                return _cachedThemeDict;
+            }
+
+            var dict = GetResourceDictionary(theme);
+            CacheActiveThemeDictionary(theme, dict);
+            return dict;
+        }
+
+        private Style CloneCachedOrCurrentWindowBorderStyle(ResourceDictionary dict)
+        {
+            var source = string.Equals(_cachedThemeName, _settings.Theme, StringComparison.OrdinalIgnoreCase)
+                && _cachedOriginalWindowBorderStyle != null
+                ? _cachedOriginalWindowBorderStyle
+                : (dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null);
+            if (source == null)
+                return null;
+
+            var clone = new Style(typeof(Border));
+            ThemeHelper.CopyStyle(source, clone);
+            return clone;
         }
 
         private ResourceDictionary GetThemeResourceDictionary(string theme)
@@ -447,6 +496,7 @@ namespace Flow.Launcher.Core.Resource
 
                 // Parse and configure the theme dictionary once, then reuse it in RefreshFrameCoreAsync.
                 var dict = GetResourceDictionary(theme);
+                CacheActiveThemeDictionary(theme, dict);
                 BlurEnabled = Win32Helper.IsBackdropSupported() && IsThemeBlurEnabled(dict);
 
                 // Apply blur and drop shadow effect so that we do not need to call it again
@@ -494,9 +544,9 @@ namespace Flow.Launcher.Core.Resource
 
         private void AddDropShadowEffectToCurrentTheme(ResourceDictionary preloadedDict)
         {
-            // Get current theme's WindowBorderStyle
-            var dict = preloadedDict ?? GetThemeResourceDictionary(_settings.Theme);
-            var windowBorderStyle = dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null;
+            // Reuse cached theme dictionary and unmodified border style snapshot so repeated toggles do not re-parse XAML or drift margins.
+            var dict = preloadedDict ?? GetCachedOrLoadThemeDictionary(_settings.Theme);
+            var windowBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict);
             if (windowBorderStyle == null) return;
 
             // Get a new unsealed style based on the old one, and copy Resources and Triggers
@@ -565,9 +615,9 @@ namespace Flow.Launcher.Core.Resource
 
         private void RemoveDropShadowEffectFromCurrentTheme(ResourceDictionary preloadedDict)
         {
-            // Get current theme's WindowBorderStyle
-            var dict = preloadedDict ?? GetThemeResourceDictionary(_settings.Theme);
-            var windowBorderStyle = dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null;
+            // Reuse cached theme dictionary and unmodified border style snapshot so repeated toggles do not re-parse XAML or drift margins.
+            var dict = preloadedDict ?? GetCachedOrLoadThemeDictionary(_settings.Theme);
+            var windowBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict);
             if (windowBorderStyle == null) return;
 
             // Get a new unsealed style based on the old one, and copy Resources and Triggers
@@ -659,14 +709,25 @@ namespace Flow.Launcher.Core.Resource
 
         private async Task RefreshFrameCoreAsync(string theme, ResourceDictionary preloadedDict)
         {
+            var sequence = Interlocked.Increment(ref _refreshSequence);
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
-                // Get the actual backdrop type and drop shadow effect settings
-                var (backdropType, useDropShadowEffect) = GetActualValue();
-                var dict = preloadedDict ?? GetResourceDictionary(theme);
+                if (Volatile.Read(ref _refreshSequence) != sequence)
+                    return;
 
-                SetBlurForWindow(theme, backdropType, dict);
-                AutoDropShadow(useDropShadowEffect, dict);
+                try
+                {
+                    // Get the actual backdrop type and drop shadow effect settings
+                    var (backdropType, useDropShadowEffect) = GetActualValue();
+                    var dict = preloadedDict ?? GetCachedOrLoadThemeDictionary(theme);
+
+                    SetBlurForWindow(theme, backdropType, dict);
+                    AutoDropShadow(useDropShadowEffect, dict);
+                }
+                catch (Exception e)
+                {
+                    _api.LogException(ClassName, $"Failed to refresh theme frame for <{theme}>", e);
+                }
             }, DispatcherPriority.Render);
         }
 
@@ -675,12 +736,25 @@ namespace Flow.Launcher.Core.Resource
         /// </summary>
         public async Task SetBlurForWindowAsync()
         {
+            var sequence = Interlocked.Increment(ref _refreshSequence);
             await Application.Current.Dispatcher.InvokeAsync(() =>
             {
-                // Get the actual backdrop type and drop shadow effect settings
-                var (backdropType, _) = GetActualValue();
+                if (Volatile.Read(ref _refreshSequence) != sequence)
+                    return;
 
-                SetBlurForWindow(_settings.Theme, backdropType);
+                try
+                {
+                    // Also re-apply drop shadow so superseding a RefreshFrameCoreAsync never drops shadow updates.
+                    var (backdropType, useDropShadowEffect) = GetActualValue();
+                    var dict = GetCachedOrLoadThemeDictionary(_settings.Theme);
+
+                    SetBlurForWindow(_settings.Theme, backdropType, dict);
+                    AutoDropShadow(useDropShadowEffect, dict);
+                }
+                catch (Exception e)
+                {
+                    _api.LogException(ClassName, $"Failed to set blur for theme <{_settings.Theme}>", e);
+                }
             }, DispatcherPriority.Render);
         }
 
@@ -709,7 +783,7 @@ namespace Flow.Launcher.Core.Resource
 
         private void SetBlurForWindow(string theme, BackdropTypes backdropType, ResourceDictionary preloadedDict = null)
         {
-            var dict = preloadedDict ?? GetResourceDictionary(theme);
+            var dict = preloadedDict ?? GetCachedOrLoadThemeDictionary(theme);
             if (dict == null) return;
 
             var windowBorderStyle = dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null;
@@ -718,35 +792,28 @@ namespace Flow.Launcher.Core.Resource
             var mainWindow = Application.Current.MainWindow;
             if (mainWindow == null) return;
 
-            // Snapshot the unmodified WindowBorderStyle before blur mutates Background/CornerRadius in place
-            // so ColorizeWindowCore can build preview styles and fallback colors without re-parsing XAML.
-            var originalWindowBorderStyle = new Style(typeof(Border));
-            ThemeHelper.CopyStyle(windowBorderStyle, originalWindowBorderStyle);
+            // Always mutate a fresh unsealed clone so repeated backdrop switches (Mica/Acrylic/None)
+            // never corrupt or stall on a sealed Style in the cached dictionary.
+            var originalWindowBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict) ?? new Style(typeof(Border));
 
             // Check if the theme supports blur
             var hasBlur = IsThemeBlurEnabled(dict);
             if (BlurEnabled && hasBlur && Win32Helper.IsBackdropSupported())
             {
-                if (!windowBorderStyle.IsSealed)
-                {
-                    // If the BackdropType is Mica or MicaAlt, set the windowborderstyle's background to transparent
-                    if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
-                    {
-                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0))));
-                    }
-                    else if (backdropType == BackdropTypes.Acrylic)
-                    {
-                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.BackgroundProperty, Brushes.Transparent));
-                    }
+                var blurredBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict) ?? new Style(typeof(Border));
 
-                    // For themes with blur enabled, the window border is rendered by the system, so it's treated as a simple rectangle regardless of thickness.
-                    //(This is to avoid issues when the window is forcibly changed to a rectangular shape during snap scenarios.)
-                    var cornerRadiusSetter = windowBorderStyle.Setters.OfType<Setter>().FirstOrDefault(x => x.Property == Border.CornerRadiusProperty);
-                    if (cornerRadiusSetter != null && !cornerRadiusSetter.IsSealed)
-                        cornerRadiusSetter.Value = new CornerRadius(0);
-                    else
-                        ThemeHelper.ReplaceSetter(windowBorderStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+                // If the BackdropType is Mica or MicaAlt, set the windowborderstyle's background to transparent
+                if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
+                {
+                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.BackgroundProperty, ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0))));
                 }
+                else if (backdropType == BackdropTypes.Acrylic)
+                {
+                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.BackgroundProperty, Brushes.Transparent));
+                }
+
+                // For themes with blur enabled, the window border is rendered by the system, so it's treated as a simple rectangle regardless of thickness.
+                ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
 
                 // Apply the blur effect
                 Win32Helper.DWMSetBackdropForWindow(mainWindow, backdropType);
@@ -755,19 +822,17 @@ namespace Flow.Launcher.Core.Resource
                 // DWM renders rounded corners for backdrop windows
                 SetWindowCornerPreference("Round");
 
-                // Clear any stale directly-set WindowBorderStyle that might shadow
-                // the merged dictionary entry we just modified above.
-                if (Application.Current.Resources.Contains("WindowBorderStyle"))
-                    Application.Current.Resources.Remove("WindowBorderStyle");
+                Application.Current.Resources["WindowBorderStyle"] = blurredBorderStyle;
 
                 // For blur themes the resize border defaults to the system thickness.
                 SetResizeBoarderThickness(null);
             }
             else
             {
-                // Apply default style when Blur is disabled
+                // Apply default style when Blur is disabled, restoring the unmodified border snapshot.
                 Win32Helper.DWMSetBackdropForWindow(mainWindow, BackdropTypes.None);
                 ColorizeWindowCore(theme, backdropType, dict, originalWindowBorderStyle);
+                Application.Current.Resources["WindowBorderStyle"] = originalWindowBorderStyle;
 
                 // Non-blur themes use the default window corner preference
                 SetWindowCornerPreference("Default");

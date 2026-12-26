@@ -989,7 +989,7 @@ namespace Flow.Launcher.Core.Plugin
 
             try
             {
-                System.IO.Compression.ZipFile.ExtractToDirectory(zipFilePath, tempFolderPluginPath);
+                ImportExport.ImportExportPackage.ExtractZipSafely(zipFilePath, tempFolderPluginPath);
 
                 if (!plugin.IsFromLocalInstallPath && File.Exists(zipFilePath))
                     File.Delete(zipFilePath);

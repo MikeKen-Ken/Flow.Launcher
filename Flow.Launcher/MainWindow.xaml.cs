@@ -527,9 +527,6 @@ namespace Flow.Launcher
             _settings.WindowLeft = Left;
             _settings.WindowTop = Top;
 
-            _viewModel.ClockPanelOpacity = 0.0;
-            _viewModel.SearchIconOpacity = 0.0;
-
             // This condition stops extra hide call when animator is on,
             // which causes the toggling to occasional hide instead of show.
             if (_viewModel.MainWindowVisibilityStatus)
@@ -550,6 +547,8 @@ namespace Flow.Launcher
 
                 if (_settings.HideWhenDeactivated && !_viewModel.ExternalPreviewVisible)
                 {
+                    _viewModel.ClockPanelOpacity = 0.0;
+                    _viewModel.SearchIconOpacity = 0.0;
                     _viewModel.Hide();
                 }
             }

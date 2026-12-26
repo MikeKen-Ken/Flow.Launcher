@@ -18,6 +18,12 @@ namespace Flow.Launcher.Plugin.Program.Programs
     {
         private const int E_FAIL = unchecked((int)0x80004005); // HResult returned by IShellLinkW.GetDescription
 
+        /// <summary>
+        /// Returns true when the shortcut target still needs a bounded repair resolve pass.
+        /// </summary>
+        public static bool NeedsRepairResolve(bool resolved, string target, Func<string, bool> pathExists = null) =>
+            !resolved || string.IsNullOrEmpty(target) || !(pathExists ?? Path.Exists)(target);
+
         // Retrieves the target path, arguments, and description from a shell link
         public static ShellLinkReadResult Read(string path)
         {
@@ -53,7 +59,7 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 }
 
                 var target = retrieveTargetPath((IShellLinkW)link, path);
-                if (!resolved || string.IsNullOrEmpty(target) || !File.Exists(target))
+                if (NeedsRepairResolve(resolved, target))
                 {
                     // Target missing: let Windows try to find it, with the search capped.
                     // Measured: 50ms repairs the same links as the 3s default.

@@ -399,6 +399,91 @@ public class AdminHistoryReplayTest
         });
     }
 
+    [Test]
+    public async Task TryExecuteContextMenuAsync_BlocksDestructiveMenusAndProvenanceAsync()
+    {
+        var metadata = CreateExplorerMetadata();
+        var executed = false;
+
+        var destructiveMenuItem = new LastOpenedHistoryResult
+        {
+            Title = "target.txt",
+            SubTitle = @"C:\Docs",
+            PluginID = ExplorerPluginId,
+            Query = "target",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "explorer.delete",
+                ActionLabel = "Delete",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                FromContextMenu = true
+            }
+        };
+
+        var resultMenuBlocked = await ResultHelper.TryExecuteContextMenuAsync(
+            destructiveMenuItem,
+            new ActionContext(),
+            _ => metadata,
+            (_, _) => Task.FromResult<List<Result>?>([new Result { Title = "target.txt", SubTitle = @"C:\Docs", PluginID = ExplorerPluginId }]),
+            _ => Task.FromResult(new List<Result>
+            {
+                new()
+                {
+                    Title = "Delete",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "explorer.delete",
+                        Label = "Delete",
+                        Kind = HistoryActionKind.Destructive,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
+                    Action = _ => { executed = true; return true; }
+                }
+            }));
+
+        destructiveMenuItem.Provenance.ActionKind = HistoryActionKind.Destructive;
+        var resultProvenanceBlocked = await ResultHelper.TryExecuteContextMenuAsync(
+            destructiveMenuItem,
+            new ActionContext(),
+            _ => metadata,
+            (_, _) => Task.FromResult<List<Result>?>([new Result { Title = "target.txt", SubTitle = @"C:\Docs", PluginID = ExplorerPluginId }]),
+            _ => Task.FromResult(new List<Result>
+            {
+                new()
+                {
+                    Title = "Delete",
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = "explorer.delete",
+                        Label = "Delete",
+                        Kind = HistoryActionKind.Execute,
+                        ReplayMode = HistoryReplayMode.Execute
+                    },
+                    Action = _ => { executed = true; return true; }
+                }
+            }));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(resultMenuBlocked, Is.Null);
+            Assert.That(resultProvenanceBlocked, Is.Null);
+            Assert.That(executed, Is.False);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(new LastOpenedHistoryResult
+            {
+                Provenance = new HistoryProvenance { ActionKind = HistoryActionKind.Destructive, ReplayMode = HistoryReplayMode.Execute }
+            }), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(new LastOpenedHistoryResult
+            {
+                Provenance = new HistoryProvenance { ActionKind = HistoryActionKind.Execute, ReplayMode = HistoryReplayMode.ShowQuery }
+            }), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(new LastOpenedHistoryResult
+            {
+                Provenance = new HistoryProvenance { ActionKind = HistoryActionKind.Execute, ReplayMode = HistoryReplayMode.Execute }
+            }), Is.False);
+        });
+    }
+
     private static PluginMetadata CreateExplorerMetadata() => new()
     {
         ID = ExplorerPluginId,

@@ -113,6 +113,33 @@ namespace Flow.Launcher.Test.Plugins
             property.SetValue(null, value);
         }
 
+        [Test]
+        public void ShellLinkReader_NeedsRepairResolve_SkipsExistingFilesAndDirectories()
+        {
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fl-lnk-dir-{Guid.NewGuid():N}");
+            System.IO.Directory.CreateDirectory(tempDir);
+            var tempFile = System.IO.Path.Combine(tempDir, "target.exe");
+            System.IO.File.WriteAllText(tempFile, "x");
+            var missing = System.IO.Path.Combine(tempDir, "missing.exe");
+
+            try
+            {
+                Assert.Multiple(() =>
+                {
+                    Assert.That(Flow.Launcher.Plugin.Program.Programs.ShellLinkReader.NeedsRepairResolve(true, tempFile), Is.False);
+                    Assert.That(Flow.Launcher.Plugin.Program.Programs.ShellLinkReader.NeedsRepairResolve(true, tempDir), Is.False);
+                    Assert.That(Flow.Launcher.Plugin.Program.Programs.ShellLinkReader.NeedsRepairResolve(true, missing), Is.True);
+                    Assert.That(Flow.Launcher.Plugin.Program.Programs.ShellLinkReader.NeedsRepairResolve(true, string.Empty), Is.True);
+                    Assert.That(Flow.Launcher.Plugin.Program.Programs.ShellLinkReader.NeedsRepairResolve(false, tempFile), Is.True);
+                });
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                    System.IO.Directory.Delete(tempDir, true);
+            }
+        }
+
         private static void SetStaticField(string name, object value)
         {
             var field = typeof(ProgramMain).GetField(name, BindingFlags.NonPublic | BindingFlags.Static);

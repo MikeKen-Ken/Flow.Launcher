@@ -129,6 +129,57 @@ public class QueryFilterBarLayoutTest
         }
     }
 
+    [Test]
+    public void FocusTrigger_CompensatesBorderPaddingAndWrapsLeftRightWithoutEscaping()
+    {
+        var xamlPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", "Flow.Launcher", "SearchFilters", "QueryFilterBar.xaml"));
+        var xaml = System.IO.File.ReadAllText(xamlPath);
+        Assert.That(xaml, Does.Contain("Property=\"Padding\" Value=\"10 5\""));
+
+        var query = string.Empty;
+        var vm = new QueryFilterBarViewModel(new Settings(), () => query, next => query = next);
+        var bar = new QueryFilterBar { DataContext = vm, Width = 720, Height = 160 };
+        var outside = new TextBox { Width = 100 };
+        var host = new StackPanel();
+        host.Children.Add(outside);
+        host.Children.Add(bar);
+        var window = new Window { Content = host, Width = 800, Height = 320, ShowInTaskbar = false };
+
+        try
+        {
+            window.Show();
+            Pump();
+
+            var buttons = FindButtons(bar).Where(b => b.IsVisible && b.IsEnabled && b.Focusable && b.IsTabStop).ToList();
+            Assert.That(buttons.Count, Is.GreaterThanOrEqualTo(2));
+
+            buttons[0].Focus();
+            Pump();
+            var leftEvent = new System.Windows.Input.KeyEventArgs(
+                System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(bar),
+                0,
+                System.Windows.Input.Key.Left)
+            {
+                RoutedEvent = UIElement.PreviewKeyDownEvent,
+                Source = buttons[0]
+            };
+            buttons[0].RaiseEvent(leftEvent);
+            Pump();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(leftEvent.Handled, Is.True);
+                Assert.That(outside.IsKeyboardFocused, Is.False);
+                Assert.That(buttons[^1].IsKeyboardFocused, Is.True);
+            });
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     private static QueryFilterContentPicker OpenContentPicker(QueryFilterBar bar)
     {
         Click(FindButtons(bar).Single(button => button.DataContext is QueryFilterMenuState));

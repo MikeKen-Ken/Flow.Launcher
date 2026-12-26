@@ -58,6 +58,12 @@ public static class ResultHelper
         Func<Result, Task<List<Result>>> loadContextMenusAsync,
         Func<string, bool>? pathExists = null)
     {
+        if (item.Provenance?.ActionKind == HistoryActionKind.Destructive)
+            return null;
+
+        if (item.Provenance != null && item.Provenance.ReplayMode != HistoryReplayMode.Execute)
+            return null;
+
         var source = await PopulateResultsAsync(
             item,
             matchAction: false,
@@ -80,6 +86,12 @@ public static class ResultHelper
 
         var menu = ContextMenuHistory.FindMenuItem(menus, item.Provenance);
         if (menu == null)
+            return null;
+
+        if (item.Provenance?.ActionKind == HistoryActionKind.Destructive)
+            return null;
+
+        if (menu.HistoryAction?.Kind == HistoryActionKind.Destructive)
             return null;
 
         if (menu.HistoryAction != null && menu.HistoryAction.ReplayMode != HistoryReplayMode.Execute)

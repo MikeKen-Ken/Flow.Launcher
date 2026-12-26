@@ -181,13 +181,23 @@ namespace Flow.Launcher.Core.Plugin
             }
         }
 
+        internal TimeSpan DisposeCloseTimeout { get; set; } = TimeSpan.FromSeconds(2);
+
         protected async ValueTask DisposeJsonRPCAsync()
         {
-            if (RPC != null)
+            var rpc = RPC;
+            RPC = null;
+            if (rpc != null)
             {
                 try
                 {
-                    await RPC.InvokeAsync("close");
+                    using var closeCts = new CancellationTokenSource(DisposeCloseTimeout);
+                    var closeTask = rpc.InvokeWithCancellationAsync("close", arguments: null, cancellationToken: closeCts.Token);
+                    await closeTask.WaitAsync(DisposeCloseTimeout).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is OperationCanceledException or TimeoutException or ObjectDisposedException)
+                {
+                    Context?.API?.LogWarn(ClassName, $"Timed out or cancelled waiting for close on plugin {Context?.CurrentPluginMetadata?.Name}");
                 }
                 catch (RemoteMethodNotFoundException)
                 {
@@ -199,12 +209,11 @@ namespace Flow.Launcher.Core.Plugin
                 }
                 catch (Exception e)
                 {
-                    Context.API.LogException(ClassName, $"Failed to call close for plugin {Context.CurrentPluginMetadata.Name}", e);
+                    Context?.API?.LogException(ClassName, $"Failed to call close for plugin {Context?.CurrentPluginMetadata?.Name}", e);
                 }
                 finally
                 {
-                    RPC.Dispose();
-                    RPC = null;
+                    rpc.Dispose();
                 }
             }
 

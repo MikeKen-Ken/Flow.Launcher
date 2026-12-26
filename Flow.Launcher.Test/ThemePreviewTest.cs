@@ -32,6 +32,88 @@ public class ThemePreviewTest
         Assert.That(application.Dispatcher.HasShutdownStarted, Is.False);
     }
 
+    [Test]
+    public async Task CachedThemeDictionary_ReusedAcrossShadowBlurAndRefreshWithZeroExtraParsesAsync()
+    {
+        var application = await GetApplicationAsync();
+#pragma warning disable VSTHRD001
+        await application.Dispatcher.InvokeAsync(async () =>
+        {
+            var savedResources = application.Resources;
+            var savedWindow = application.MainWindow;
+            var savedShutdownMode = application.ShutdownMode;
+            var directory = Path.Combine(Path.GetTempPath(), $"fl-theme-cache-{Guid.NewGuid():N}");
+            var portableDirectoryExisted = Directory.Exists(DataLocation.PortableDataPath);
+            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(DataLocation.PortableDataPath);
+            var window = new Window();
+
+            try
+            {
+                application.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                application.Resources = new ResourceDictionary();
+                application.MainWindow = window;
+
+                File.WriteAllText(Path.Combine(directory, "CacheSolid.xaml"), """
+                    <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                                        xmlns:system="clr-namespace:System;assembly=mscorlib">
+                        <system:Boolean x:Key="ThemeBlurEnabled">False</system:Boolean>
+                        <Color x:Key="LightBG">#FFEEEEEE</Color>
+                        <Color x:Key="DarkBG">#FF222222</Color>
+                        <Style x:Key="WindowStyle" TargetType="Window" />
+                        <Style x:Key="WindowBorderStyle" TargetType="Border">
+                            <Setter Property="BorderThickness" Value="1" />
+                            <Setter Property="CornerRadius" Value="6" />
+                            <Setter Property="Margin" Value="8" />
+                            <Setter Property="Background" Value="#FFEEEEEE" />
+                        </Style>
+                    </ResourceDictionary>
+                    """);
+
+                var settings = new Settings { ColorScheme = "Light", UseDropShadowEffect = false, BackdropType = BackdropTypes.None };
+                var theme = new Theme(Mock.Of<IPublicAPI>(), settings);
+                var directories = (List<string>)typeof(Theme)
+                    .GetField("_themeDirectories", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(theme);
+                directories.Insert(0, directory);
+
+                theme.ResetThemeDictionaryLoadCount();
+                Assert.That(theme.ChangeTheme("CacheSolid"), Is.True);
+                application.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+                Assert.That(theme.ThemeDictionaryLoadCount, Is.EqualTo(1));
+
+                theme.ResetThemeDictionaryLoadCount();
+                await theme.RefreshFrameAsync();
+                theme.AddDropShadowEffectToCurrentTheme();
+                var borderWithShadow = new Border { Style = (Style)application.Resources["WindowBorderStyle"] };
+                theme.AddDropShadowEffectToCurrentTheme();
+                var borderWithShadowAgain = new Border { Style = (Style)application.Resources["WindowBorderStyle"] };
+                theme.RemoveDropShadowEffectFromCurrentTheme();
+                var borderNoShadow = new Border { Style = (Style)application.Resources["WindowBorderStyle"] };
+                await theme.SetBlurForWindowAsync();
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(theme.ThemeDictionaryLoadCount, Is.EqualTo(0), "Cached theme dictionary must be reused with zero disk parses.");
+                    Assert.That(borderWithShadow.Margin, Is.EqualTo(new Thickness(40)));
+                    Assert.That(borderWithShadowAgain.Margin, Is.EqualTo(new Thickness(40)), "Repeated shadow apply must not drift margin.");
+                    Assert.That(borderNoShadow.Margin, Is.EqualTo(new Thickness(8)));
+                });
+            }
+            finally
+            {
+                window.Close();
+                application.Resources = savedResources;
+                application.MainWindow = savedWindow;
+                application.ShutdownMode = savedShutdownMode;
+                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+                if (!portableDirectoryExisted && Directory.Exists(DataLocation.PortableDataPath))
+                    Directory.Delete(DataLocation.PortableDataPath, true);
+            }
+        }).Task.Unwrap();
+#pragma warning restore VSTHRD001
+    }
+
     private static Task<Application> GetApplicationAsync()
     {
         var current = Application.Current;

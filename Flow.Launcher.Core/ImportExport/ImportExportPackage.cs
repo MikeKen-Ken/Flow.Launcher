@@ -79,12 +79,18 @@ public static class ImportExportPackage
                 Directory.CreateDirectory(zipDirectory);
             }
 
-            if (File.Exists(zipPath))
+            var tempZipPath = $"{zipPath}.{Guid.NewGuid():N}.tmp";
+            try
             {
-                File.Delete(zipPath);
+                ZipFile.CreateFromDirectory(staging, tempZipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
+                token.ThrowIfCancellationRequested();
+                File.Move(tempZipPath, zipPath, overwrite: true);
+            }
+            finally
+            {
+                ImportExportFileCopy.TryDeleteFile(tempZipPath);
             }
 
-            ZipFile.CreateFromDirectory(staging, zipPath, CompressionLevel.Optimal, includeBaseDirectory: false);
             return manifest;
         }
         finally
@@ -124,73 +130,93 @@ public static class ImportExportPackage
         return manifest;
     }
 
+    internal static void ExtractZipSafely(
+        string zipPath,
+        string destinationDirectory,
+        int maxEntryCount = MaxExtractedEntryCount,
+        long maxTotalBytes = MaxExtractedTotalBytes)
+    {
+        Directory.CreateDirectory(destinationDirectory);
+        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory))
+            + Path.DirectorySeparatorChar;
+
+        using var archive = ZipFile.OpenRead(zipPath);
+        if (archive.Entries.Count > maxEntryCount)
+            throw new InvalidDataException($"Archive contains too many entries ({archive.Entries.Count} > {maxEntryCount}).");
+
+        long totalExtractedBytes = 0;
+        var buffer = new byte[ExtractBufferSize];
+
+        foreach (var entry in archive.Entries)
+        {
+            // Reject POSIX symlink entries (S_IFLNK = 0xA000).
+            var unixFileType = ((uint)entry.ExternalAttributes >> 16) & 0xF000u;
+            if (unixFileType == 0xA000u)
+                throw new InvalidDataException($"Unsafe symbolic link entry in archive: '{entry.FullName}'.");
+
+            var normalizedEntryName = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+            if (Path.IsPathRooted(normalizedEntryName) || normalizedEntryName.Contains(':', StringComparison.Ordinal))
+                throw new InvalidDataException($"Unsafe rooted or alternate-stream archive entry path: '{entry.FullName}'.");
+
+            foreach (var segment in normalizedEntryName.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var withoutTrailingSpaces = segment.TrimEnd(' ');
+                if (withoutTrailingSpaces.Length >= 2 && withoutTrailingSpaces.AsSpan().Trim('.').IsEmpty)
+                    throw new InvalidDataException($"Unsafe traversal segment in archive entry: '{entry.FullName}'.");
+            }
+
+            var targetPath = Path.GetFullPath(Path.Combine(fullRoot, normalizedEntryName));
+            if (!targetPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(targetPath + Path.DirectorySeparatorChar, fullRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"Unsafe archive entry path escapes destination: '{entry.FullName}'.");
+            }
+
+            if (string.IsNullOrEmpty(entry.Name))
+            {
+                Directory.CreateDirectory(targetPath);
+                continue;
+            }
+
+            var parentDir = Path.GetDirectoryName(targetPath);
+            if (!string.IsNullOrEmpty(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            using var input = entry.Open();
+            using var output = new FileStream(
+                targetPath,
+                new FileStreamOptions
+                {
+                    Mode = FileMode.Create,
+                    Access = FileAccess.Write,
+                    Share = FileShare.None,
+                    Options = FileOptions.SequentialScan
+                });
+
+            int read;
+            while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                totalExtractedBytes += read;
+                if (totalExtractedBytes > maxTotalBytes)
+                    throw new InvalidDataException($"Archive exceeds maximum allowed extracted size ({maxTotalBytes} bytes).");
+
+                output.Write(buffer, 0, read);
+            }
+        }
+    }
+
     public static ImportExportManifest ExtractToDirectory(string zipPath, string destinationDirectory)
     {
         if (Directory.Exists(destinationDirectory))
         {
             ImportExportFileCopy.TryDeleteDirectory(destinationDirectory);
+            if (Directory.Exists(destinationDirectory))
+                throw new IOException($"Failed to clean extraction directory '{destinationDirectory}'.");
         }
 
-        Directory.CreateDirectory(destinationDirectory);
-        var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDirectory))
-            + Path.DirectorySeparatorChar;
-
-        using (var archive = ZipFile.OpenRead(zipPath))
-        {
-            if (archive.Entries.Count > MaxExtractedEntryCount)
-                throw new InvalidDataException($"Archive contains too many entries ({archive.Entries.Count} > {MaxExtractedEntryCount}).");
-
-            long totalExtractedBytes = 0;
-            var buffer = new byte[ExtractBufferSize];
-
-            foreach (var entry in archive.Entries)
-            {
-                var normalizedEntryName = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
-                if (Path.IsPathRooted(normalizedEntryName))
-                    throw new InvalidDataException($"Unsafe rooted archive entry path: '{entry.FullName}'.");
-
-                var targetPath = Path.GetFullPath(Path.Combine(fullRoot, normalizedEntryName));
-                if (!targetPath.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase)
-                    && !string.Equals(targetPath + Path.DirectorySeparatorChar, fullRoot, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidDataException($"Unsafe archive entry path escapes destination: '{entry.FullName}'.");
-                }
-
-                if (string.IsNullOrEmpty(entry.Name))
-                {
-                    Directory.CreateDirectory(targetPath);
-                    continue;
-                }
-
-                var parentDir = Path.GetDirectoryName(targetPath);
-                if (!string.IsNullOrEmpty(parentDir))
-                {
-                    Directory.CreateDirectory(parentDir);
-                }
-
-                using var input = entry.Open();
-                using var output = new FileStream(
-                    targetPath,
-                    new FileStreamOptions
-                    {
-                        Mode = FileMode.Create,
-                        Access = FileAccess.Write,
-                        Share = FileShare.None,
-                        Options = FileOptions.SequentialScan
-                    });
-
-                int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    totalExtractedBytes += read;
-                    if (totalExtractedBytes > MaxExtractedTotalBytes)
-                        throw new InvalidDataException($"Archive exceeds maximum allowed extracted size ({MaxExtractedTotalBytes} bytes).");
-
-                    output.Write(buffer, 0, read);
-                }
-            }
-        }
-
+        ExtractZipSafely(zipPath, destinationDirectory);
         return ReadManifestFromDirectory(destinationDirectory);
     }
 

@@ -24,6 +24,7 @@ namespace Flow.Launcher.Infrastructure.Image
         private static Lock storageLock { get; } = new();
         private static BinaryStorage<List<(string, bool)>> _storage;
         private static readonly ConcurrentDictionary<string, string> GuidToKey = new();
+        private static int _pruningGuidMap;
         private static ImageHashGenerator _hashGenerator;
         private static readonly bool EnableImageHash = true;
         private static ImageSource _defaultImage;
@@ -395,6 +396,23 @@ namespace Flow.Launcher.Infrastructure.Image
             return ImageCache.TryGetValue(path, loadFullImage, out image);
         }
 
+        internal static int PruneStaleGuidEntries(
+            ConcurrentDictionary<string, string> guidToKey,
+            IEnumerable<string> livePaths)
+        {
+            var liveSet = new HashSet<string>(livePaths, StringComparer.OrdinalIgnoreCase);
+            var removed = 0;
+            foreach (var entry in guidToKey)
+            {
+                if (!liveSet.Contains(entry.Value) && guidToKey.TryRemove(entry.Key, out _))
+                {
+                    removed++;
+                }
+            }
+
+            return removed;
+        }
+
         public static async ValueTask<ImageSource> LoadAsync(string path, bool loadFullImage = false, bool cacheImage = true)
         {
             var imageResult = await LoadInternalAsync(path, loadFullImage);
@@ -403,6 +421,12 @@ namespace Flow.Launcher.Infrastructure.Image
             var isBuiltinFallback = img != null && (ReferenceEquals(img, _folderImage) || ReferenceEquals(img, _missingImage));
             if (imageResult.ImageType != ImageType.Error && imageResult.ImageType != ImageType.Cache)
             {
+                if (cacheImage)
+                {
+                    // Populate ImageCache BEFORE registering GuidToKey so concurrent pruning never evicts a newly added key.
+                    ImageCache[path, loadFullImage] = img;
+                }
+
                 if (!isBuiltinFallback)
                 {
                     // we need to get image hash
@@ -413,17 +437,22 @@ namespace Flow.Launcher.Infrastructure.Image
                         {
                             // image already exists
                             img = ImageCache[key, loadFullImage] ?? img;
+                            if (cacheImage)
+                            {
+                                ImageCache[path, loadFullImage] = img;
+                            }
                         }
                         else if (cacheImage)
                         {
-                            if (GuidToKey.Count > 2048)
+                            if (GuidToKey.Count > 2048 && Interlocked.CompareExchange(ref _pruningGuidMap, 1, 0) == 0)
                             {
-                                foreach (var entry in GuidToKey)
+                                try
                                 {
-                                    if (!ImageCache.ContainsKey(entry.Value, false) && !ImageCache.ContainsKey(entry.Value, true))
-                                    {
-                                        GuidToKey.TryRemove(entry.Key, out _);
-                                    }
+                                    PruneStaleGuidEntries(GuidToKey, ImageCache.EnumerateEntries().Select(static x => x.Key.Item1));
+                                }
+                                finally
+                                {
+                                    Volatile.Write(ref _pruningGuidMap, 0);
                                 }
                             }
 
@@ -431,12 +460,6 @@ namespace Flow.Launcher.Infrastructure.Image
                             GuidToKey[hash] = path;
                         }
                     }
-                }
-
-                if (cacheImage)
-                {
-                    // update cache
-                    ImageCache[path, loadFullImage] = img;
                 }
             }
 

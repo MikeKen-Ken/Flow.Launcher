@@ -1734,9 +1734,7 @@ namespace Flow.Launcher.ViewModel
                     copiedItem.AsyncAction = async c =>
                     {
                         // Unknown future replay modes and destructive actions take the safer query-only path.
-                        if (item.Provenance != null
-                            && (item.Provenance.ReplayMode != HistoryReplayMode.Execute
-                                || item.Provenance.ActionKind == HistoryActionKind.Destructive))
+                        if (ShouldBlockDirectHistoryReplay(item))
                         {
                             ResultHelper.NavigateToHistoryQuery(item);
                             return false;
@@ -1758,6 +1756,15 @@ namespace Flow.Launcher.ViewModel
                         var reflectResult = await ResultHelper.PopulateResultsAsync(item);
                         if (reflectResult != null)
                         {
+                            // Re-validate the live plugin result in case it became Destructive or ShowQuery since recording.
+                            if (reflectResult.HistoryAction != null
+                                && (reflectResult.HistoryAction.Kind == HistoryActionKind.Destructive
+                                    || reflectResult.HistoryAction.ReplayMode != HistoryReplayMode.Execute))
+                            {
+                                ResultHelper.NavigateToHistoryQuery(item);
+                                return false;
+                            }
+
                             // Since some actions may need to hide the Flow window to execute
                             // So let us populate the results of them
                             return await reflectResult.ExecuteAsync(HistoryReplay.CreateActionContext(item, c));
@@ -2817,6 +2824,63 @@ namespace Flow.Launcher.ViewModel
             _topMostRecord.Save();
         }
 
+        internal static bool ShouldBlockDirectHistoryReplay(LastOpenedHistoryResult item) =>
+            item?.Provenance != null
+            && (item.Provenance.ReplayMode != HistoryReplayMode.Execute
+                || item.Provenance.ActionKind == HistoryActionKind.Destructive);
+
+        internal static (ICollection<ResultsForUpdate> ActiveUpdates, CancellationToken Token) PrepareResultBatch(
+            ICollection<ResultsForUpdate> resultsForUpdates)
+        {
+            if (resultsForUpdates == null || resultsForUpdates.Count == 0)
+                return ([], CancellationToken.None);
+
+            var cancelledCount = 0;
+            CancellationToken firstCancelledToken = default;
+            CancellationToken uniqueActiveToken = CancellationToken.None;
+            var hasMultipleDistinctActiveTokens = false;
+
+            foreach (var update in resultsForUpdates)
+            {
+                if (update.Token.IsCancellationRequested)
+                {
+                    if (cancelledCount == 0)
+                        firstCancelledToken = update.Token;
+                    cancelledCount++;
+                    continue;
+                }
+
+                if (update.Token.CanBeCanceled)
+                {
+                    if (!uniqueActiveToken.CanBeCanceled)
+                    {
+                        uniqueActiveToken = update.Token;
+                    }
+                    else if (uniqueActiveToken != update.Token)
+                    {
+                        hasMultipleDistinctActiveTokens = true;
+                    }
+                }
+            }
+
+            var batchToken = hasMultipleDistinctActiveTokens ? CancellationToken.None : uniqueActiveToken;
+
+            if (cancelledCount == 0)
+                return (resultsForUpdates, batchToken);
+
+            if (cancelledCount == resultsForUpdates.Count)
+                return ([], firstCancelledToken);
+
+            var active = new List<ResultsForUpdate>(resultsForUpdates.Count - cancelledCount);
+            foreach (var update in resultsForUpdates)
+            {
+                if (!update.Token.IsCancellationRequested)
+                    active.Add(update);
+            }
+
+            return (active, batchToken);
+        }
+
         /// <summary>
         /// To avoid deadlock, this method should not be called from main thread
         /// </summary>
@@ -2825,24 +2889,15 @@ namespace Flow.Launcher.ViewModel
             if (!resultsForUpdates.Any())
                 return;
 
-            CancellationToken token;
+            var reSelect = resultsForUpdates.First().ReSelectFirstResult;
+            var (batchUpdates, token) = PrepareResultBatch(resultsForUpdates);
+            if (token.IsCancellationRequested)
+            {
+                Results.AddResults(batchUpdates, token, reSelect);
+                return;
+            }
 
-            try
-            {
-                // Don't know why sometimes even resultsForUpdates is empty, the method won't return;
-                token = resultsForUpdates.Select(r => r.Token).Distinct().SingleOrDefault();
-            }
-#if DEBUG
-            catch
-            {
-                throw new ArgumentException("Unacceptable token");
-            }
-#else
-            catch
-            {
-                token = default;
-            }
-#endif
+            resultsForUpdates = batchUpdates;
 
             foreach (var metaResults in resultsForUpdates)
             {
@@ -2883,9 +2938,6 @@ namespace Flow.Launcher.ViewModel
                     }
                 }
             }
-
-            // it should be the same for all results
-            bool reSelect = resultsForUpdates.First().ReSelectFirstResult;
 
             Results.AddResults(resultsForUpdates, token, reSelect);
         }
