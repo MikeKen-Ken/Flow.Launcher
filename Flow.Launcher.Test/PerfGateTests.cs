@@ -66,19 +66,25 @@ public class PerfGateTests
             _ = pinyin.Translate(englishSample);
         }
 
-        // 4. StringMatcher.FuzzyMatch (real matcher + PinyinAlphabet)
+        // 4. StringMatcher.FuzzyMatch (real matcher + PinyinAlphabet, prepared + non-match)
         var matcher = new StringMatcher(pinyin, appSettings);
+        var preparedVsc = matcher.PrepareQuery("vsc");
+        var preparedChongqi = matcher.PrepareQuery("chongqi");
+        var preparedMiss = matcher.PrepareQuery("zzzzz");
         for (var i = 0; i < 64; i++)
         {
-            _ = matcher.FuzzyMatch("vsc", englishSample);
-            _ = matcher.FuzzyMatch("chongqi", "重启");
+            _ = matcher.FuzzyMatch(preparedVsc, englishSample);
+            _ = matcher.FuzzyMatch(preparedChongqi, "重启");
+            _ = matcher.FuzzyMatch(preparedMiss, englishSample);
         }
 
-        // 5. HighlightTextConverter.BuildSegments
+        // 5. HighlightTextConverter.CollectSegments (0 B) + BuildSegments
         const string highlightSample = @"C:\Users\Developer\Documents\QuarterlyReport2026.pdf";
         int[] highlightIndices = [29, 30, 31, 32, 33, 34, 35, 36, 37];
+        Span<(int Start, int Length, bool IsHighlighted)> segmentBuf = stackalloc (int, int, bool)[16];
         for (var i = 0; i < 64; i++)
         {
+            _ = HighlightTextConverter.TryCollectSegments(highlightSample, highlightIndices, segmentBuf, out _);
             _ = HighlightTextConverter.BuildSegments(highlightSample, highlightIndices);
         }
 
@@ -120,11 +126,27 @@ public class PerfGateTests
         var fuzzyBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++)
         {
-            var m1 = matcher.FuzzyMatch("vsc", englishSample);
-            var m2 = matcher.FuzzyMatch("chongqi", "重启");
+            var m1 = matcher.FuzzyMatch(preparedVsc, englishSample);
+            var m2 = matcher.FuzzyMatch(preparedChongqi, "重启");
             if (!m1.Success || !m2.Success) Assert.Fail("Expected fuzzy matches to succeed.");
         }
         var fuzzyAlloc = GC.GetAllocatedBytesForCurrentThread() - fuzzyBefore;
+
+        var fuzzyMissBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            var miss = matcher.FuzzyMatch(preparedMiss, englishSample);
+            if (miss.Success) Assert.Fail("Expected fuzzy miss.");
+        }
+        var fuzzyMissAlloc = GC.GetAllocatedBytesForCurrentThread() - fuzzyMissBefore;
+
+        var collectBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            var ok = HighlightTextConverter.TryCollectSegments(highlightSample, highlightIndices, segmentBuf, out var count);
+            if (!ok || count == 0) Assert.Fail("Expected highlight segments.");
+        }
+        var collectAlloc = GC.GetAllocatedBytesForCurrentThread() - collectBefore;
 
         var highlightBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++)
@@ -145,14 +167,16 @@ public class PerfGateTests
         var gen2Delta = GC.CollectionCount(2) - gen2Before;
 
         TestContext.Out.WriteLine(
-            $"[PerfGate] HotPaths 1000 ops: Matcher={matcherAlloc} B, Excluded={excludedAlloc} B, PinyinCacheHit={pinyinAlloc} B, FuzzyMatch={fuzzyAlloc} B, Highlight={highlightAlloc} B, BatchDelay={batchDelayAlloc} B, Gen2Delta={gen2Delta}");
+            $"[PerfGate] HotPaths 1000 ops: Matcher={matcherAlloc} B, Excluded={excludedAlloc} B, PinyinCacheHit={pinyinAlloc} B, FuzzyMatch={fuzzyAlloc} B, FuzzyMiss={fuzzyMissAlloc} B, HighlightCollect={collectAlloc} B, HighlightBuild={highlightAlloc} B, BatchDelay={batchDelayAlloc} B, Gen2Delta={gen2Delta}");
 
         Assert.Multiple(() =>
         {
             Assert.That(matcherAlloc, Is.EqualTo(0), "SearchPrecisionMatcher.IsMatch must allocate 0 B/op after warmup.");
             Assert.That(excludedAlloc, Is.EqualTo(0), "SearchManager.IsExcludedFile must allocate 0 B/op after warmup.");
             Assert.That(pinyinAlloc, Is.EqualTo(0), "PinyinAlphabet.Translate cache hit & English fast path must allocate 0 B/op after warmup.");
-            Assert.That(fuzzyAlloc, Is.LessThanOrEqualTo(2_200_000), $"StringMatcher.FuzzyMatch regression ceiling exceeded: {fuzzyAlloc} B.");
+            Assert.That(fuzzyAlloc, Is.LessThanOrEqualTo(320_000), $"StringMatcher.FuzzyMatch regression ceiling exceeded: {fuzzyAlloc} B (was 1,784,000 B).");
+            Assert.That(fuzzyMissAlloc, Is.LessThanOrEqualTo(48_000), $"StringMatcher.FuzzyMatch non-match ceiling exceeded: {fuzzyMissAlloc} B.");
+            Assert.That(collectAlloc, Is.EqualTo(0), "HighlightTextConverter.CollectSegments must allocate 0 B/op after warmup.");
             Assert.That(highlightAlloc, Is.LessThanOrEqualTo(180_000), $"HighlightTextConverter.BuildSegments regression ceiling exceeded: {highlightAlloc} B.");
             Assert.That(batchDelayAlloc, Is.EqualTo(0), "ResultBatchWindow.DelayAfter must allocate 0 B/op after warmup.");
             Assert.That(gen2Delta, Is.EqualTo(0), "Hot paths must not trigger Gen2 GC.");
@@ -505,6 +529,76 @@ public class PerfGateTests
                 Directory.Delete(tempDir, true);
             }
         }
+    }
+
+    [Test]
+    public async Task ExplorerHostedPreview_100Results_AllocatesZeroLazyAndSingleHostControlAsync()
+    {
+        var application = await GetApplicationAsync();
+#pragma warning disable VSTHRD001 // Runs on the WPF application STA dispatcher matching production UI thread affinity.
+        await application.Dispatcher.InvokeAsync(() =>
+        {
+            var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
+            var rmContextField = typeof(ResultManager).GetField("Context", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var rmSettingsProp = typeof(ResultManager).GetProperty("Settings", BindingFlags.Static | BindingFlags.NonPublic)!;
+            var previousRmContext = rmContextField.GetValue(null);
+            var previousRmSettings = rmSettingsProp.GetValue(null);
+            var api = new Mock<IPublicAPI>();
+            api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+            api.Setup(a => a.FuzzySearch(It.IsAny<string>(), It.IsAny<string>()))
+                .Returns(new Flow.Launcher.Plugin.SharedModels.MatchResult(true, Flow.Launcher.Plugin.SharedModels.SearchPrecisionScore.Regular));
+            api.Setup(a => a.LoadImageAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<bool>()))
+                .Returns(ValueTask.FromResult<System.Windows.Media.ImageSource>(null));
+            var context = new PluginInitContext { API = api.Object };
+            Flow.Launcher.Plugin.Explorer.Main.Context = context;
+            ResultManager.Init(context, new ExplorerSettings());
+            Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ResetHostForTests();
+
+            try
+            {
+                var query = new Query { ActionKeyword = string.Empty, Search = "item" };
+                var results = new List<Result>(100);
+                var lazyCount = 0;
+                for (var i = 0; i < 100; i++)
+                {
+                    var r = ResultManager.CreateFileResult($@"C:\Docs\item_{i}.txt", query);
+                    if (r.PreviewPanel != null) lazyCount++;
+                    results.Add(r);
+                }
+
+                var mainVm = (MainViewModel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+                var appSettings = new Settings();
+                mainVm.ResultAreaColumn = 1;
+
+                System.Windows.Controls.UserControl firstHost = null;
+                var distinctHosts = new HashSet<System.Windows.Controls.UserControl>();
+                foreach (var r in results)
+                {
+                    mainVm.PreviewSelectedItem = new ResultViewModel(r, appSettings);
+                    var host = mainVm.CustomizedPreviewControl;
+                    firstHost ??= host;
+                    distinctHosts.Add(host);
+                }
+
+                TestContext.Out.WriteLine(
+                    $"[PerfGate] ExplorerHostedPreview (100 results): LazyControls={lazyCount}, DistinctHostControls={distinctHosts.Count}");
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(lazyCount, Is.EqualTo(0), "Explorer results must not allocate Lazy<UserControl>.");
+                    Assert.That(distinctHosts.Count, Is.EqualTo(1), "Cycling 100 Explorer results must reuse exactly 1 PreviewPanel host.");
+                    Assert.That(firstHost, Is.InstanceOf<Flow.Launcher.Plugin.Explorer.Views.PreviewPanel>());
+                });
+            }
+            finally
+            {
+                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ResetHostForTests();
+                Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
+                rmContextField.SetValue(null, previousRmContext);
+                rmSettingsProp.SetValue(null, previousRmSettings);
+            }
+        });
+#pragma warning restore VSTHRD001
     }
 
     private static void ForceFullGc()

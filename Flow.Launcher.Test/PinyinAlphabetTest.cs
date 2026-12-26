@@ -158,5 +158,16 @@ namespace Flow.Launcher.Test
                 continueBuild.Set();
             }
         }
+
+        [Test]
+        public void StringMatcher_PrepareQuery_RespectsShouldUsePinyinToggle()
+        {
+            var settings = new Settings { ShouldUsePinyin = false, UsePolyphonicPhraseOverrides = true };
+            var matcher = new StringMatcher(new PinyinAlphabet(settings), settings);
+
+            Assert.That(matcher.FuzzyMatch("chongqi", "重启").Success, Is.False);
+            settings.ShouldUsePinyin = true;
+            Assert.That(matcher.FuzzyMatch("chongqi", "重启").Success, Is.True);
+        }
     }
 }

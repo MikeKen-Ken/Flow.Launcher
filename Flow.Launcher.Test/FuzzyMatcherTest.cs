@@ -405,5 +405,65 @@ namespace Flow.Launcher.Test
             var result = matcher.FuzzyMatch(queryString, compareString);
             ClassicAssert.AreEqual(shouldMatch, result.IsSearchPrecisionScoreMet());
         }
+
+        [Test]
+        public void PrepareQuery_ProducesIdenticalResultsToDirectFuzzyMatch_IncludingLongPooledInputs()
+        {
+            var settings = new Settings { IgnoreAccents = false, ShouldUsePinyin = false };
+            var matcher = new StringMatcher(alphabet, settings) { UserSettingSearchPrecision = SearchPrecisionScore.None };
+
+            var longQuery = new string('a', 140);
+            var longTarget = new string(' ', 75) + longQuery + " suffix";
+            var cases = new (string Query, string Target)[]
+            {
+                ("vsc", VisualStudioCode),
+                ("vs19", "Visual Studio 2019"),
+                ("sql  manag", MicrosoftSqlServerManagementStudio),
+                ("chrom", HelpCureHopeRaiseOnMindEntityChrome),
+                (longQuery, longTarget),
+                ("zzz", VisualStudioCode)
+            };
+
+            foreach (var (query, target) in cases)
+            {
+                var prepared = matcher.PrepareQuery(query);
+                var direct = matcher.FuzzyMatch(query, target);
+                var reused = matcher.FuzzyMatch(prepared, target);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(reused.Success, Is.EqualTo(direct.Success), $"Query={query}");
+                    Assert.That(reused.RawScore, Is.EqualTo(direct.RawScore), $"Query={query}");
+                    Assert.That(reused.Score, Is.EqualTo(direct.Score), $"Query={query}");
+                    Assert.That(reused.MatchData, Is.EqualTo(direct.MatchData), $"Query={query}");
+                });
+            }
+        }
+
+        [Test]
+        public void PrepareQuery_InvalidatesCacheWhenSettingsChange_AndNonMatchAllocatesMinimally()
+        {
+            var settings = new Settings { IgnoreAccents = false, ShouldUsePinyin = false };
+            var matcher = new StringMatcher(alphabet, settings) { UserSettingSearchPrecision = SearchPrecisionScore.Regular };
+
+            Assert.That(matcher.FuzzyMatch("camera", "câmera").IsSearchPrecisionScoreMet(), Is.False);
+            settings.IgnoreAccents = true;
+            Assert.That(matcher.FuzzyMatch("camera", "câmera").IsSearchPrecisionScoreMet(), Is.True);
+
+            var prepared = matcher.PrepareQuery("zzzzz");
+            for (var i = 0; i < 64; i++)
+                _ = matcher.FuzzyMatch(prepared, VisualStudioCode);
+
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 1000; i++)
+            {
+                var miss = matcher.FuzzyMatch(prepared, VisualStudioCode);
+                if (miss.Success) Assert.Fail("Expected non-match.");
+            }
+            var allocBytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            // Only the returned MatchResult instance per call (~40-48 B).
+            Assert.That(allocBytes, Is.LessThanOrEqualTo(64 * 1000), $"Non-match allocated {allocBytes} B for 1000 ops.");
+        }
     }
 }

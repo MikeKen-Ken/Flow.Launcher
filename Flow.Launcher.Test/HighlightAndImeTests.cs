@@ -1,11 +1,15 @@
+using System;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using Flow.Launcher.Converters;
 using Flow.Launcher.Helper;
 using Flow.Launcher.Infrastructure.UserSettings;
+using Flow.Launcher.ViewModel;
 using NUnit.Framework;
 
 namespace Flow.Launcher.Test;
@@ -199,5 +203,103 @@ public class HighlightAndImeTests
         Assert.That(tracker.ShouldIgnoreKeyDown(Key.Down, "n"), Is.True);
         tracker.Reset();
         Assert.That(tracker.IsComposing, Is.False);
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void HighlightTextConverter_SupportsArrayReadOnlyListAndLongText()
+    {
+        var converter = new HighlightTextConverter();
+        int[] shortArray = [5, 6, 7, 8];
+        var shortInline = converter.Convert(["Flow.Launcher.exe", shortArray], typeof(Inline), null, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.That(shortInline, Is.InstanceOf<Span>());
+        Assert.That(((Span)shortInline).Inlines.Count, Is.EqualTo(3));
+
+        var longText = new string('z', 300);
+        int[] longArray = [10, 11, 290, 291, 292];
+        var longInline = converter.Convert([longText, longArray], typeof(Inline), null, System.Globalization.CultureInfo.InvariantCulture);
+        Assert.That(longInline, Is.InstanceOf<Span>());
+        Assert.That(((Span)longInline).Inlines.Count, Is.EqualTo(5));
+    }
+
+    [Test]
+    public void HighlightTextConverter_TryCollectSegments_AllocatesZeroBytesAndGuardsOverflow()
+    {
+        const string shortText = "Flow.Launcher.exe";
+        int[] shortIndices = [5, 6, 7, 8, 14, 15, 16];
+        var longText = new string('a', 300);
+        int[] longIndices = [100, 101, 102, 280, 281];
+        Span<(int Start, int Length, bool IsHighlighted)> buffer = stackalloc (int, int, bool)[16];
+        Span<(int Start, int Length, bool IsHighlighted)> tinyBuffer = stackalloc (int, int, bool)[2];
+
+        Assert.That(HighlightTextConverter.TryCollectSegments(shortText, shortIndices, tinyBuffer, out _), Is.False);
+        Assert.That(HighlightTextConverter.TryCollectSegments(shortText, [], Span<(int, int, bool)>.Empty, out _), Is.False);
+
+        for (var i = 0; i < 64; i++)
+        {
+            _ = HighlightTextConverter.TryCollectSegments(shortText, shortIndices, buffer, out _);
+            _ = HighlightTextConverter.TryCollectSegments(longText, longIndices, buffer, out _);
+        }
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            var ok1 = HighlightTextConverter.TryCollectSegments(shortText, shortIndices, buffer, out var shortCount);
+            var ok2 = HighlightTextConverter.TryCollectSegments(longText, longIndices, buffer, out var longCount);
+            if (!ok1 || !ok2 || shortCount != 4 || longCount != 5)
+                Assert.Fail($"Unexpected segment counts: {ok1}/{shortCount}, {ok2}/{longCount}");
+        }
+        var alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.That(alloc, Is.EqualTo(0), $"TryCollectSegments must allocate 0 B after warmup, got {alloc} B.");
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void FormattedTextProperty_TransitionsBetweenSpanPlainRunAndNullCleanly()
+    {
+        var textBlock = new TextBlock();
+        var span = new Span();
+        span.Inlines.Add(new Run("Fl"));
+        span.Inlines.Add(new Run("ow"));
+
+        textBlock.SetValue(ResultsViewModel.FormattedTextProperty, span);
+        Assert.That(textBlock.Inlines.Count, Is.EqualTo(1));
+
+        textBlock.SetValue(ResultsViewModel.FormattedTextProperty, new Run("PlainTitle"));
+        Assert.That(textBlock.Text, Is.EqualTo("PlainTitle"));
+
+        var span2 = new Span();
+        span2.Inlines.Add(new Run("New"));
+        textBlock.SetValue(ResultsViewModel.FormattedTextProperty, span2);
+        Assert.That(textBlock.Inlines.Count, Is.EqualTo(1));
+
+        textBlock.SetValue(ResultsViewModel.FormattedTextProperty, null);
+        Assert.Multiple(() =>
+        {
+            Assert.That(textBlock.Text, Is.Empty);
+            Assert.That(textBlock.Inlines.Count, Is.EqualTo(0));
+        });
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void ResultListBox_SharesConvertersAtListBoxLevelAndRemovesRedundantTitleTextBinding()
+    {
+        var listBox = new ResultListBox();
+        Assert.Multiple(() =>
+        {
+            Assert.That(listBox.Resources["HighlightTextConverter"], Is.InstanceOf<HighlightTextConverter>());
+            Assert.That(listBox.Resources["OrdinalConverter"], Is.InstanceOf<OrdinalConverter>());
+            Assert.That(listBox.Resources["OpenResultHotkeyVisibilityConverter"], Is.InstanceOf<OpenResultHotkeyVisibilityConverter>());
+        });
+
+        var xamlPath = Path.GetFullPath(Path.Combine(TestContext.CurrentContext.TestDirectory, "..", "..", "..", "..", "Flow.Launcher", "ResultListBox.xaml"));
+        var xaml = File.ReadAllText(xamlPath);
+        Assert.Multiple(() =>
+        {
+            Assert.That(xaml, Does.Not.Contain("Text=\"{Binding Result.Title}\""));
+            Assert.That(xaml, Does.Not.Contain("<Grid.Resources>"));
+        });
     }
 }

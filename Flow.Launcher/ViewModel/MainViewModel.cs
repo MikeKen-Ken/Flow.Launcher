@@ -1067,11 +1067,114 @@ namespace Flow.Launcher.ViewModel
             NotifyUiStatusChanged();
         }
 
+        private UserControl _activeCustomizedPreview;
+        private IHostedPreviewDescriptor _activeHostedPreviewDescriptor;
+        private volatile bool _customizedPreviewDirty;
+
         public Visibility ShowCustomizedPreview
-            => InternalPreviewVisible && PreviewSelectedItem?.Result.PreviewPanel != null ? Visibility.Visible : Visibility.Collapsed;
+            => InternalPreviewVisible && (PreviewSelectedItem?.Result.HostedPreview != null || PreviewSelectedItem?.Result.PreviewPanel != null)
+                ? Visibility.Visible
+                : Visibility.Collapsed;
 
         public UserControl CustomizedPreviewControl
-            => ShowCustomizedPreview == Visibility.Visible ? PreviewSelectedItem?.Result.PreviewPanel.Value : null;
+        {
+            get
+            {
+                if (_customizedPreviewDirty
+                    && (Application.Current?.Dispatcher?.CheckAccess() ?? Thread.CurrentThread.GetApartmentState() == ApartmentState.STA))
+                {
+                    SyncCustomizedPreview();
+                }
+
+                return ShowCustomizedPreview == Visibility.Visible ? _activeCustomizedPreview : null;
+            }
+        }
+
+        private void InvalidateCustomizedPreview()
+        {
+            _customizedPreviewDirty = true;
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null)
+            {
+                if (dispatcher.CheckAccess())
+                {
+                    SyncCustomizedPreview();
+                    OnPropertyChanged(nameof(ShowCustomizedPreview));
+                    OnPropertyChanged(nameof(CustomizedPreviewControl));
+                }
+                else
+                {
+                    _ = dispatcher.BeginInvoke(() =>
+                    {
+                        SyncCustomizedPreview();
+                        OnPropertyChanged(nameof(ShowCustomizedPreview));
+                        OnPropertyChanged(nameof(CustomizedPreviewControl));
+                    });
+                }
+                return;
+            }
+
+            if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA)
+            {
+                SyncCustomizedPreview();
+            }
+
+            OnPropertyChanged(nameof(ShowCustomizedPreview));
+            OnPropertyChanged(nameof(CustomizedPreviewControl));
+        }
+
+        private void SyncCustomizedPreview()
+        {
+            if (!_customizedPreviewDirty)
+                return;
+
+            _customizedPreviewDirty = false;
+            var isInternalVisible = _resultAreaColumn == ResultAreaColumnPreviewShown;
+            var result = _previewSelectedItem?.Result;
+
+            var prevDescriptor = _activeHostedPreviewDescriptor;
+            var prevControl = _activeCustomizedPreview;
+
+            if (!isInternalVisible || result == null)
+            {
+                _activeHostedPreviewDescriptor = null;
+                _activeCustomizedPreview = null;
+                prevDescriptor?.UnbindHostedPreview(prevControl);
+                return;
+            }
+
+            if (result.HostedPreview is { } descriptor)
+            {
+                if (!ReferenceEquals(prevDescriptor, descriptor))
+                {
+                    var nextControl = descriptor.BindHostedPreview();
+                    if (prevDescriptor != null && !ReferenceEquals(prevControl, nextControl))
+                    {
+                        _activeHostedPreviewDescriptor = descriptor;
+                        _activeCustomizedPreview = nextControl;
+                        prevDescriptor.UnbindHostedPreview(prevControl);
+                        return;
+                    }
+
+                    _activeHostedPreviewDescriptor = descriptor;
+                    _activeCustomizedPreview = nextControl;
+                }
+
+                return;
+            }
+
+            if (result.PreviewPanel is { } legacyPanel)
+            {
+                _activeHostedPreviewDescriptor = null;
+                _activeCustomizedPreview = legacyPanel.Value;
+                prevDescriptor?.UnbindHostedPreview(prevControl);
+                return;
+            }
+
+            _activeHostedPreviewDescriptor = null;
+            _activeCustomizedPreview = null;
+            prevDescriptor?.UnbindHostedPreview(prevControl);
+        }
 
         public Visibility ProgressBarVisibility { get; set; }
         public Visibility MainWindowVisibility { get; set; }
@@ -1335,6 +1438,7 @@ namespace Flow.Launcher.ViewModel
             {
                 _previewSelectedItem = value;
                 OnPropertyChanged();
+                InvalidateCustomizedPreview();
             }
         }
 
@@ -1356,7 +1460,21 @@ namespace Flow.Launcher.ViewModel
             }
         }
 
-        public int ResultAreaColumn { get; set; } = ResultAreaColumnPreviewShown;
+        private int _resultAreaColumn = ResultAreaColumnPreviewShown;
+        public int ResultAreaColumn
+        {
+            get => _resultAreaColumn;
+            set
+            {
+                if (_resultAreaColumn == value)
+                    return;
+
+                _resultAreaColumn = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(InternalPreviewVisible));
+                InvalidateCustomizedPreview();
+            }
+        }
 
         // Tracks whether Flow opened an external preview.
         // This can be stale if external preview program closes the preview or exit without notifying Flow.

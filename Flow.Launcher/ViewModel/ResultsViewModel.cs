@@ -459,11 +459,22 @@ namespace Flow.Launcher.ViewModel
         {
             if (d is not TextBlock textBlock) return;
 
+            if (e.NewValue is null)
+            {
+                textBlock.Inlines.Clear();
+                textBlock.Text = string.Empty;
+                return;
+            }
+
+            if (e.NewValue is Run plainRun && plainRun.Style is null)
+            {
+                textBlock.Text = plainRun.Text;
+                return;
+            }
+
             var inline = (Inline)e.NewValue;
-
+            textBlock.ClearValue(TextBlock.TextProperty);
             textBlock.Inlines.Clear();
-            if (inline == null) return;
-
             textBlock.Inlines.Add(inline);
         }
 

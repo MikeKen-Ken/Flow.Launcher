@@ -153,7 +153,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 {
                     FilePath = path,
                 },
-                PreviewPanel = new Lazy<UserControl>(() => new PreviewPanel(Settings, path, ResultType.Folder)),
+                HostedPreview = new ExplorerPreviewDescriptor(Settings, path, ResultType.Folder),
                 Action = c =>
                 {
                     if (c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Alt)
@@ -372,7 +372,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                                         highlightData,
                 Score = score,
                 CopyText = filePath,
-                PreviewPanel = new Lazy<UserControl>(() => new PreviewPanel(Settings, filePath, ResultType.File)),
+                HostedPreview = new ExplorerPreviewDescriptor(Settings, filePath, ResultType.File),
                 Action = c =>
                 {
                     if (c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Alt)

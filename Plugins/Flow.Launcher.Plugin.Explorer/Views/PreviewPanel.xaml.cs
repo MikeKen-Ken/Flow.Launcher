@@ -17,10 +17,37 @@ namespace Flow.Launcher.Plugin.Explorer.Views;
 
 #nullable enable
 
+internal sealed record ExplorerPreviewMetadata(Settings Settings, string FilePath, ResultType Type);
+
+internal sealed class ExplorerPreviewDescriptor : IHostedPreviewDescriptor
+{
+    internal ExplorerPreviewMetadata Metadata { get; }
+
+    public ExplorerPreviewDescriptor(Settings settings, string filePath, ResultType type)
+    {
+        Metadata = new ExplorerPreviewMetadata(settings, filePath, type);
+    }
+
+    public UserControl BindHostedPreview() => PreviewPanel.AcquireHostAndBind(Metadata);
+
+    public void UnbindHostedPreview(UserControl control)
+    {
+        if (control is PreviewPanel panel)
+        {
+            panel.Unbind();
+        }
+    }
+}
+
 [INotifyPropertyChanged]
 public partial class PreviewPanel : UserControl
 {
     private static readonly string ClassName = nameof(PreviewPanel);
+
+    [ThreadStatic]
+    private static PreviewPanel? _hostPanel;
+
+    private ExplorerPreviewMetadata? _boundMetadata;
 
     public string FilePath { get; private set; } = string.Empty;
     public string FileName { get; private set; } = string.Empty;
@@ -38,7 +65,7 @@ public partial class PreviewPanel : UserControl
     private ImageSource? _previewImage;
 
     private CancellationTokenSource? _cts;
-    private readonly ResultType _type;
+    private ResultType _type;
     private bool _needsReload;
     private Settings Settings { get; set; }
 
@@ -59,21 +86,71 @@ public partial class PreviewPanel : UserControl
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    public PreviewPanel(Settings settings, string filePath, ResultType type)
+    private PreviewPanel(Settings settings)
     {
         Settings = settings;
-        _type = type;
-        FilePath = filePath;
-        FileName = Path.GetFileName(filePath);
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+    }
+
+    public PreviewPanel(Settings settings, string filePath, ResultType type)
+        : this(settings)
+    {
+        Bind(new ExplorerPreviewMetadata(settings, filePath, type));
+    }
+
+    internal static PreviewPanel AcquireHostAndBind(ExplorerPreviewMetadata metadata)
+    {
+        var host = _hostPanel;
+        if (host is null
+            || !host.Dispatcher.CheckAccess()
+            || host.Dispatcher.HasShutdownStarted
+            || host.Dispatcher.HasShutdownFinished)
+        {
+            host = new PreviewPanel(metadata.Settings);
+            _hostPanel = host;
+        }
+
+        host.Bind(metadata);
+        return host;
+    }
+
+    internal static void ResetHostForTests()
+    {
+        _hostPanel?.Unbind();
+        _hostPanel = null;
+    }
+
+    internal void Bind(ExplorerPreviewMetadata metadata)
+    {
+        _boundMetadata = metadata;
+        Settings = metadata.Settings;
+        _type = metadata.Type;
+        FilePath = metadata.FilePath;
+        FileName = Path.GetFileName(metadata.FilePath);
+        _needsReload = false;
+
+        OnPropertyChanged(nameof(FilePath));
+        OnPropertyChanged(nameof(FileName));
+        OnPropertyChanged(nameof(FileSizeVisibility));
+        OnPropertyChanged(nameof(CreatedAtVisibility));
+        OnPropertyChanged(nameof(LastModifiedAtVisibility));
+        OnPropertyChanged(nameof(FileInfoVisibility));
+
         StartLoading(resetMetadata: true);
+    }
+
+    internal void Unbind()
+    {
+        DisposeCts();
+        PreviewImage = null;
+        _needsReload = true;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!_needsReload)
+        if (!_needsReload || _boundMetadata is null)
             return;
 
         _needsReload = false;
@@ -82,9 +159,7 @@ public partial class PreviewPanel : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
-        DisposeCts();
-        PreviewImage = null;
-        _needsReload = true;
+        Unbind();
     }
 
     private void StartLoading(bool resetMetadata)

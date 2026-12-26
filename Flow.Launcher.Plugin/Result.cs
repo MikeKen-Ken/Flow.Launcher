@@ -272,6 +272,13 @@ namespace Flow.Launcher.Plugin
         public Lazy<UserControl> PreviewPanel { get; set; }
 
         /// <summary>
+        /// Optional lightweight descriptor for a single hosted preview control reused across results.
+        /// Preferred over <see cref="PreviewPanel"/> to avoid allocating one <see cref="Lazy{T}"/> per result.
+        /// </summary>
+        [JsonIgnore]
+        public IHostedPreviewDescriptor HostedPreview { get; set; }
+
+        /// <summary>
         /// Progress bar display. Providing an int value between 0-100 will trigger the progress bar to be displayed on the result
         /// </summary>
         public int? ProgressBar { get; set; }
@@ -379,6 +386,7 @@ namespace Flow.Launcher.Plugin
                 TitleToolTip = TitleToolTip,
                 SubTitleToolTip = SubTitleToolTip,
                 PreviewPanel = PreviewPanel,
+                HostedPreview = HostedPreview,
                 ProgressBar = ProgressBar,
                 ProgressBarColor = ProgressBarColor,
                 Preview = Preview is null ? null : Preview with { },
@@ -489,5 +497,24 @@ namespace Flow.Launcher.Plugin
         /// </summary>
         [JsonStringEnumMemberName("always")]
         Always,
+    }
+
+    /// <summary>
+    /// Lightweight descriptor that binds result metadata into a reusable preview control hosted by the shell.
+    /// If <see cref="BindHostedPreview"/> returns a new control instance different from the previous one,
+    /// the shell invokes <see cref="UnbindHostedPreview"/> on the previous descriptor/control pair.
+    /// </summary>
+    public interface IHostedPreviewDescriptor
+    {
+        /// <summary>
+        /// Binds this result's metadata into a reusable preview control and returns the host control.
+        /// </summary>
+        UserControl BindHostedPreview();
+
+        /// <summary>
+        /// Detaches or cancels active work on the hosted preview control when this result is no longer shown.
+        /// </summary>
+        /// <param name="control">The hosted preview control previously returned by <see cref="BindHostedPreview"/>.</param>
+        void UnbindHostedPreview(UserControl control);
     }
 }

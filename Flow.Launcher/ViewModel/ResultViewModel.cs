@@ -74,7 +74,7 @@ namespace Flow.Launcher.ViewModel
 
         public Settings Settings { get; }
 
-        public Visibility ShowDefaultPreview => Result.PreviewPanel == null ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ShowDefaultPreview => Result.PreviewPanel == null && Result.HostedPreview == null ? Visibility.Visible : Visibility.Collapsed;
 
         public Visibility ShowIcon
         {

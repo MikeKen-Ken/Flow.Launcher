@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
@@ -17,29 +18,129 @@ public class HighlightTextConverter : IMultiValueConverter
         if (value[0] is not string text)
             return new Run(string.Empty);
 
-        if (value[1] is not List<int> { Count: > 0 } highlightData)
+        if (text.Length == 0)
+            return new Run(string.Empty);
+
+        if (value[1] is not IReadOnlyList<int> { Count: > 0 } highlightData)
             // No highlight data, just return the text
             return new Run(text);
 
-        var segments = BuildSegments(text, highlightData);
-        if (segments.Count == 1 && !segments[0].IsHighlighted)
-            return new Run(text);
+        bool[] rentedMask = null;
+        Span<bool> mask = text.Length <= 256
+            ? stackalloc bool[text.Length]
+            : (rentedMask = ArrayPool<bool>.Shared.Rent(text.Length)).AsSpan(0, text.Length);
 
-        var highlightStyle = Application.Current?.TryFindResource("HighlightStyle") as Style;
-        var span = new Span();
-
-        foreach (var (start, length, isHighlighted) in segments)
+        try
         {
-            var run = new Run(text.Substring(start, length));
-            if (isHighlighted && highlightStyle != null)
+            if (rentedMask != null)
             {
-                run.Style = highlightStyle;
+                mask.Clear();
             }
 
-            span.Inlines.Add(run);
+            if (!MarkHighlights(mask, text.Length, highlightData))
+                return new Run(text);
+
+            var highlightStyle = Application.Current?.TryFindResource("HighlightStyle") as Style;
+            var span = new Span();
+
+            var start = 0;
+            var current = mask[0];
+            for (var i = 1; i < text.Length; i++)
+            {
+                if (mask[i] != current)
+                {
+                    AddRun(span, text, start, i - start, current, highlightStyle);
+                    start = i;
+                    current = mask[i];
+                }
+            }
+
+            AddRun(span, text, start, text.Length - start, current, highlightStyle);
+            return span;
+        }
+        finally
+        {
+            if (rentedMask != null)
+            {
+                ArrayPool<bool>.Shared.Return(rentedMask);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Zero-allocation segment coalescer writing contiguous highlight runs into <paramref name="destination"/>.
+    /// Returns <c>false</c> when <paramref name="destination"/> is too small to hold all coalesced segments.
+    /// </summary>
+    internal static bool TryCollectSegments(
+        ReadOnlySpan<char> text,
+        IReadOnlyList<int> highlightData,
+        Span<(int Start, int Length, bool IsHighlighted)> destination,
+        out int written)
+    {
+        written = 0;
+        if (text.IsEmpty)
+            return true;
+
+        if (highlightData == null || highlightData.Count == 0)
+        {
+            if (destination.IsEmpty)
+                return false;
+
+            destination[0] = (0, text.Length, false);
+            written = 1;
+            return true;
         }
 
-        return span;
+        bool[] rentedMask = null;
+        Span<bool> mask = text.Length <= 256
+            ? stackalloc bool[text.Length]
+            : (rentedMask = ArrayPool<bool>.Shared.Rent(text.Length)).AsSpan(0, text.Length);
+
+        try
+        {
+            if (rentedMask != null)
+            {
+                mask.Clear();
+            }
+
+            if (!MarkHighlights(mask, text.Length, highlightData))
+            {
+                if (destination.IsEmpty)
+                    return false;
+
+                destination[0] = (0, text.Length, false);
+                written = 1;
+                return true;
+            }
+
+            var start = 0;
+            var current = mask[0];
+            for (var i = 1; i < text.Length; i++)
+            {
+                if (mask[i] != current)
+                {
+                    if ((uint)written >= (uint)destination.Length)
+                        return false;
+
+                    destination[written++] = (start, i - start, current);
+                    start = i;
+                    current = mask[i];
+                }
+            }
+
+            if ((uint)written >= (uint)destination.Length)
+                return false;
+
+            destination[written++] = (start, text.Length - start, current);
+            return true;
+        }
+        finally
+        {
+            if (rentedMask != null)
+            {
+                ArrayPool<bool>.Shared.Return(rentedMask);
+            }
+        }
     }
 
     /// <summary>
@@ -59,21 +160,19 @@ public class HighlightTextConverter : IMultiValueConverter
             return segments;
         }
 
-        if (text.Length <= 256)
+        bool[] rentedMask = null;
+        Span<bool> mask = text.Length <= 256
+            ? stackalloc bool[text.Length]
+            : (rentedMask = ArrayPool<bool>.Shared.Rent(text.Length)).AsSpan(0, text.Length);
+
+        try
         {
-            Span<bool> mask = stackalloc bool[text.Length];
-            var anyMarked = false;
-            for (var i = 0; i < highlightData.Count; i++)
+            if (rentedMask != null)
             {
-                var idx = highlightData[i];
-                if ((uint)idx < (uint)text.Length)
-                {
-                    mask[idx] = true;
-                    anyMarked = true;
-                }
+                mask.Clear();
             }
 
-            if (!anyMarked)
+            if (!MarkHighlights(mask, text.Length, highlightData))
             {
                 segments.Add((0, text.Length, false));
                 return segments;
@@ -94,38 +193,40 @@ public class HighlightTextConverter : IMultiValueConverter
             segments.Add((start, text.Length - start, current));
             return segments;
         }
+        finally
+        {
+            if (rentedMask != null)
+            {
+                ArrayPool<bool>.Shared.Return(rentedMask);
+            }
+        }
+    }
 
-        var highlightedSet = new HashSet<int>();
+    private static bool MarkHighlights(Span<bool> mask, int textLength, IReadOnlyList<int> highlightData)
+    {
+        var anyMarked = false;
         for (var i = 0; i < highlightData.Count; i++)
         {
             var idx = highlightData[i];
-            if ((uint)idx < (uint)text.Length)
+            if ((uint)idx < (uint)textLength)
             {
-                highlightedSet.Add(idx);
+                mask[idx] = true;
+                anyMarked = true;
             }
         }
 
-        if (highlightedSet.Count == 0)
+        return anyMarked;
+    }
+
+    private static void AddRun(Span span, string text, int start, int length, bool isHighlighted, Style highlightStyle)
+    {
+        var run = new Run(text.Substring(start, length));
+        if (isHighlighted && highlightStyle != null)
         {
-            segments.Add((0, text.Length, false));
-            return segments;
+            run.Style = highlightStyle;
         }
 
-        var segStart = 0;
-        var segHighlight = highlightedSet.Contains(0);
-        for (var i = 1; i < text.Length; i++)
-        {
-            var isHighlight = highlightedSet.Contains(i);
-            if (isHighlight != segHighlight)
-            {
-                segments.Add((segStart, i - segStart, segHighlight));
-                segStart = i;
-                segHighlight = isHighlight;
-            }
-        }
-
-        segments.Add((segStart, text.Length - segStart, segHighlight));
-        return segments;
+        span.Inlines.Add(run);
     }
 
     public object[] ConvertBack(object value, Type[] targetType, object parameter, CultureInfo culture)

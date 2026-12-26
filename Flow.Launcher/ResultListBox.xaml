@@ -39,6 +39,9 @@
         <converter:IconRadiusConverter x:Key="IconRadiusConverter" />
         <converter:DiameterToCenterPointConverter x:Key="DiameterToCenterPointConverter" />
         <converter:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+        <converter:HighlightTextConverter x:Key="HighlightTextConverter" />
+        <converter:OrdinalConverter x:Key="OrdinalConverter" />
+        <converter:OpenResultHotkeyVisibilityConverter x:Key="OpenResultHotkeyVisibilityConverter" />
         <Style x:Key="HistoryActionChipStyle" TargetType="Border">
             <Setter Property="Margin" Value="7 0 7 0" />
             <Setter Property="MaxWidth" Value="160" />
@@ -77,11 +80,6 @@
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"
                         UseLayoutRounding="False">
-                        <Grid.Resources>
-                            <converter:HighlightTextConverter x:Key="HighlightTextConverter" />
-                            <converter:OrdinalConverter x:Key="OrdinalConverter" />
-                            <converter:OpenResultHotkeyVisibilityConverter x:Key="OpenResultHotkeyVisibilityConverter" />
-                        </Grid.Resources>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Style="{DynamicResource ImageAreaWidth}" />
                             <ColumnDefinition Width="9*" />
@@ -272,7 +270,6 @@
                                 FontSize="{Binding Settings.ResultItemFontSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                 IsEnabled="False"
                                 Style="{DynamicResource ItemTitleStyle}"
-                                Text="{Binding Result.Title}"
                                 TextTrimming="CharacterEllipsis"
                                 ToolTip="{Binding ShowTitleToolTip}"
                                 ToolTipService.ShowOnDisabled="True">

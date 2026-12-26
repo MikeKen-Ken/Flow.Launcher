@@ -597,73 +597,140 @@ namespace Flow.Launcher.Test.Plugins
 
         [Test]
         [Apartment(System.Threading.ApartmentState.STA)]
-        public void PreviewPanel_SwitchingResultsAndReloading_NeverCrossContaminatesOrDropsImage()
+        public void PreviewPanel_HostedDescriptor_ReusesSingleHostAcrossResultsDefaultAndLegacyPanels()
         {
-            var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
-            var loadCalls = 0;
-            var fakeImage = new System.Windows.Media.DrawingImage();
-            fakeImage.Freeze();
-            var api = new Moq.Mock<IPublicAPI>();
-            api.Setup(a => a.GetTranslation(Moq.It.IsAny<string>())).Returns((string key) => key);
-            api.Setup(a => a.FuzzySearch(Moq.It.IsAny<string>(), Moq.It.IsAny<string>()))
-                .Returns(new Flow.Launcher.Plugin.SharedModels.MatchResult(true, Flow.Launcher.Plugin.SharedModels.SearchPrecisionScore.Regular));
-            api.Setup(a => a.LoadImageAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<bool>(), Moq.It.IsAny<bool>()))
-                .Returns((string _, bool _, bool _) =>
-                {
-                    System.Threading.Interlocked.Increment(ref loadCalls);
-                    return System.Threading.Tasks.ValueTask.FromResult<System.Windows.Media.ImageSource>(fakeImage);
-                });
-            var context = new PluginInitContext { API = api.Object };
-            Flow.Launcher.Plugin.Explorer.Main.Context = context;
-            ResultManager.Init(context, new Settings());
-
-            try
+            var run = () =>
             {
-                var query = new Query { ActionKeyword = string.Empty, Search = "doc" };
-                var resultA = ResultManager.CreateFileResult(@"C:\Docs\alpha.txt", query);
-                var resultB = ResultManager.CreateFileResult(@"C:\Docs\beta.pdf", query);
-                var resultC = ResultManager.CreateFileResult(@"C:\Docs\gamma.md", query);
+                var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
+                var loadCalls = 0;
+                var fakeImage = new System.Windows.Media.DrawingImage();
+                fakeImage.Freeze();
+                var api = new Moq.Mock<IPublicAPI>();
+                api.Setup(a => a.GetTranslation(Moq.It.IsAny<string>())).Returns((string key) => key);
+                api.Setup(a => a.FuzzySearch(Moq.It.IsAny<string>(), Moq.It.IsAny<string>()))
+                    .Returns(new Flow.Launcher.Plugin.SharedModels.MatchResult(true, Flow.Launcher.Plugin.SharedModels.SearchPrecisionScore.Regular));
+                api.Setup(a => a.LoadImageAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<bool>(), Moq.It.IsAny<bool>()))
+                    .Returns((string _, bool _, bool _) =>
+                    {
+                        System.Threading.Interlocked.Increment(ref loadCalls);
+                        return System.Threading.Tasks.ValueTask.FromResult<System.Windows.Media.ImageSource>(fakeImage);
+                    });
+                var context = new PluginInitContext { API = api.Object };
+                Flow.Launcher.Plugin.Explorer.Main.Context = context;
+                var settings = new Settings();
+                ResultManager.Init(context, settings);
+                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ResetHostForTests();
 
-                var panelA = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultA.PreviewPanel.Value;
-                panelA.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
-                panelA.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
-
-                var panelB = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultB.PreviewPanel.Value;
-                panelB.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
-
-                var panelC = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultC.PreviewPanel.Value;
-
-                Assert.Multiple(() =>
+                try
                 {
-                    Assert.That(panelB, Is.Not.SameAs(panelA));
-                    Assert.That(panelC, Is.Not.SameAs(panelA));
-                    Assert.That(panelC, Is.Not.SameAs(panelB));
-                    Assert.That(panelA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
-                    Assert.That(panelA.FileName, Is.EqualTo("alpha.txt"));
-                    Assert.That(panelA.PreviewImage, Is.Null, "Unloading panel A must clear PreviewImage.");
-                    Assert.That(panelB.FilePath, Is.EqualTo(@"C:\Docs\beta.pdf"));
-                    Assert.That(panelC.FilePath, Is.EqualTo(@"C:\Docs\gamma.md"));
-                });
+                    var query = new Query { ActionKeyword = string.Empty, Search = "doc" };
+                    var resultA = ResultManager.CreateFileResult(@"C:\Docs\alpha.txt", query);
+                    var resultB = ResultManager.CreateFileResult(@"C:\Docs\beta.pdf", query);
+                    var resultC = ResultManager.CreateFolderResult("gamma", @"C:\Docs\gamma", @"C:\Docs\gamma", query);
+                    var defaultResult = new Result { Title = "plain-default" };
+                    var legacyControl = new System.Windows.Controls.UserControl();
+                    var legacyResult = new Result
+                    {
+                        Title = "legacy-custom",
+                        PreviewPanel = new Lazy<System.Windows.Controls.UserControl>(() => legacyControl)
+                    };
 
-                var loadsBeforeReload = loadCalls;
-                panelA.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.LoadedEvent));
-                var deadline = Environment.TickCount64 + 2000;
-                while (panelA.PreviewImage == null && Environment.TickCount64 < deadline)
-                {
-                    panelA.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
-                    System.Threading.Thread.Sleep(5);
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(resultA.PreviewPanel, Is.Null);
+                        Assert.That(resultB.PreviewPanel, Is.Null);
+                        Assert.That(resultC.PreviewPanel, Is.Null);
+                        Assert.That(resultA.HostedPreview, Is.Not.Null);
+                        Assert.That(resultB.HostedPreview, Is.Not.Null);
+                        Assert.That(resultC.HostedPreview, Is.Not.Null);
+                    });
+
+                    var mainVm = (Flow.Launcher.ViewModel.MainViewModel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Flow.Launcher.ViewModel.MainViewModel));
+                    var appSettings = new Flow.Launcher.Infrastructure.UserSettings.Settings();
+                    mainVm.ResultAreaColumn = 1; // ResultAreaColumnPreviewShown
+
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(resultA, appSettings);
+                    var hostA = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)mainVm.CustomizedPreviewControl;
+                    Assert.That(hostA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
+
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(resultB, appSettings);
+                    var hostB = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)mainVm.CustomizedPreviewControl;
+                    Assert.That(hostB, Is.SameAs(hostA));
+                    Assert.That(hostB.FilePath, Is.EqualTo(@"C:\Docs\beta.pdf"));
+
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(resultC, appSettings);
+                    var hostC = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)mainVm.CustomizedPreviewControl;
+                    Assert.That(hostC, Is.SameAs(hostA));
+                    Assert.That(hostC.FilePath, Is.EqualTo(@"C:\Docs\gamma"));
+
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(resultA, appSettings);
+                    var hostBackToA = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)mainVm.CustomizedPreviewControl;
+                    Assert.That(hostBackToA, Is.SameAs(hostA));
+                    Assert.That(hostBackToA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
+                    Assert.That(hostBackToA.FileName, Is.EqualTo("alpha.txt"));
+
+                    // Wait for image load on A before switching away.
+                    var deadline = Environment.TickCount64 + 2000;
+                    while (hostBackToA.PreviewImage == null && Environment.TickCount64 < deadline)
+                    {
+                        hostBackToA.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+                        System.Threading.Thread.Sleep(5);
+                    }
+                    Assert.That(hostBackToA.PreviewImage, Is.SameAs(fakeImage));
+
+                    // Switch to default preview -> unbinds host and clears PreviewImage.
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(defaultResult, appSettings);
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(mainVm.CustomizedPreviewControl, Is.Null);
+                        Assert.That(hostA.PreviewImage, Is.Null);
+                    });
+
+                    // Switch to legacy Lazy<UserControl> preview -> remains compatible.
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(legacyResult, appSettings);
+                    Assert.That(mainVm.CustomizedPreviewControl, Is.SameAs(legacyControl));
+
+                    // Reopen hosted preview on A -> reuses same host and reloads PreviewImage.
+                    var loadsBeforeReopen = loadCalls;
+                    mainVm.PreviewSelectedItem = new Flow.Launcher.ViewModel.ResultViewModel(resultA, appSettings);
+                    var hostReopened = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)mainVm.CustomizedPreviewControl;
+                    deadline = Environment.TickCount64 + 2000;
+                    while (hostReopened.PreviewImage == null && Environment.TickCount64 < deadline)
+                    {
+                        hostReopened.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+                        System.Threading.Thread.Sleep(5);
+                    }
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(hostReopened, Is.SameAs(hostA));
+                        Assert.That(loadCalls, Is.GreaterThan(loadsBeforeReopen));
+                        Assert.That(hostReopened.PreviewImage, Is.SameAs(fakeImage));
+                    });
+
+                    // Closing preview unbinds host and clears PreviewImage.
+                    mainVm.ResultAreaColumn = 3; // ResultAreaColumnPreviewHidden
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(mainVm.CustomizedPreviewControl, Is.Null);
+                        Assert.That(hostA.PreviewImage, Is.Null);
+                    });
                 }
-
-                Assert.Multiple(() =>
+                finally
                 {
-                    Assert.That(loadCalls, Is.GreaterThan(loadsBeforeReload), "Re-attaching panel A must reload its preview image.");
-                    Assert.That(panelA.PreviewImage, Is.SameAs(fakeImage));
-                    Assert.That(panelA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
-                });
-            }
-            finally
+                    Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ResetHostForTests();
+                    Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
+                }
+            };
+
+            if (System.Windows.Application.Current?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
             {
-                Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
+#pragma warning disable VSTHRD001
+                dispatcher.Invoke(run);
+#pragma warning restore VSTHRD001
+            }
+            else
+            {
+                run();
             }
         }
     }
