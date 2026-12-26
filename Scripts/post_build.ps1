@@ -10,11 +10,11 @@ function ConvertTo-PackageVersion ([string]$version) {
         return "$($Matches.major).$($Matches.minor).$($Matches.patch)"
     }
 
-    if ($version -match '^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$') {
+    if ($version -match '^\d+\.\d+\.\d+(?:-[A-Za-z][0-9A-Za-z-]*)?$') {
         return $version
     }
 
-    throw "Package version '$version' must be SemVer-compatible."
+    throw "Package version '$version' must be Squirrel-compatible (SemVer-compatible without dots or build metadata in prerelease tags)."
 }
 
 function Build-Version {

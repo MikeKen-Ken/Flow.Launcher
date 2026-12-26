@@ -44,7 +44,7 @@ jobs:
             $buildVersion
           }
           else {
-            "$env:VersionPrefix-ci.${{ github.run_number }}"
+            "$env:VersionPrefix-ci${{ github.run_number }}"
           }
 
           "flow_version=$buildVersion" >> $env:GITHUB_OUTPUT

@@ -9,7 +9,7 @@ namespace Flow.Launcher.Test;
 public class PostBuildVersionScriptTest
 {
     [TestCase("2.1.3.42", "2.1.3")]
-    [TestCase("2.1.3-ci.42", "2.1.3-ci.42")]
+    [TestCase("2.1.3-ci42", "2.1.3-ci42")]
     [TestCase("2.1.21", "2.1.21")]
     public void PrintsSemVerCompatiblePackageVersion(string sourceVersion, string expectedVersion)
     {
@@ -22,16 +22,18 @@ public class PostBuildVersionScriptTest
     [Test]
     public void PrefersExplicitPackageVersionOverAssemblyVersion()
     {
-        var result = RunScript("flowPackageVersion", "2.1.3-ci.42", "flowVersion", "2.1.3.42");
+        var result = RunScript("flowPackageVersion", "2.1.3-ci42", "flowVersion", "2.1.3.42");
 
         Assert.That(result.ExitCode, Is.EqualTo(0), result.Output);
-        Assert.That(result.Output, Does.Contain("Build Version: 2.1.3-ci.42"));
+        Assert.That(result.Output, Does.Contain("Build Version: 2.1.3-ci42"));
     }
 
-    [Test]
-    public void RejectsInvalidPackageVersion()
+    [TestCase("2.1")]
+    [TestCase("2.1.3-ci.42")]
+    [TestCase("2.1.3+build1")]
+    public void RejectsInvalidPackageVersion(string invalidVersion)
     {
-        var result = RunScript("flowVersion", "2.1");
+        var result = RunScript("flowVersion", invalidVersion);
 
         Assert.That(result.ExitCode, Is.Not.EqualTo(0));
         Assert.That(result.Output, Does.Contain("SemVer-compatible"));
