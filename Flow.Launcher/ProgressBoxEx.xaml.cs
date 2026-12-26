@@ -10,6 +10,9 @@ namespace Flow.Launcher
     {
         private static readonly string ClassName = nameof(ProgressBoxEx);
 
+        private static int _activeCount;
+        internal static bool HasActiveOperations => Volatile.Read(ref _activeCount) > 0;
+
         private readonly Action _cancelProgress;
         private double _latestProgress;
         private int _uiUpdateQueued;
@@ -25,6 +28,7 @@ namespace Flow.Launcher
 
         public static async Task ShowAsync(string caption, Func<Action<double>, Task> reportProgressAsync, Action cancelProgress = null)
         {
+            Interlocked.Increment(ref _activeCount);
             ProgressBoxEx progressBox = null;
             try
             {
@@ -79,6 +83,8 @@ namespace Flow.Launcher
                         progressBox?.Close();
                     }
                 }
+
+                Interlocked.Decrement(ref _activeCount);
             }
         }
 

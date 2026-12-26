@@ -551,7 +551,19 @@ namespace Flow.Launcher.Infrastructure.UserSettings
             }
         }
 
-        public bool AutoUpdates { get; set; } = false;
+        private bool _autoUpdates = true;
+        public bool AutoUpdates
+        {
+            get => _autoUpdates;
+            set
+            {
+                if (_autoUpdates != value)
+                {
+                    _autoUpdates = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
 
         public double WindowLeft { get; set; }
         public double WindowTop { get; set; }

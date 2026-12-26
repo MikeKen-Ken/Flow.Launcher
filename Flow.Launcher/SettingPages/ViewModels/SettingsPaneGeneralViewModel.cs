@@ -20,14 +20,12 @@ public partial class SettingsPaneGeneralViewModel : BaseModel
 {
     public Settings Settings { get; }
 
-    private readonly Updater _updater;
     private readonly Portable _portable;
     private readonly Internationalization _translater;
 
-    public SettingsPaneGeneralViewModel(Settings settings, Updater updater, Portable portable, Internationalization translater)
+    public SettingsPaneGeneralViewModel(Settings settings, Portable portable, Internationalization translater)
     {
         Settings = settings;
-        _updater = updater;
         _portable = portable;
         _translater = translater;
         UpdateEnumDropdownLocalizations();
@@ -413,21 +411,15 @@ public partial class SettingsPaneGeneralViewModel : BaseModel
         };
     }
 
-    private void UpdateApp()
-    {
-        _ = _updater.UpdateAppAsync(false);
-    }
-
     public bool AutoUpdates
     {
         get => Settings.AutoUpdates;
         set
         {
-            Settings.AutoUpdates = value;
-
-            if (value)
+            if (Settings.AutoUpdates != value)
             {
-                UpdateApp();
+                Settings.AutoUpdates = value;
+                App.SyncAutoUpdates(runImmediately: value);
             }
         }
     }

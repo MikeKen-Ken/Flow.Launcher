@@ -117,7 +117,7 @@
     <system:String x:Key="typingStartEn">以英文模式开始输入</system:String>
     <system:String x:Key="typingStartEnTooltip">激活 Flow 时暂时将输入法更改为英文模式。</system:String>
     <system:String x:Key="autoUpdates">自动更新</system:String>
-    <system:String x:Key="autoUpdatesTooltip">自动检查并更新应用程序</system:String>
+    <system:String x:Key="autoUpdatesTooltip">自动在后台下载更新，并在搜索框隐藏空闲时无感重启生效</system:String>
     <system:String x:Key="select">选择</system:String>
     <system:String x:Key="hideOnStartup">系统启动时不显示主窗口</system:String>
     <system:String x:Key="hideOnStartupToolTip">Flow Launcher 启动后搜索窗口隐藏在托盘中。</system:String>

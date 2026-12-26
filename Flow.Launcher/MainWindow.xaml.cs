@@ -163,8 +163,9 @@ namespace Flow.Launcher
 
             if (Constant.Version != "1.0.0" && _settings.ReleaseNotesVersion != Constant.Version) // Skip release notes notification for developer builds (version 1.0.0)
             {
-                // Update release notes version
+                // Update release notes version and persist so the post-update toast shows only once.
                 _settings.ReleaseNotesVersion = Constant.Version;
+                _settings.Save();
                 // Show release note popup with button
                 App.API.ShowMsgWithButton(
                     Localize.appUpdateTitle(Constant.Version),
@@ -185,7 +186,8 @@ namespace Flow.Launcher
 
             // Hide window if need
             UpdatePosition();
-            if (_settings.HideOnStartup && !FolderSearchInvoker.IsHoldingWindowOpen)
+            var startHidden = _settings.HideOnStartup || App.StartHidden;
+            if (startHidden && !FolderSearchInvoker.IsHoldingWindowOpen)
             {
                 _viewModel.Hide();
                 _viewModel.InitializeVisibilityStatus(false);
@@ -241,7 +243,7 @@ namespace Flow.Launcher
             // keystrokes go elsewhere until the user clicks it.
             // This is dispatched at Loaded priority because Activate() throws if the window has not finished
             // being shown yet, and skipped entirely when the window starts hidden for the same reason.
-            if (!_settings.HideOnStartup || FolderSearchInvoker.IsHoldingWindowOpen)
+            if (!startHidden || FolderSearchInvoker.IsHoldingWindowOpen)
             {
                 _ = Dispatcher.BeginInvoke((() =>
                 {

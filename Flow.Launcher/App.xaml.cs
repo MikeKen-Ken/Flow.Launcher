@@ -38,6 +38,7 @@ namespace Flow.Launcher
 
         public static IPublicAPI API { get; private set; }
         public static bool LoadingOrExiting => _mainWindow == null || _mainWindow.CanClose;
+        internal static bool StartHidden { get; private set; }
 
         #endregion
 
@@ -53,7 +54,11 @@ namespace Flow.Launcher
 
         // To prevent two disposals running at the same time.
         private static readonly object _disposingLock = new();
+        private static readonly object _autoUpdateInitLock = new();
         private static readonly CancellationTokenSource _backgroundUpdatesCts = new();
+        private static AutoUpdateScheduler _autoUpdateScheduler;
+        private static IdleRestartCoordinator _idleRestartCoordinator;
+        private static Updater _autoUpdateTarget;
 
         #endregion
 
@@ -236,7 +241,9 @@ namespace Flow.Launcher
                 RegisterDispatcherUnhandledException();
                 RegisterTaskSchedulerUnhandledException();
 
-                FolderSearchInvoker.CaptureFromCommandLine(Environment.GetCommandLineArgs());
+                var commandLineArgs = Environment.GetCommandLineArgs();
+                StartHidden = HasStartHiddenArgument(commandLineArgs);
+                FolderSearchInvoker.CaptureFromCommandLine(commandLineArgs);
 
                 var imageLoaderTask = ImageLoader.InitializeAsync();
 
@@ -391,43 +398,192 @@ namespace Flow.Launcher
             }
         }
 
+        internal static bool HasStartHiddenArgument(string[] args)
+        {
+            if (args == null)
+                return false;
+
+            foreach (var arg in args)
+            {
+                if (string.Equals(arg, Updater.StartHiddenArgument, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+
+            return false;
+        }
+
         [Conditional("RELEASE")]
         private static void AutoUpdates()
         {
-            _ = Task.Run(async () =>
+            CancellationToken token;
+            try
             {
-                if (_settings.AutoUpdates)
+                token = _backgroundUpdatesCts.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            lock (_autoUpdateInitLock)
+            {
+                if (_autoUpdateScheduler == null)
                 {
-                    CancellationToken token;
-                    try
-                    {
-                        token = _backgroundUpdatesCts.Token;
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        return;
-                    }
-
-                    // check update every 5 hours
-                    using var timer = new PeriodicTimer(TimeSpan.FromHours(5));
                     var updater = Ioc.Default.GetRequiredService<Updater>();
-                    try
-                    {
-                        await updater.UpdateAppAsync(silentUpdate: true, cancellationToken: token);
+                    _autoUpdateTarget = updater;
 
-                        while (await timer.WaitForNextTickAsync(token))
-                            await updater.UpdateAppAsync(silentUpdate: true, cancellationToken: token);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Expected when application is shutting down
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        // Expected when application is shutting down
-                    }
+                    _idleRestartCoordinator = new IdleRestartCoordinator(
+                        isAutoUpdateEnabled: () => _settings != null && _settings.AutoUpdates,
+                        isSafeToRestart: IsSafeForSilentUpdateRestart,
+                        performRestart: version => PerformSilentUpdateRestart(updater, version),
+                        shutdownToken: token,
+                        logError: (msg, ex) => API?.LogException(ClassName, msg, ex));
+
+                    _autoUpdateScheduler = new AutoUpdateScheduler(
+                        checkAsync: ct => updater.CheckAndApplyUpdateAsync(silentUpdate: true, cancellationToken: ct),
+                        shutdownToken: token,
+                        logError: (msg, ex) => API?.LogException(ClassName, msg, ex));
+
+                    updater.UpdateReadyForRestart += OnUpdateReadyForRestart;
                 }
-            });
+            }
+
+            SyncAutoUpdates(runImmediately: false);
+        }
+
+        private static void OnUpdateReadyForRestart(object sender, string version)
+        {
+            if (_settings != null && _settings.AutoUpdates)
+            {
+                _idleRestartCoordinator?.Arm(version);
+            }
+        }
+
+        internal static void SyncAutoUpdates(bool runImmediately = false)
+        {
+            if (_autoUpdateScheduler == null)
+                return;
+
+            if (_settings != null && _settings.AutoUpdates)
+            {
+                _autoUpdateScheduler.SetEnabled(true, runImmediatelyWhenEnabled: runImmediately);
+                var pendingVersion = _autoUpdateTarget?.PendingRestartVersion;
+                if (!string.IsNullOrEmpty(pendingVersion))
+                {
+                    _idleRestartCoordinator?.Arm(pendingVersion);
+                }
+            }
+            else
+            {
+                _autoUpdateScheduler.SetEnabled(false);
+                _idleRestartCoordinator?.Disarm();
+            }
+        }
+
+        internal static bool IsSafeForSilentUpdateRestart()
+        {
+            var app = Current;
+            var dispatcher = app?.Dispatcher;
+            if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return false;
+
+            try
+            {
+                return dispatcher.CheckAccess()
+                    ? EvaluateSafeRestartOnUiThread(app)
+                    : dispatcher.Invoke(() => EvaluateSafeRestartOnUiThread(app));
+            }
+            catch (TaskCanceledException)
+            {
+                return false;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        private static bool EvaluateSafeRestartOnUiThread(Application app)
+        {
+            if (LoadingOrExiting || _mainWindow == null || _settings == null || !_settings.AutoUpdates)
+                return false;
+
+            if (FolderSearchInvoker.IsHoldingWindowOpen
+                || ProgressBoxEx.HasActiveOperations
+                || (_autoUpdateTarget?.IsUpdateInProgress ?? false))
+                return false;
+
+            var mainVm = Ioc.Default.GetService<MainViewModel>();
+            if (mainVm == null
+                || mainVm.MainWindowVisibilityStatus
+                || mainVm.ExternalPreviewVisible
+                || _mainWindow.Visibility == Visibility.Visible)
+            {
+                return false;
+            }
+
+            foreach (Window window in app.Windows)
+            {
+                if (!ReferenceEquals(window, _mainWindow) && window.IsVisible)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private static bool PerformSilentUpdateRestart(Updater updater, string version)
+        {
+            if (!updater.CanSquirrelRestart())
+            {
+                API?.LogInfo(ClassName, $"Skipping silent restart for update {version}: Squirrel Update.exe is not present.");
+                return true;
+            }
+
+            var app = Current;
+            var dispatcher = app?.Dispatcher;
+            if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return true;
+
+            try
+            {
+                return dispatcher.Invoke(() =>
+                {
+                    if (!EvaluateSafeRestartOnUiThread(app))
+                        return false;
+
+                    var restarted = updater.TrySilentRestartForPendingUpdate();
+                    if (restarted)
+                    {
+                        API?.LogInfo(ClassName, $"Silently restarting Flow Launcher to apply update {version}...");
+                        return true;
+                    }
+
+                    if (!updater.CanSquirrelRestart())
+                    {
+                        API?.LogInfo(ClassName, $"Skipping silent restart for update {version}: Squirrel Update.exe is not present.");
+                        return true;
+                    }
+
+                    API?.LogInfo(ClassName, $"Deferring silent restart for update {version}: pending update state changed.");
+                    return false;
+                });
+            }
+            catch (TaskCanceledException)
+            {
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return true;
+            }
+            catch (InvalidOperationException)
+            {
+                return true;
+            }
         }
 
         [Conditional("RELEASE")]
@@ -573,6 +729,10 @@ namespace Flow.Launcher
 
                 if (disposing)
                 {
+                    if (_autoUpdateTarget != null)
+                        _autoUpdateTarget.UpdateReadyForRestart -= OnUpdateReadyForRestart;
+                    _idleRestartCoordinator?.Dispose();
+                    _autoUpdateScheduler?.Dispose();
                     _backgroundUpdatesCts.Cancel();
                     _backgroundUpdatesCts.Dispose();
                     // Dispose needs to be called on the main Windows thread,
@@ -601,6 +761,9 @@ namespace Flow.Launcher
 
         public void OnSecondAppStarted(string[] args)
         {
+            if (HasStartHiddenArgument(args))
+                return;
+
             if (FolderSearchCommand.TryGetFolder(args, out var folderPath))
             {
                 FolderSearchInvoker.Request(folderPath);
