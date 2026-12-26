@@ -531,36 +531,138 @@ namespace Flow.Launcher.Test.Plugins
             Assert.That(sql, Does.Not.Contain("ext:pdf"));
         }
 
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexDirectorySearch_WhenQuotedPhraseWithExtension_ThenPreservesPhraseWithoutSplitting()
+        {
+            var queryConstructor = new QueryConstructor(new Settings());
+            var precisionQuery = SearchPrecisionQuery.Parse(@"C:\Docs\>""my report"" ext:pdf");
+
+            var sql = queryConstructor.Directory(@"C:\Docs", precisionQuery, recursive: true);
+
+            Assert.That(sql, Does.Contain("System.FileName LIKE 'my report%'"));
+            Assert.That(sql, Does.Contain("CONTAINS(System.FileName,'\"my report*\"')"));
+            Assert.That(sql, Does.Contain("AND (System.ItemType = '.pdf')"));
+            Assert.That(sql, Does.Not.Contain("LIKE '\"my%'"));
+            Assert.That(sql, Does.Not.Contain("ext:pdf"));
+        }
+
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexFileContentSearch_WhenFilterTokensPresent_ThenStripsFiltersFromFreetextAndPushesItemType()
+        {
+            var queryConstructor = new QueryConstructor(new Settings());
+            var pdfQuery = SearchPrecisionQuery.Parse("budget ext:pdf");
+            var folderQuery = SearchPrecisionQuery.Parse("budget folder:");
+
+            var pdfSql = queryConstructor.FileContent(pdfQuery);
+            var folderSql = queryConstructor.FileContent(folderQuery);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(pdfSql, Does.Contain("FREETEXT('budget')"));
+                Assert.That(pdfSql, Does.Contain("AND (System.ItemType = '.pdf')"));
+                Assert.That(pdfSql, Does.Not.Contain("ext:pdf"));
+                Assert.That(folderSql, Does.Contain("FREETEXT('budget')"));
+                Assert.That(folderSql, Does.Contain("AND System.ItemType = 'Directory'"));
+                Assert.That(folderSql, Does.Not.Contain("folder:"));
+            });
+        }
+
+        [SupportedOSPlatform("windows7.0")]
+        [Test]
+        public void GivenWindowsIndexQueries_WhenExclusionsConfigured_ThenOversamplesTopCount()
+        {
+            var settingsWithExcludedExt = new Settings { ExcludedFileTypes = "tmp" };
+            var settingsWithExcludedDir = new Settings();
+            settingsWithExcludedDir.IndexSearchExcludedSubdirectoryPaths.Add(new Flow.Launcher.Plugin.Explorer.Search.QuickAccessLinks.AccessLink { Path = @"C:\Skip" });
+
+            var query = SearchPrecisionQuery.Parse("report");
+            var dirSql = new QueryConstructor(settingsWithExcludedExt).Directory(@"C:\Docs", query, recursive: true);
+            var globalSql = new QueryConstructor(settingsWithExcludedDir).FilesAndFolders(query);
+            var contentSql = new QueryConstructor(settingsWithExcludedExt).FileContent(query);
+
+            // MaxResult > 1000 must not throw ArgumentException in Math.Clamp.
+            var highLimitSettings = new Settings { MaxResult = 1500, ExcludedFileTypes = "tmp" };
+            var highLimitSql = new QueryConstructor(highLimitSettings).FilesAndFolders(query);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(dirSql, Does.Contain("SELECT TOP 100 "));
+                Assert.That(globalSql, Does.Contain("SELECT TOP 800 "));
+                Assert.That(contentSql, Does.Contain("SELECT TOP 800 "));
+                Assert.That(highLimitSql, Does.Contain("SELECT TOP 1500 "));
+            });
+        }
+
         [Test]
         [Apartment(System.Threading.ApartmentState.STA)]
-        public void PreviewPanel_Acquire_ReusesUnloadedPanelAndUpdatesBindings()
+        public void PreviewPanel_SwitchingResultsAndReloading_NeverCrossContaminatesOrDropsImage()
         {
             var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
+            var loadCalls = 0;
+            var fakeImage = new System.Windows.Media.DrawingImage();
+            fakeImage.Freeze();
             var api = new Moq.Mock<IPublicAPI>();
             api.Setup(a => a.GetTranslation(Moq.It.IsAny<string>())).Returns((string key) => key);
+            api.Setup(a => a.FuzzySearch(Moq.It.IsAny<string>(), Moq.It.IsAny<string>()))
+                .Returns(new Flow.Launcher.Plugin.SharedModels.MatchResult(true, Flow.Launcher.Plugin.SharedModels.SearchPrecisionScore.Regular));
             api.Setup(a => a.LoadImageAsync(Moq.It.IsAny<string>(), Moq.It.IsAny<bool>(), Moq.It.IsAny<bool>()))
-                .Returns(System.Threading.Tasks.ValueTask.FromResult<System.Windows.Media.ImageSource>(null));
-            Flow.Launcher.Plugin.Explorer.Main.Context = new PluginInitContext { API = api.Object };
+                .Returns((string _, bool _, bool _) =>
+                {
+                    System.Threading.Interlocked.Increment(ref loadCalls);
+                    return System.Threading.Tasks.ValueTask.FromResult<System.Windows.Media.ImageSource>(fakeImage);
+                });
+            var context = new PluginInitContext { API = api.Object };
+            Flow.Launcher.Plugin.Explorer.Main.Context = context;
+            ResultManager.Init(context, new Settings());
 
             try
             {
-                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ClearRecycledPanel();
-                var settings = new Settings();
-                var first = Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.Acquire(settings, @"C:\Docs\first.txt", ResultType.File);
-                first.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
+                var query = new Query { ActionKeyword = string.Empty, Search = "doc" };
+                var resultA = ResultManager.CreateFileResult(@"C:\Docs\alpha.txt", query);
+                var resultB = ResultManager.CreateFileResult(@"C:\Docs\beta.pdf", query);
+                var resultC = ResultManager.CreateFileResult(@"C:\Docs\gamma.md", query);
 
-                var second = Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.Acquire(settings, @"C:\Docs\second.pdf", ResultType.File);
+                var panelA = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultA.PreviewPanel.Value;
+                panelA.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+                panelA.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
+
+                var panelB = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultB.PreviewPanel.Value;
+                panelB.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.UnloadedEvent));
+
+                var panelC = (Flow.Launcher.Plugin.Explorer.Views.PreviewPanel)resultC.PreviewPanel.Value;
 
                 Assert.Multiple(() =>
                 {
-                    Assert.That(second, Is.SameAs(first));
-                    Assert.That(second.FilePath, Is.EqualTo(@"C:\Docs\second.pdf"));
-                    Assert.That(second.FileName, Is.EqualTo("second.pdf"));
+                    Assert.That(panelB, Is.Not.SameAs(panelA));
+                    Assert.That(panelC, Is.Not.SameAs(panelA));
+                    Assert.That(panelC, Is.Not.SameAs(panelB));
+                    Assert.That(panelA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
+                    Assert.That(panelA.FileName, Is.EqualTo("alpha.txt"));
+                    Assert.That(panelA.PreviewImage, Is.Null, "Unloading panel A must clear PreviewImage.");
+                    Assert.That(panelB.FilePath, Is.EqualTo(@"C:\Docs\beta.pdf"));
+                    Assert.That(panelC.FilePath, Is.EqualTo(@"C:\Docs\gamma.md"));
+                });
+
+                var loadsBeforeReload = loadCalls;
+                panelA.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.FrameworkElement.LoadedEvent));
+                var deadline = Environment.TickCount64 + 2000;
+                while (panelA.PreviewImage == null && Environment.TickCount64 < deadline)
+                {
+                    panelA.Dispatcher.Invoke(static () => { }, System.Windows.Threading.DispatcherPriority.Background);
+                    System.Threading.Thread.Sleep(5);
+                }
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(loadCalls, Is.GreaterThan(loadsBeforeReload), "Re-attaching panel A must reload its preview image.");
+                    Assert.That(panelA.PreviewImage, Is.SameAs(fakeImage));
+                    Assert.That(panelA.FilePath, Is.EqualTo(@"C:\Docs\alpha.txt"));
                 });
             }
             finally
             {
-                Flow.Launcher.Plugin.Explorer.Views.PreviewPanel.ClearRecycledPanel();
                 Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
             }
         }

@@ -275,7 +275,18 @@ public partial class SettingsPaneGeneralViewModel : BaseModel
         get => Settings.Language;
         set
         {
+            var previousPinyin = Settings.ShouldUsePinyin;
             _translater.ChangeLanguage(value);
+
+            if (previousPinyin != Settings.ShouldUsePinyin)
+            {
+                if (!Settings.ShouldUsePinyin && UseDoublePinyin)
+                {
+                    UseDoublePinyin = false;
+                }
+
+                OnPropertyChanged(nameof(ShouldUsePinyin));
+            }
 
             if (_translater.PromptShouldUsePinyin(value))
                 ShouldUsePinyin = true;

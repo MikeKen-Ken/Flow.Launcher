@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -133,5 +136,226 @@ namespace Flow.Launcher.Test
 
             Assert.That(resolved, Is.EqualTo(new[] { manifestUrl }));
         }
+
+        [Test]
+        public async Task HttpFileDownloader_FinalCandidateIdleTimeout_ThrowsTimeoutExceptionAndIsNotUserCancelAsync()
+        {
+            await using var server = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n"));
+                await Task.Delay(2000);
+            });
+
+            var downloader = new HttpFileDownloader(
+                directGitHubIdleTimeout: TimeSpan.FromMilliseconds(200),
+                mirrorIdleTimeout: TimeSpan.FromMilliseconds(200),
+                candidatesProvider: _ => [server.Url],
+                canMirrorPredicate: _ => true);
+
+            var targetFile = Path.Combine(Path.GetTempPath(), $"fl-timeout-{Guid.NewGuid():N}.bin");
+            try
+            {
+                var ex = Assert.ThrowsAsync<TimeoutException>(() => downloader.DownloadFile(server.Url, targetFile, null));
+                Assert.Multiple(() =>
+                {
+                    Assert.That(Updater.IsUserCancellation(ex), Is.False);
+                    Assert.That(Updater.IsUserCancellation(new TaskCanceledException(), CancellationToken.None), Is.False);
+                    Assert.That(Updater.IsUserCancellation(new TaskCanceledException(), new CancellationToken(canceled: true)), Is.True);
+                    Assert.That(Updater.IsNetworkError(ex), Is.True);
+                });
+            }
+            finally
+            {
+                if (File.Exists(targetFile))
+                    File.Delete(targetFile);
+            }
+        }
+
+        [Test]
+        public async Task HttpFileDownloader_DownloadUrl_RejectsOversizedContentLengthAndChunkedOverflowAsync()
+        {
+            await using var advertisedLarge = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 1024\r\nConnection: close\r\n\r\n"));
+            });
+
+            await using var chunkedOverflow = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n200\r\n"));
+                await stream.WriteAsync(new byte[512]);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("\r\n0\r\n\r\n"));
+            });
+
+            var downloader = new HttpFileDownloader(
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(2),
+                candidatesProvider: url => [url],
+                canMirrorPredicate: _ => false,
+                maxDownloadUrlBytes: 256);
+
+            Assert.ThrowsAsync<InvalidDataException>(() => downloader.DownloadUrl(advertisedLarge.Url));
+            Assert.ThrowsAsync<InvalidDataException>(() => downloader.DownloadUrl(chunkedOverflow.Url));
+        }
+
+        [Test]
+        public async Task HttpFileDownloader_DownloadUrl_DetectsTruncatedContentLengthAndFallsBackAsync()
+        {
+            var expected = Encoding.UTF8.GetBytes("complete-payload");
+
+            await using var truncatedMirror = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {expected.Length}\r\nConnection: close\r\n\r\n"));
+                await stream.WriteAsync(expected.AsMemory(0, 4));
+            });
+
+            await using var healthyOrigin = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {expected.Length}\r\nConnection: close\r\n\r\n"));
+                await stream.WriteAsync(expected);
+            });
+
+            var downloader = new HttpFileDownloader(
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(2),
+                candidatesProvider: _ => [truncatedMirror.Url, healthyOrigin.Url],
+                canMirrorPredicate: _ => true);
+
+            var data = await downloader.DownloadUrl(healthyOrigin.Url);
+            Assert.That(data, Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task HttpFileDownloader_DownloadFile_ProgressIsMonotonicAcrossMirrorFallbackAsync()
+        {
+            const int totalBytes = 64 * 1024;
+            var payload = new byte[totalBytes];
+            Random.Shared.NextBytes(payload);
+
+            await using var failingMirror = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {totalBytes}\r\nConnection: close\r\n\r\n"));
+                await stream.WriteAsync(payload.AsMemory(0, totalBytes / 2));
+                await Task.Delay(50);
+            });
+
+            await using var healthyOrigin = await StartLoopbackServerAsync(async stream =>
+            {
+                await DrainHeadersAsync(stream);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 200 OK\r\nContent-Length: {totalBytes}\r\nConnection: close\r\n\r\n"));
+                await stream.WriteAsync(payload);
+            });
+
+            var reported = new List<int>();
+            var downloader = new HttpFileDownloader(
+                TimeSpan.FromSeconds(2),
+                TimeSpan.FromSeconds(2),
+                candidatesProvider: _ => [failingMirror.Url, healthyOrigin.Url],
+                canMirrorPredicate: _ => true);
+
+            var targetFile = Path.Combine(Path.GetTempPath(), $"fl-progress-{Guid.NewGuid():N}.bin");
+            try
+            {
+                await downloader.DownloadFile(healthyOrigin.Url, targetFile, p =>
+                {
+                    lock (reported) reported.Add(p);
+                });
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(File.ReadAllBytes(targetFile), Is.EqualTo(payload));
+                    Assert.That(reported, Is.Not.Empty);
+                    Assert.That(reported[^1], Is.EqualTo(100));
+                    for (var i = 1; i < reported.Count; i++)
+                    {
+                        Assert.That(reported[i], Is.GreaterThanOrEqualTo(reported[i - 1]),
+                            $"Progress regressed from {reported[i - 1]} to {reported[i]} at index {i}");
+                    }
+                });
+            }
+            finally
+            {
+                if (File.Exists(targetFile))
+                    File.Delete(targetFile);
+            }
+        }
+
+        private static async Task DrainHeadersAsync(NetworkStream stream)
+        {
+            var buffer = new byte[1024];
+            while (true)
+            {
+                var read = await stream.ReadAsync(buffer);
+                if (read == 0)
+                    return;
+                var text = Encoding.ASCII.GetString(buffer, 0, read);
+                if (text.Contains("\r\n\r\n", StringComparison.Ordinal))
+                    return;
+            }
+        }
+
+        private sealed class LoopbackHttpServer : IAsyncDisposable
+        {
+            private readonly TcpListener _listener;
+            private readonly CancellationTokenSource _cts = new();
+            private readonly Task _acceptLoop;
+
+            public string Url { get; }
+
+            public LoopbackHttpServer(Func<NetworkStream, Task> handler)
+            {
+                _listener = new TcpListener(IPAddress.Loopback, 0);
+                _listener.Start();
+                var port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+                Url = $"http://127.0.0.1:{port}/asset.bin";
+                _acceptLoop = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!_cts.IsCancellationRequested)
+                        {
+                            var client = await _listener.AcceptTcpClientAsync(_cts.Token);
+                            _ = Task.Run(async () =>
+                            {
+                                using (client)
+                                await using (var stream = client.GetStream())
+                                {
+                                    try
+                                    {
+                                        await handler(stream);
+                                    }
+                                    catch
+                                    {
+                                        // Expected when watchdog/test closes connection early.
+                                    }
+                                }
+                            });
+                        }
+                    }
+                    catch (OperationCanceledException)
+                    {
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                });
+            }
+
+            public async ValueTask DisposeAsync()
+            {
+                _cts.Cancel();
+                _listener.Stop();
+                try { await _acceptLoop; } catch { }
+                _cts.Dispose();
+            }
+        }
+
+        private static Task<LoopbackHttpServer> StartLoopbackServerAsync(Func<NetworkStream, Task> handler) =>
+            Task.FromResult(new LoopbackHttpServer(handler));
     }
 }

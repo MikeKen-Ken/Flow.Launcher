@@ -235,15 +235,8 @@ namespace Flow.Launcher.Test
         /// Optimized Chinese character detection using comprehensive CJK Unicode ranges
         /// This method uses ReadOnlySpan for better performance and covers all CJK character ranges
         /// </summary>
-        private static bool ContainsChinese(ReadOnlySpan<char> text)
-        {
-            foreach (var c in text)
-            {
-                if (IsChineseCharacter(c))
-                    return true;
-            }
-            return false;
-        }
+        private static bool ContainsChinese(ReadOnlySpan<char> text) =>
+            PinyinAlphabet.ContainsChinese(text);
 
         /// <summary>
         /// Check if a character is a Chinese character using comprehensive Unicode ranges

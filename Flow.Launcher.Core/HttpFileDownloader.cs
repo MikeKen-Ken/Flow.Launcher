@@ -26,10 +26,13 @@ namespace Flow.Launcher.Core
         private static readonly string ClassName = nameof(HttpFileDownloader);
         private static readonly TimeSpan DefaultDirectGitHubIdleTimeout = TimeSpan.FromSeconds(15);
         private static readonly TimeSpan DefaultMirrorIdleTimeout = TimeSpan.FromSeconds(30);
+        internal const long DefaultMaxDownloadUrlBytes = 16 * 1024 * 1024;
+        internal const long MaxManifestBytes = 1 * 1024 * 1024;
         private const int StreamCopyBufferSize = 64 * 1024;
 
         private readonly TimeSpan _directGitHubIdleTimeout;
         private readonly TimeSpan _mirrorIdleTimeout;
+        private readonly long _maxDownloadUrlBytes;
         private readonly Func<string, IEnumerable<string>> _candidatesProvider;
         private readonly Func<string, bool> _canMirrorPredicate;
         private readonly CancellationToken _callerCancellationToken;
@@ -52,10 +55,15 @@ namespace Flow.Launcher.Core
             TimeSpan mirrorIdleTimeout,
             Func<string, IEnumerable<string>> candidatesProvider = null,
             Func<string, bool> canMirrorPredicate = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            long maxDownloadUrlBytes = DefaultMaxDownloadUrlBytes)
         {
+            if (maxDownloadUrlBytes <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxDownloadUrlBytes), "Maximum download size must be positive.");
+
             _directGitHubIdleTimeout = directGitHubIdleTimeout;
             _mirrorIdleTimeout = mirrorIdleTimeout;
+            _maxDownloadUrlBytes = maxDownloadUrlBytes;
             _useDefaultCandidates = candidatesProvider == null;
             _candidatesProvider = candidatesProvider ?? GitHubReleaseMirrors.Candidates;
             _canMirrorPredicate = canMirrorPredicate ?? GitHubReleaseMirrors.CanMirror;
@@ -64,6 +72,8 @@ namespace Flow.Launcher.Core
 
         public async Task DownloadFile(string url, string targetFile, Action<int> progress)
         {
+            var maxReportedProgress = -1;
+
             await DownloadWithFallbackAsync(url, async (downloadUrl, refreshTimeout, token) =>
             {
                 if (File.Exists(targetFile))
@@ -74,31 +84,66 @@ namespace Flow.Launcher.Core
                     : p =>
                     {
                         refreshTimeout?.Invoke();
-                        progress?.Invoke((int)Math.Clamp(Math.Round(p), 0, 100));
+                        if (progress != null)
+                        {
+                            var clamped = (int)Math.Clamp(Math.Round(p), 0, 100);
+                            if (clamped > maxReportedProgress)
+                            {
+                                maxReportedProgress = clamped;
+                                progress(clamped);
+                            }
+                        }
                     };
 
                 await Http.DownloadAsync(downloadUrl, targetFile, report, token).ConfigureAwait(false);
             }).ConfigureAwait(false);
 
-            progress?.Invoke(100);
+            if (progress != null && maxReportedProgress < 100)
+                progress(100);
         }
 
         public async Task<byte[]> DownloadUrl(string url)
         {
             byte[] bytes = null;
+            var maxBytes = GitHubReleaseMirrors.IsReleaseManifestUrl(url)
+                ? Math.Min(_maxDownloadUrlBytes, MaxManifestBytes)
+                : _maxDownloadUrlBytes;
 
             await DownloadWithFallbackAsync(url, async (downloadUrl, refreshTimeout, token) =>
             {
-                await using var stream = await Http.GetStreamAsync(downloadUrl, token).ConfigureAwait(false);
-                using var memory = new MemoryStream();
+                using var response = await Http.GetResponseAsync(downloadUrl, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+                response.EnsureSuccessStatusCode();
+                var contentLength = response.Content.Headers.ContentLength;
+                if (contentLength is > 0 && contentLength.Value > maxBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Response from <{downloadUrl}> exceeds maximum allowed size of {maxBytes} bytes ({contentLength.Value} bytes advertised).");
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+                using var memory = new MemoryStream(contentLength is > 0 and <= int.MaxValue ? (int)Math.Min(contentLength.Value, maxBytes) : 0);
                 var buffer = ArrayPool<byte>.Shared.Rent(StreamCopyBufferSize);
                 try
                 {
+                    long totalRead = 0;
                     int read;
                     while ((read = await stream.ReadAsync(buffer.AsMemory(0, StreamCopyBufferSize), token).ConfigureAwait(false)) > 0)
                     {
+                        totalRead += read;
+                        if (totalRead > maxBytes)
+                        {
+                            throw new InvalidDataException(
+                                $"Response from <{downloadUrl}> exceeded maximum allowed size of {maxBytes} bytes.");
+                        }
+
                         refreshTimeout?.Invoke();
                         await memory.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+                    }
+
+                    if (contentLength is > 0 && totalRead != contentLength.Value)
+                    {
+                        throw new IOException(
+                            $"Incomplete download from <{downloadUrl}>: expected {contentLength.Value} bytes, received {totalRead} bytes.");
                     }
                 }
                 finally
@@ -261,6 +306,21 @@ namespace Flow.Launcher.Core
                 {
                     throw;
                 }
+                catch (OperationCanceledException oce) when (!_callerCancellationToken.IsCancellationRequested)
+                {
+                    var timeoutDetail = idleTimeout is { } activeIdle
+                        ? $"after {activeIdle.TotalSeconds:0.#}s of inactivity"
+                        : "due to timeout";
+                    lastError = new TimeoutException(
+                        $"Download timed out {timeoutDetail} from {candidate}.",
+                        oce);
+                    Log.Warn(ClassName, $"Download timed out from {candidate}: {lastError.Message}");
+                }
+                catch (InvalidDataException e) when (isMirror)
+                {
+                    lastError = e;
+                    Log.Warn(ClassName, $"Invalid response from mirror {candidate}: {e.Message}");
+                }
                 catch (Exception e) when (IsRetryableDownloadError(e))
                 {
                     if (_callerCancellationToken.IsCancellationRequested)
@@ -278,6 +338,7 @@ namespace Flow.Launcher.Core
             e is HttpRequestException
                 or IOException
                 or SocketException
+                or TimeoutException
                 or TaskCanceledException
                 or OperationCanceledException
             || e?.InnerException is IOException or SocketException or TimeoutException;

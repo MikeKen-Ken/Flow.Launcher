@@ -17,6 +17,7 @@ using System.Windows.Threading;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Flow.Launcher.Core.Plugin;
 using Flow.Launcher.Core.Resource;
+using Flow.Launcher.Helper;
 using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.Hotkey;
 using Flow.Launcher.Infrastructure.DialogJump;
@@ -62,7 +63,8 @@ namespace Flow.Launcher
 
         // Window Event: Key Event
         private bool _isArrowKeyPressed = false;
-        private bool _isImeComposing = false;
+        private readonly ImeCompositionTracker _imeTracker = new();
+        private readonly TextCompositionEventHandler _queryTextBoxTextInputHandler;
 
         // Modal dialogs such as the search-in-folder picker deactivate this window.
         // Hide-on-lost-focus must wait until those dialogs close, or the picker collapses with the owner.
@@ -104,9 +106,11 @@ namespace Flow.Launcher
             InitializeComponent();
             UpdatePosition();
 
+            _queryTextBoxTextInputHandler = QueryTextBox_TextInput;
             TextCompositionManager.AddPreviewTextInputStartHandler(QueryTextBox, QueryTextBox_PreviewTextInputStart);
             TextCompositionManager.AddPreviewTextInputUpdateHandler(QueryTextBox, QueryTextBox_PreviewTextInputUpdate);
             TextCompositionManager.AddPreviewTextInputHandler(QueryTextBox, QueryTextBox_PreviewTextInput);
+            QueryTextBox.AddHandler(TextCompositionManager.TextInputEvent, _queryTextBoxTextInputHandler, handledEventsToo: true);
             QueryTextBox.LostKeyboardFocus += QueryTextBox_LostKeyboardFocus;
 
             SyncSoundEffectsState();
@@ -517,7 +521,7 @@ namespace Flow.Launcher
 
         private async void OnDeactivated(object sender, EventArgs e)
         {
-            _isImeComposing = false;
+            _imeTracker.Reset();
 
             if (_viewModel.IsDialogJumpWindowUnderDialog() || _hideOnLostFocusSuspension > 0)
             {
@@ -558,7 +562,7 @@ namespace Flow.Launcher
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             // Never hijack keystrokes while an IME candidate list or composition is active.
-            if (e.Key == Key.ImeProcessed || _isImeComposing)
+            if (_imeTracker.ShouldIgnoreKeyDown(e.Key, QueryTextBox.Text))
             {
                 return;
             }
@@ -794,33 +798,60 @@ namespace Flow.Launcher
 
         private void QueryTextBox_PreviewTextInputStart(object sender, TextCompositionEventArgs e)
         {
-            _isImeComposing = !string.IsNullOrEmpty(e.TextComposition?.CompositionText);
+            _imeTracker.OnPreviewTextInputStart(e.TextComposition?.CompositionText);
         }
 
         private void QueryTextBox_PreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
         {
-            _isImeComposing = !string.IsNullOrEmpty(e.TextComposition?.CompositionText);
+            if (_imeTracker.OnPreviewTextInputUpdate(e.TextComposition?.CompositionText))
+            {
+                var generation = _imeTracker.Generation;
+                _ = Dispatcher.BeginInvoke(() => SyncQueryAfterImeEndIfNeeded(generation), DispatcherPriority.Input);
+            }
         }
 
         private void QueryTextBox_PreviewTextInput(object sender, TextCompositionEventArgs e)
         {
-            var wasComposing = _isImeComposing;
-            _isImeComposing = false;
-            if (wasComposing && QueryTextBox.Text != _viewModel.QueryText)
+            // PreviewTextInput fires before TextBox updates Text with committed characters.
+            // Only transition state here so we never query uncommitted pinyin text.
+            _imeTracker.OnPreviewTextInput();
+        }
+
+        private void QueryTextBox_TextInput(object sender, TextCompositionEventArgs e)
+        {
+            if (_imeTracker.OnTextInput(QueryTextBox.Text, _viewModel.QueryText))
             {
                 _viewModel.QueryText = QueryTextBox.Text;
                 _viewModel.Query(_settings.SearchQueryResultsWithDelay);
             }
         }
 
+        private void SyncQueryAfterImeEndIfNeeded(long expectedGeneration)
+        {
+            if (_imeTracker.OnCompositionEndedExternally(QueryTextBox.Text, _viewModel.QueryText, expectedGeneration))
+            {
+                _viewModel.QueryText = QueryTextBox.Text;
+                _viewModel.Query(_settings.SearchQueryResultsWithDelay);
+            }
+        }
+
+        private void OnImeCompositionEndedFromWndProc()
+        {
+            if (!_imeTracker.IsComposing && !_imeTracker.PendingSyncAfterCommit)
+                return;
+
+            var generation = _imeTracker.Generation;
+            _ = Dispatcher.BeginInvoke(() => SyncQueryAfterImeEndIfNeeded(generation), DispatcherPriority.Input);
+        }
+
         private void QueryTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
-            _isImeComposing = false;
+            _imeTracker.Reset();
         }
 
         private void QueryTextBox_TextChanged1(object sender, TextChangedEventArgs e)
         {
-            if (ShouldDeferQueryForIme(_isImeComposing))
+            if (!_imeTracker.OnTextChanged())
             {
                 return;
             }
@@ -892,6 +923,7 @@ namespace Flow.Launcher
                     TextCompositionManager.RemovePreviewTextInputStartHandler(QueryTextBox, QueryTextBox_PreviewTextInputStart);
                     TextCompositionManager.RemovePreviewTextInputUpdateHandler(QueryTextBox, QueryTextBox_PreviewTextInputUpdate);
                     TextCompositionManager.RemovePreviewTextInputHandler(QueryTextBox, QueryTextBox_PreviewTextInput);
+                    QueryTextBox.RemoveHandler(TextCompositionManager.TextInputEvent, _queryTextBoxTextInputHandler);
                     if (_resultListBoxVisibilityDescriptor != null && _resultListBoxVisibilityChangedHandler != null)
                     {
                         _resultListBoxVisibilityDescriptor.RemoveValueChanged(ResultContextMenu, _resultListBoxVisibilityChangedHandler);

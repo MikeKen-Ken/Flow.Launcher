@@ -333,10 +333,13 @@ namespace Flow.Launcher.Infrastructure
         }
 
         /// <summary>
-        /// Optimized Chinese character detection using the comprehensive CJK Unicode ranges
+        /// Optimized Chinese character detection using SIMD ASCII fast-path and CJK Unicode range checks.
         /// </summary>
-        private static bool ContainsChinese(ReadOnlySpan<char> text)
+        internal static bool ContainsChinese(ReadOnlySpan<char> text)
         {
+            if (Ascii.IsValid(text))
+                return false;
+
             foreach (var c in text)
             {
                 if (IsChineseCharacter(c))
@@ -349,11 +352,9 @@ namespace Flow.Launcher.Infrastructure
         /// Check if a character is a Chinese character using comprehensive Unicode ranges
         /// Covers CJK Unified Ideographs, Extension A
         /// </summary>
-        private static bool IsChineseCharacter(char c)
-        {
-            return (c >= 0x4E00 && c <= 0x9FFF) ||     // CJK Unified Ideographs
-                   (c >= 0x3400 && c <= 0x4DBF);       // CJK Extension A
-        }
+        private static bool IsChineseCharacter(char c) =>
+            (uint)(c - 0x4E00) <= (0x9FFF - 0x4E00) ||     // CJK Unified Ideographs
+            (uint)(c - 0x3400) <= (0x4DBF - 0x3400);       // CJK Extension A
 
         private static string ToDoublePinyin(
             string fullPinyin,

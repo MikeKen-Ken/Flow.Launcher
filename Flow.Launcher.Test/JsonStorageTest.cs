@@ -222,12 +222,124 @@ namespace Flow.Launcher.Test
                 File.WriteAllText(filePath, "{\"Value\":\"main\"}");
                 File.WriteAllText(backupPath, "{\"Value\":\"backup\"}");
 
-                using var exclusiveLock = new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
-                var data = new JsonStorage<JsonStoragePayload>(filePath).Load();
+                JsonStorage<JsonStoragePayload> storage;
+                JsonStoragePayload data;
+                using (new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    storage = new JsonStorage<JsonStoragePayload>(filePath);
+                    data = storage.Load();
+                }
 
-                Assert.That(data.Value, Is.EqualTo("backup"));
-                Assert.That(File.Exists(backupPath), Is.True);
-                Assert.That(Directory.GetFiles(tempDir, "settings-*.json"), Is.Empty);
+                // A stale backup must never overwrite the main file or be deleted on a transient lock.
+                storage.Save();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(data.Value, Is.EqualTo("backup"));
+                    Assert.That(File.Exists(backupPath), Is.True);
+                    Assert.That(Directory.GetFiles(tempDir, "settings-*.json"), Is.Empty);
+                    Assert.That(File.ReadAllText(filePath), Is.EqualTo("{\"Value\":\"main\"}"));
+                });
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
+        [Test]
+        public async Task LoadAndSave_WhenMainFileIsLockedWithoutBackup_DoesNotClobberOriginalAndRecoversAsync()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"json-storage-noluck-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+
+            try
+            {
+                var filePath = Path.Combine(tempDir, "settings.json");
+                await File.WriteAllTextAsync(filePath, "{\"Value\":\"original\"}");
+
+                var syncStorage = new JsonStorage<JsonStoragePayload>(filePath);
+                var asyncStorage = new JsonStorage<JsonStoragePayload>(filePath);
+
+                using (new FileStream(filePath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                {
+                    var syncData = syncStorage.Load();
+                    var asyncData = await asyncStorage.LoadAsync();
+                    Assert.Multiple(() =>
+                    {
+                        Assert.That(syncData.Value, Is.EqualTo(string.Empty));
+                        Assert.That(asyncData.Value, Is.EqualTo(string.Empty));
+                    });
+                }
+
+                // After lock is released, saving the failed instances must NOT clobber original file.
+                syncStorage.Save();
+                await asyncStorage.SaveAsync();
+                Assert.That(await File.ReadAllTextAsync(filePath), Is.EqualTo("{\"Value\":\"original\"}"));
+
+                // Retrying LoadAsync on the same instance must recover the real data from disk.
+                var recovered = await asyncStorage.LoadAsync();
+                Assert.That(recovered.Value, Is.EqualTo("original"));
+            }
+            finally
+            {
+                if (Directory.Exists(tempDir))
+                {
+                    Directory.Delete(tempDir, true);
+                }
+            }
+        }
+
+        [Test]
+        public async Task SaveAndRestoreBackup_WithRelativeSymlink_UpdatesTargetAndPreservesLinkAsync()
+        {
+            var tempDir = Path.Combine(Path.GetTempPath(), $"json-storage-sym-{Guid.NewGuid():N}");
+            var linkDir = Path.Combine(tempDir, "links");
+            var realDir = Path.Combine(tempDir, "real");
+            Directory.CreateDirectory(linkDir);
+            Directory.CreateDirectory(realDir);
+
+            try
+            {
+                var realFile = Path.Combine(realDir, "settings.json");
+                var linkFile = Path.Combine(linkDir, "settings.json");
+                await File.WriteAllTextAsync(realFile, "{\"Value\":\"initial\"}");
+
+                try
+                {
+                    File.CreateSymbolicLink(linkFile, @"..\real\settings.json");
+                }
+                catch (System.Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Assert.Ignore($"Symbolic links require Developer Mode or elevation in this environment: {ex.Message}");
+                }
+
+                var storage = new JsonStorage<JsonStoragePayload>(linkFile);
+                Assert.That(storage.ResolveTargetFilePath(), Is.EqualTo(Path.GetFullPath(realFile)));
+
+                var data = await storage.LoadAsync();
+                data.Value = "updated-via-link";
+                await storage.SaveAsync();
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(new FileInfo(linkFile).LinkTarget, Is.Not.Null, "SaveAsync must preserve the symlink.");
+                    Assert.That(File.ReadAllText(realFile), Does.Contain("updated-via-link"));
+                });
+
+                // Corrupt target and restore from backup; symlink must stay intact.
+                await File.WriteAllTextAsync(realFile, "{");
+                await File.WriteAllTextAsync($"{linkFile}.bak", "{\"Value\":\"restored-from-bak\"}");
+                var restored = await new JsonStorage<JsonStoragePayload>(linkFile).LoadAsync();
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(restored.Value, Is.EqualTo("restored-from-bak"));
+                    Assert.That(new FileInfo(linkFile).LinkTarget, Is.Not.Null, "RestoreBackup must preserve the symlink.");
+                    Assert.That(File.ReadAllText(realFile), Does.Contain("restored-from-bak"));
+                });
             }
             finally
             {

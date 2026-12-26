@@ -14,8 +14,8 @@ namespace Flow.Launcher.Infrastructure.Storage
     /// </summary>
     internal static class StorageFileIo
     {
-        private const int DefaultMaxAttempts = 6;
-        private static readonly int[] RetryDelaysMs = [10, 20, 40, 80, 160];
+        private const int DefaultMaxAttempts = 7;
+        private static readonly int[] RetryDelaysMs = [10, 20, 40, 80, 160, 320];
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> FileLocks =
             new(StringComparer.OrdinalIgnoreCase);
 
@@ -118,7 +118,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                     Options = FileOptions.SequentialScan
                 });
 
-        internal static FileStream OpenReadSharedAsync(string path) =>
+        internal static FileStream OpenReadSharedOverlapped(string path) =>
             new(
                 path,
                 new FileStreamOptions
@@ -138,7 +138,7 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         internal static async Task<string> ReadAllTextSharedAsync(string path)
         {
-            await using var stream = OpenReadSharedAsync(path);
+            await using var stream = OpenReadSharedOverlapped(path);
             using var reader = new StreamReader(stream);
             return await reader.ReadToEndAsync().ConfigureAwait(false);
         }

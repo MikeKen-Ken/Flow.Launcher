@@ -9,6 +9,7 @@ using System.Threading.Channels;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using Flow.Launcher.Converters;
 using Flow.Launcher.Core.Resource;
 using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.Image;
@@ -54,16 +55,34 @@ public class PerfGateTests
             _ = searchManager.IsExcludedFile(searchResult);
         }
 
-        // 3. PinyinAlphabet.Translate cache hit
-        var appSettings = new Settings { ShouldUsePinyin = true, UseDoublePinyin = false, UsePolyphonicPhraseOverrides = false };
-        var pinyin = new PinyinAlphabet(appSettings, static _ => ["ce", "shi"]);
-        const string chineseSample = "测试";
+        // 3. PinyinAlphabet.Translate (real PinyinAlphabet + WordsHelper)
+        var appSettings = new Settings { ShouldUsePinyin = true, UseDoublePinyin = false, UsePolyphonicPhraseOverrides = true };
+        var pinyin = new PinyinAlphabet(appSettings);
+        const string chineseSample = "重启 Flow Launcher";
+        const string englishSample = "Visual Studio Code";
         for (var i = 0; i < 64; i++)
         {
             _ = pinyin.Translate(chineseSample);
+            _ = pinyin.Translate(englishSample);
         }
 
-        // 4. ResultBatchWindow.DelayAfter
+        // 4. StringMatcher.FuzzyMatch (real matcher + PinyinAlphabet)
+        var matcher = new StringMatcher(pinyin, appSettings);
+        for (var i = 0; i < 64; i++)
+        {
+            _ = matcher.FuzzyMatch("vsc", englishSample);
+            _ = matcher.FuzzyMatch("chongqi", "重启");
+        }
+
+        // 5. HighlightTextConverter.BuildSegments
+        const string highlightSample = @"C:\Users\Developer\Documents\QuarterlyReport2026.pdf";
+        int[] highlightIndices = [29, 30, 31, 32, 33, 34, 35, 36, 37];
+        for (var i = 0; i < 64; i++)
+        {
+            _ = HighlightTextConverter.BuildSegments(highlightSample, highlightIndices);
+        }
+
+        // 6. ResultBatchWindow.DelayAfter
         for (var i = 0; i < 64; i++)
         {
             _ = ResultBatchWindow.DelayAfter(TimeSpan.FromMilliseconds(10));
@@ -93,9 +112,27 @@ public class PerfGateTests
         for (var i = 0; i < 1000; i++)
         {
             var (translation, _) = pinyin.Translate(chineseSample);
-            if (translation.Length == 0) Assert.Fail("Expected cached pinyin translation.");
+            var (enTranslation, _) = pinyin.Translate(englishSample);
+            if (translation.Length == 0 || enTranslation.Length == 0) Assert.Fail("Expected pinyin translation.");
         }
         var pinyinAlloc = GC.GetAllocatedBytesForCurrentThread() - pinyinBefore;
+
+        var fuzzyBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            var m1 = matcher.FuzzyMatch("vsc", englishSample);
+            var m2 = matcher.FuzzyMatch("chongqi", "重启");
+            if (!m1.Success || !m2.Success) Assert.Fail("Expected fuzzy matches to succeed.");
+        }
+        var fuzzyAlloc = GC.GetAllocatedBytesForCurrentThread() - fuzzyBefore;
+
+        var highlightBefore = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+        {
+            var segs = HighlightTextConverter.BuildSegments(highlightSample, highlightIndices);
+            if (segs.Count == 0) Assert.Fail("Expected highlight segments.");
+        }
+        var highlightAlloc = GC.GetAllocatedBytesForCurrentThread() - highlightBefore;
 
         var batchDelayBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++)
@@ -108,13 +145,15 @@ public class PerfGateTests
         var gen2Delta = GC.CollectionCount(2) - gen2Before;
 
         TestContext.Out.WriteLine(
-            $"[PerfGate] HotPaths 1000 ops: Matcher={matcherAlloc} B, Excluded={excludedAlloc} B, PinyinCacheHit={pinyinAlloc} B, BatchDelay={batchDelayAlloc} B, Gen2Delta={gen2Delta}");
+            $"[PerfGate] HotPaths 1000 ops: Matcher={matcherAlloc} B, Excluded={excludedAlloc} B, PinyinCacheHit={pinyinAlloc} B, FuzzyMatch={fuzzyAlloc} B, Highlight={highlightAlloc} B, BatchDelay={batchDelayAlloc} B, Gen2Delta={gen2Delta}");
 
         Assert.Multiple(() =>
         {
             Assert.That(matcherAlloc, Is.EqualTo(0), "SearchPrecisionMatcher.IsMatch must allocate 0 B/op after warmup.");
             Assert.That(excludedAlloc, Is.EqualTo(0), "SearchManager.IsExcludedFile must allocate 0 B/op after warmup.");
-            Assert.That(pinyinAlloc, Is.EqualTo(0), "PinyinAlphabet.Translate cache hit must allocate 0 B/op after warmup.");
+            Assert.That(pinyinAlloc, Is.EqualTo(0), "PinyinAlphabet.Translate cache hit & English fast path must allocate 0 B/op after warmup.");
+            Assert.That(fuzzyAlloc, Is.LessThanOrEqualTo(2_200_000), $"StringMatcher.FuzzyMatch regression ceiling exceeded: {fuzzyAlloc} B.");
+            Assert.That(highlightAlloc, Is.LessThanOrEqualTo(180_000), $"HighlightTextConverter.BuildSegments regression ceiling exceeded: {highlightAlloc} B.");
             Assert.That(batchDelayAlloc, Is.EqualTo(0), "ResultBatchWindow.DelayAfter must allocate 0 B/op after warmup.");
             Assert.That(gen2Delta, Is.EqualTo(0), "Hot paths must not trigger Gen2 GC.");
         });
@@ -223,14 +262,21 @@ public class PerfGateTests
     [Test]
     public async Task ResultBatchWindow_BurstOf200Updates_CoalescesWithinBudgetAndLowAllocationAsync()
     {
+        var previousApi = App.API;
+        var apiProp = typeof(App).GetProperty(nameof(App.API), BindingFlags.Static | BindingFlags.Public)!;
+        apiProp.SetValue(null, Mock.Of<IPublicAPI>());
+        try
+        {
         const int totalItems = 200;
-        const long maxDrainAllocBytes = 8192;
+        const long maxDrainAllocBytes = 32 * 1024;
+        using var resultsVm = new ResultsViewModel(new Settings(), null);
         var channel = Channel.CreateUnbounded<ResultsForUpdate>();
         var flushCount = 0;
         var totalDrained = 0;
         long consumerDrainAllocBytes = 0;
 
         ForceFullGc();
+        var gen2Before = GC.CollectionCount(2);
 
         var consumer = Task.Run(async () =>
         {
@@ -254,6 +300,7 @@ public class PerfGateTests
 
                 if (queue.Count > 0)
                 {
+                    resultsVm.AddResults(queue.Values, CancellationToken.None, reselect: false);
                     flushCount++;
                     queue.Clear();
                     lastFlush = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -265,9 +312,10 @@ public class PerfGateTests
 
         for (var i = 0; i < totalItems; i++)
         {
+            var pluginId = $"plugin-{i % 5}";
             var update = new ResultsForUpdate(
-                [new Result { Title = $"item-{i}" }],
-                new PluginMetadata { ID = $"plugin-{i % 5}", Name = "Gate" },
+                [new Result { Title = $"item-{i}", PluginID = pluginId, Score = i % 10 }],
+                new PluginMetadata { ID = pluginId, Name = "Gate" },
                 new Query { TrimmedQuery = "gate", Search = "gate" },
                 CancellationToken.None);
             channel.Writer.TryWrite(update);
@@ -280,17 +328,25 @@ public class PerfGateTests
 
         channel.Writer.Complete();
         await consumer.ConfigureAwait(false);
+        var gen2Delta = GC.CollectionCount(2) - gen2Before;
 
         await TestContext.Out.WriteLineAsync(
-            $"[PerfGate] ResultBatchWindow: Total={totalDrained}, Flushes={flushCount}, ConsumerDrainAlloc={consumerDrainAllocBytes} B");
+            $"[PerfGate] ResultBatchWindow: Total={totalDrained}, Flushes={flushCount}, FinalCount={resultsVm.Results.Count}, ConsumerDrainAlloc={consumerDrainAllocBytes} B, Gen2Delta={gen2Delta}");
 
         Assert.Multiple(() =>
         {
             Assert.That(totalDrained, Is.EqualTo(totalItems));
             Assert.That(flushCount, Is.InRange(1, 20), "200 burst updates must coalesce to <= 20 flushes.");
+            Assert.That(resultsVm.Results.Count, Is.EqualTo(5), "One latest result per plugin ID must remain in ResultsViewModel.");
             Assert.That(consumerDrainAllocBytes, Is.LessThanOrEqualTo(maxDrainAllocBytes),
-                $"Consumer drain/flush loop must allocate <= {maxDrainAllocBytes} B.");
+                $"Consumer drain/flush loop (including real ResultsViewModel.AddResults) must allocate <= {maxDrainAllocBytes} B.");
+            Assert.That(gen2Delta, Is.EqualTo(0), "Burst coalescing must not trigger Gen2 GC.");
         });
+        }
+        finally
+        {
+            apiProp.SetValue(null, previousApi);
+        }
     }
 
     [Test]
@@ -378,37 +434,77 @@ public class PerfGateTests
     {
         await ImageLoader.InitializeAsync();
 
-        var samplePath = Constant.DefaultIcon;
-        Assert.That(File.Exists(samplePath), Is.True, $"Expected built-in icon at {samplePath}");
+        var sampleIcon = Constant.DefaultIcon;
+        Assert.That(File.Exists(sampleIcon), Is.True, $"Expected built-in icon at {sampleIcon}");
 
-        // Warm up COM / WIC / WPF graphics state before sampling baseline.
-        for (var i = 0; i < 100; i++)
+        var tempDir = Path.Combine(Path.GetTempPath(), $"fl-perfgate-img-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var tempTxtPath = Path.Combine(tempDir, $"uncached-{Guid.NewGuid():N}.txt");
+        var tempPngPath = Path.Combine(tempDir, $"uncached-{Guid.NewGuid():N}.png");
+
+        try
         {
-            _ = await ImageLoader.LoadAsync(samplePath, loadFullImage: false, cacheImage: false);
+            await File.WriteAllTextAsync(tempTxtPath, "perfgate thumbnail handle check");
+            File.Copy(sampleIcon, tempPngPath, overwrite: true);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ImageLoader.CacheContainImage(tempTxtPath, false), Is.False);
+                Assert.That(ImageLoader.CacheContainImage(tempPngPath, true), Is.False);
+            });
+
+            // Two-phase steady-state sampling: drain any deferred COM/WPF handles from prior tests first.
+            for (var i = 0; i < 20; i++)
+            {
+                _ = await ImageLoader.LoadAsync(tempTxtPath, loadFullImage: false, cacheImage: false);
+                _ = await ImageLoader.LoadAsync(tempPngPath, loadFullImage: true, cacheImage: false);
+            }
+
+            ForceFullGc();
+            var processHandle = Process.GetCurrentProcess().Handle;
+            // Settle baseline across an initial measured pass so negative deltas from prior fixtures cannot mask leaks.
+            for (var i = 0; i < 50; i++)
+            {
+                _ = await ImageLoader.LoadAsync(tempTxtPath, loadFullImage: false, cacheImage: false);
+                _ = await ImageLoader.LoadAsync(tempPngPath, loadFullImage: true, cacheImage: false);
+            }
+
+            ForceFullGc();
+            var gdiBefore = (int)GetGuiResources(processHandle, GrGdiObjects);
+            var userBefore = (int)GetGuiResources(processHandle, GrUserObjects);
+
+            for (var i = 0; i < 200; i++)
+            {
+                _ = await ImageLoader.LoadAsync(tempTxtPath, loadFullImage: false, cacheImage: false);
+            }
+
+            for (var i = 0; i < 100; i++)
+            {
+                _ = await ImageLoader.LoadAsync(tempPngPath, loadFullImage: true, cacheImage: false);
+            }
+
+            ForceFullGc();
+            var gdiDelta = (int)GetGuiResources(processHandle, GrGdiObjects) - gdiBefore;
+            var userDelta = (int)GetGuiResources(processHandle, GrUserObjects) - userBefore;
+
+            await TestContext.Out.WriteLineAsync(
+                $"[PerfGate] ImageLoader uncached (200 shell HBITMAP + 100 WIC full): GdiDelta={gdiDelta}, UserDelta={userDelta}");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(ImageLoader.CacheContainImage(tempTxtPath, false), Is.False, "Uncached txt path must stay out of ImageCache.");
+                Assert.That(ImageLoader.CacheContainImage(tempPngPath, true), Is.False, "Uncached png path must stay out of ImageCache.");
+                Assert.That(gdiDelta, Is.InRange(-4, 2), $"GDI handle delta out of steady-state bounds: delta={gdiDelta}");
+                Assert.That(userDelta, Is.InRange(-4, 2), $"USER handle delta out of steady-state bounds: delta={userDelta}");
+            });
         }
-
-        ForceFullGc();
-        var processHandle = Process.GetCurrentProcess().Handle;
-        var gdiBefore = (int)GetGuiResources(processHandle, GrGdiObjects);
-        var userBefore = (int)GetGuiResources(processHandle, GrUserObjects);
-
-        for (var i = 0; i < 1000; i++)
+        finally
         {
-            _ = await ImageLoader.LoadAsync(samplePath, loadFullImage: false, cacheImage: false);
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, true);
+            }
         }
-
-        ForceFullGc();
-        var gdiDelta = (int)GetGuiResources(processHandle, GrGdiObjects) - gdiBefore;
-        var userDelta = (int)GetGuiResources(processHandle, GrUserObjects) - userBefore;
-
-        await TestContext.Out.WriteLineAsync(
-            $"[PerfGate] ImageLoader 1000 loads: GdiDelta={gdiDelta}, UserDelta={userDelta}");
-
-        Assert.Multiple(() =>
-        {
-            Assert.That(gdiDelta, Is.LessThanOrEqualTo(2), $"GDI handle leak detected: delta={gdiDelta}");
-            Assert.That(userDelta, Is.LessThanOrEqualTo(2), $"USER handle leak detected: delta={userDelta}");
-        });
     }
 
     private static void ForceFullGc()

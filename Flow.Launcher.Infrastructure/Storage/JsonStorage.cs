@@ -28,6 +28,7 @@ namespace Flow.Launcher.Infrastructure.Storage
         private static readonly string ClassName = "JsonStorage";
 
         protected T? Data;
+        private bool _loadFailedWithoutBackup;
 
         // need a new directory name
         public const string DirectoryName = Constant.Settings;
@@ -35,11 +36,39 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         protected string FilePath { get; init; } = null!;
 
-        private SemaphoreSlim GetFileLock() => StorageFileIo.GetFileLock(FilePath);
+        private SemaphoreSlim GetFileLock() => StorageFileIo.GetFileLock(ResolveTargetFilePath());
 
         private string TempFilePath => $"{FilePath}.tmp";
 
-        private string CreateTempFilePath() => $"{FilePath}.{Guid.NewGuid():N}.tmp";
+        private string CreateTempFilePath(string? targetPath = null)
+        {
+            var basePath = string.IsNullOrEmpty(targetPath) ? FilePath : targetPath;
+            return $"{basePath}.{Guid.NewGuid():N}.tmp";
+        }
+
+        internal string ResolveTargetFilePath()
+        {
+            try
+            {
+                var info = new FileInfo(FilePath);
+                if (info.LinkTarget is null)
+                    return FilePath;
+
+                var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                if (resolved is not null)
+                    return resolved.FullName;
+
+                if (Path.IsPathRooted(info.LinkTarget))
+                    return info.LinkTarget;
+
+                var linkDir = Path.GetDirectoryName(FilePath) ?? DirectoryPath;
+                return Path.GetFullPath(Path.Combine(linkDir, info.LinkTarget));
+            }
+            catch (System.Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                return FilePath;
+            }
+        }
 
         private string BackupFilePath => $"{FilePath}.bak";
 
@@ -116,6 +145,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                     }
                 }
 
+                if (readFailed)
+                {
+                    // Do not restore stale .bak over a potentially newer locked main file; fall back in memory only
+                    // and block subsequent Save from clobbering the main file until a clean load succeeds.
+                    _loadFailedWithoutBackup = true;
+                    var backup = await TryLoadBackupAsync(restoreToMainFile: false).ConfigureAwait(false);
+                    return backup ?? new T();
+                }
+
                 if (!string.IsNullOrEmpty(serialized))
                 {
                     try
@@ -129,9 +167,10 @@ namespace Flow.Launcher.Infrastructure.Storage
                 }
                 else
                 {
-                    Data = await LoadBackupOrDefaultAsync(backupOrigin: !readFailed).ConfigureAwait(false);
+                    Data = await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
                 }
 
+                _loadFailedWithoutBackup = false;
                 return Data.NonNull();
             }
             finally
@@ -147,7 +186,7 @@ namespace Flow.Launcher.Infrastructure.Storage
             return backup ?? LoadDefault(backupOrigin);
         }
 
-        private async ValueTask<T?> TryLoadBackupAsync()
+        private async ValueTask<T?> TryLoadBackupAsync(bool restoreToMainFile = true)
         {
             if (!File.Exists(BackupFilePath))
                 return default;
@@ -169,7 +208,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                 return default;
             }
 
-            if (data != null)
+            if (data != null && restoreToMainFile)
                 RestoreBackup();
 
             return data;
@@ -177,12 +216,19 @@ namespace Flow.Launcher.Infrastructure.Storage
 
         private void RestoreBackup()
         {
-            var tempFilePath = CreateTempFilePath();
+            var targetPath = ResolveTargetFilePath();
+            var tempFilePath = CreateTempFilePath(targetPath);
             try
             {
+                var targetDir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(targetDir))
+                {
+                    FilesFolders.ValidateDirectory(targetDir);
+                }
+
                 // Stage backup into a temp file first so an interrupted restore cannot destroy both files.
                 StorageFileIo.ExecuteWithRetry(() => File.Copy(BackupFilePath, tempFilePath, overwrite: true));
-                StorageFileIo.ExecuteWithRetry(() => File.Move(tempFilePath, FilePath, overwrite: true));
+                StorageFileIo.ExecuteWithRetry(() => File.Move(tempFilePath, targetPath, overwrite: true));
 
                 try
                 {
@@ -236,6 +282,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                     }
                 }
 
+                if (readFailed)
+                {
+                    // Do not restore stale .bak over a potentially newer locked main file; fall back in memory only
+                    // and block subsequent Save from clobbering the main file until a clean load succeeds.
+                    _loadFailedWithoutBackup = true;
+                    var backup = TryLoadBackup(restoreToMainFile: false);
+                    return backup ?? new T();
+                }
+
                 if (!string.IsNullOrEmpty(serialized))
                 {
                     try
@@ -249,9 +304,10 @@ namespace Flow.Launcher.Infrastructure.Storage
                 }
                 else
                 {
-                    Data = TryLoadBackup() ?? LoadDefault(backupOrigin: !readFailed);
+                    Data = TryLoadBackup() ?? LoadDefault(backupOrigin: true);
                 }
 
+                _loadFailedWithoutBackup = false;
                 return Data.NonNull();
             }
             finally
@@ -277,7 +333,7 @@ namespace Flow.Launcher.Infrastructure.Storage
             return new T();
         }
 
-        private T? TryLoadBackup()
+        private T? TryLoadBackup(bool restoreToMainFile = true)
         {
             if (!File.Exists(BackupFilePath))
                 return default;
@@ -287,7 +343,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                 var serialized = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllTextShared(BackupFilePath));
                 var data = JsonSerializer.Deserialize<T>(serialized);
 
-                if (data != null)
+                if (data != null && restoreToMainFile)
                     RestoreBackup();
 
                 return data;
@@ -317,11 +373,25 @@ namespace Flow.Launcher.Infrastructure.Storage
         {
             var fileLock = GetFileLock();
             fileLock.Wait();
-            var tempFilePath = CreateTempFilePath();
+            string? tempFilePath = null;
             try
             {
+                if (_loadFailedWithoutBackup && Data == null)
+                {
+                    Log.Warn(ClassName, $"Skipping save for {FilePath} after transient load failure to preserve existing file.");
+                    return;
+                }
+
+                var targetPath = ResolveTargetFilePath();
+                tempFilePath = CreateTempFilePath(targetPath);
+
                 // User may delete the directory, so we need to check it
                 FilesFolders.ValidateDirectory(DirectoryPath);
+                var targetDir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(targetDir))
+                {
+                    FilesFolders.ValidateDirectory(targetDir);
+                }
 
                 var serialized = JsonSerializer.Serialize(Data, JsonStorageDefaults.IndentedOptions);
 
@@ -341,11 +411,15 @@ namespace Flow.Launcher.Infrastructure.Storage
                     tempOutput.Flush(flushToDisk: false);
                 }
 
-                AtomicWriteSetting(tempFilePath);
+                AtomicWriteSetting(tempFilePath, targetPath);
             }
             finally
             {
-                CleanupTempFile(tempFilePath);
+                if (tempFilePath is not null)
+                {
+                    CleanupTempFile(tempFilePath);
+                }
+
                 fileLock.Release();
             }
         }
@@ -354,11 +428,25 @@ namespace Flow.Launcher.Infrastructure.Storage
         {
             var fileLock = GetFileLock();
             await fileLock.WaitAsync().ConfigureAwait(false);
-            var tempFilePath = CreateTempFilePath();
+            string? tempFilePath = null;
             try
             {
+                if (_loadFailedWithoutBackup && Data == null)
+                {
+                    Log.Warn(ClassName, $"Skipping save for {FilePath} after transient load failure to preserve existing file.");
+                    return;
+                }
+
+                var targetPath = ResolveTargetFilePath();
+                tempFilePath = CreateTempFilePath(targetPath);
+
                 // User may delete the directory, so we need to check it
                 FilesFolders.ValidateDirectory(DirectoryPath);
+                var targetDir = Path.GetDirectoryName(targetPath);
+                if (!string.IsNullOrEmpty(targetDir))
+                {
+                    FilesFolders.ValidateDirectory(targetDir);
+                }
 
                 await using (var tempOutput = new FileStream(
                     tempFilePath,
@@ -374,33 +462,62 @@ namespace Flow.Launcher.Infrastructure.Storage
                     await tempOutput.FlushAsync().ConfigureAwait(false);
                 }
 
-                AtomicWriteSetting(tempFilePath);
+                AtomicWriteSetting(tempFilePath, targetPath);
             }
             finally
             {
-                CleanupTempFile(tempFilePath);
+                if (tempFilePath is not null)
+                {
+                    CleanupTempFile(tempFilePath);
+                }
+
                 fileLock.Release();
             }
         }
 
-        private void AtomicWriteSetting(string tempFilePath)
+        private void AtomicWriteSetting(string tempFilePath, string targetPath)
         {
+            const int ErrorNotSameDeviceHResult = unchecked((int)0x80070011);
+
             StorageFileIo.ExecuteWithRetry(() =>
             {
-                if (!File.Exists(FilePath))
+                if (!File.Exists(targetPath))
                 {
-                    File.Move(tempFilePath, FilePath, overwrite: true);
+                    File.Move(tempFilePath, targetPath, overwrite: true);
                     return;
                 }
 
                 try
                 {
-                    var finalFilePath = new FileInfo(FilePath).LinkTarget ?? FilePath;
-                    File.Replace(tempFilePath, finalFilePath, BackupFilePath);
+                    if (StringComparer.OrdinalIgnoreCase.Equals(Path.GetPathRoot(targetPath), Path.GetPathRoot(BackupFilePath)))
+                    {
+                        try
+                        {
+                            File.Replace(tempFilePath, targetPath, BackupFilePath);
+                            return;
+                        }
+                        catch (IOException ex) when (ex.HResult == ErrorNotSameDeviceHResult)
+                        {
+                            // Fall through to atomic cross-volume backup staging.
+                        }
+                    }
+
+                    var backupTempPath = CreateTempFilePath(BackupFilePath);
+                    try
+                    {
+                        File.Copy(targetPath, backupTempPath, overwrite: true);
+                        File.Move(backupTempPath, BackupFilePath, overwrite: true);
+                    }
+                    finally
+                    {
+                        CleanupTempFile(backupTempPath);
+                    }
+
+                    File.Move(tempFilePath, targetPath, overwrite: true);
                 }
                 catch (FileNotFoundException)
                 {
-                    File.Move(tempFilePath, FilePath, overwrite: true);
+                    File.Move(tempFilePath, targetPath, overwrite: true);
                 }
             });
         }

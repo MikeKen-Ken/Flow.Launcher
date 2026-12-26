@@ -38,13 +38,31 @@ public class EverythingUpdateServiceTest
     {
         var betaSettings = new Settings { EnableEverything15Support = true };
         var betaService = new EverythingUpdateService(betaSettings);
-        Assert.That(betaService.ResolveTargetPackageId("1.4.1.1030"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+        Assert.Multiple(() =>
+        {
+            Assert.That(betaService.ResolveTargetPackageId("1.4.1.1030"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+            Assert.That(betaService.ResolveTargetPackageId("1.5.0.1409a"), Is.EqualTo(EverythingUpdateService.WingetAlpha15PackageId));
+            Assert.That(betaService.ResolveTargetPackageId("1.5.0.1423b"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+            Assert.That(betaService.ResolveTargetPackageId(""), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+        });
 
         var defaultSettings = new Settings { EnableEverything15Support = false };
         var defaultService = new EverythingUpdateService(defaultSettings);
-        Assert.That(defaultService.ResolveTargetPackageId("1.4.1.1032"), Is.EqualTo(EverythingUpdateService.WingetStable14PackageId));
-        Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1409a"), Is.EqualTo(EverythingUpdateService.WingetAlpha15PackageId));
-        Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1423b"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+        Assert.Multiple(() =>
+        {
+            Assert.That(defaultService.ResolveTargetPackageId("1.4.1.1032"), Is.EqualTo(EverythingUpdateService.WingetStable14PackageId));
+            Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1409a"), Is.EqualTo(EverythingUpdateService.WingetAlpha15PackageId));
+            Assert.That(defaultService.ResolveTargetPackageId("1.5.0.1423b"), Is.EqualTo(EverythingUpdateService.WingetBeta15PackageId));
+        });
+    }
+
+    [TestCase(new[] { 0 }, 1, false)]
+    [TestCase(new[] { 0, 1 }, 1, true)]
+    [TestCase(new[] { 0, 2 }, 1, false)]
+    [TestCase(new int[0], 1, false)]
+    public void HasRunningInteractiveProcess_IgnoresSessionZeroService(int[] sessionIds, int currentSessionId, bool expected)
+    {
+        Assert.That(EverythingUpdateService.HasRunningInteractiveProcess(sessionIds, currentSessionId), Is.EqualTo(expected));
     }
 
     [Test]

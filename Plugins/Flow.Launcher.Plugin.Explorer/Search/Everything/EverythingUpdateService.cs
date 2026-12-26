@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -133,13 +134,14 @@ public sealed class EverythingUpdateService : IDisposable
 
     public string ResolveTargetPackageId(string? installedVersion = null)
     {
-        if (_settings.EnableEverything15Support)
-            return WingetBeta15PackageId;
-
-        if (!string.IsNullOrEmpty(installedVersion) && installedVersion.StartsWith("1.5", StringComparison.OrdinalIgnoreCase))
-            return installedVersion.EndsWith("a", StringComparison.OrdinalIgnoreCase)
+        var normalizedVersion = installedVersion?.Trim();
+        if (!string.IsNullOrEmpty(normalizedVersion) && normalizedVersion.StartsWith("1.5", StringComparison.OrdinalIgnoreCase))
+            return normalizedVersion.EndsWith("a", StringComparison.OrdinalIgnoreCase)
                 ? WingetAlpha15PackageId
                 : WingetBeta15PackageId;
+
+        if (_settings.EnableEverything15Support)
+            return WingetBeta15PackageId;
 
         return WingetStable14PackageId;
     }
@@ -394,12 +396,19 @@ public sealed class EverythingUpdateService : IDisposable
             }
 
             TryBackupPortableSettings(currentPath);
-            await TryExitRunningEverythingAsync(currentPath, token).ConfigureAwait(false);
-
+            var processName = !string.IsNullOrEmpty(currentPath) ? Path.GetFileNameWithoutExtension(currentPath) : string.Empty;
+            var wasInteractiveRunning = !string.IsNullOrEmpty(processName)
+                && File.Exists(currentPath)
+                && IsInteractiveProcessRunning(processName);
             var upgradedSuccessfully = false;
             var pathToStart = currentPath;
             try
             {
+                if (wasInteractiveRunning)
+                {
+                    await TryExitRunningEverythingAsync(currentPath, token).ConfigureAwait(false);
+                }
+
                 var exitCode = await ExecuteElevatedWingetInstallAsync(wingetPath, packageId, token).ConfigureAwait(false);
                 if (exitCode != 0)
                 {
@@ -443,7 +452,7 @@ public sealed class EverythingUpdateService : IDisposable
             }
             finally
             {
-                if (!upgradedSuccessfully && !string.IsNullOrEmpty(pathToStart))
+                if (!upgradedSuccessfully && wasInteractiveRunning && !string.IsNullOrEmpty(pathToStart))
                 {
                     await WaitForProcessExitAsync(pathToStart, TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
                     TryStartEverything(pathToStart);
@@ -709,6 +718,10 @@ public sealed class EverythingUpdateService : IDisposable
         if (string.IsNullOrEmpty(currentExePath) || !File.Exists(currentExePath))
             return;
 
+        var processName = Path.GetFileNameWithoutExtension(currentExePath);
+        if (string.IsNullOrEmpty(processName) || !IsInteractiveProcessRunning(processName))
+            return;
+
         try
         {
             using var proc = Process.Start(new ProcessStartInfo
@@ -724,6 +737,10 @@ public sealed class EverythingUpdateService : IDisposable
             }
 
             await WaitForProcessExitAsync(currentExePath, TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -741,19 +758,35 @@ public sealed class EverythingUpdateService : IDisposable
         while (Environment.TickCount64 < deadline)
         {
             token.ThrowIfCancellationRequested();
-            if (!IsProcessRunning(processName))
+            if (!IsInteractiveProcessRunning(processName))
                 return;
 
             await Task.Delay(100, token).ConfigureAwait(false);
         }
     }
 
-    private static bool IsProcessRunning(string processName)
+    internal static bool HasRunningInteractiveProcess(IEnumerable<int> processSessionIds, int currentSessionId) =>
+        processSessionIds.Any(sessionId => sessionId == currentSessionId);
+
+    private static bool IsInteractiveProcessRunning(string processName)
     {
+        using var current = Process.GetCurrentProcess();
+        var currentSessionId = current.SessionId;
         var processes = Process.GetProcessesByName(processName);
+        var sessionIds = new List<int>(processes.Length);
         try
         {
-            return processes.Length > 0;
+            foreach (var p in processes)
+            {
+                try
+                {
+                    sessionIds.Add(p.SessionId);
+                }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+                {
+                    // Elevated/Session-0 service processes may deny access; ignore so they never masquerade as the tray client.
+                }
+            }
         }
         finally
         {
@@ -762,6 +795,8 @@ public sealed class EverythingUpdateService : IDisposable
                 p.Dispose();
             }
         }
+
+        return HasRunningInteractiveProcess(sessionIds, currentSessionId);
     }
 
     private static void TryBackupPortableSettings(string currentExePath)
@@ -807,7 +842,7 @@ public sealed class EverythingUpdateService : IDisposable
 
         try
         {
-            if (!IsProcessRunning(Path.GetFileNameWithoutExtension(exePath)))
+            if (!IsInteractiveProcessRunning(Path.GetFileNameWithoutExtension(exePath)))
             {
                 Process.Start(new ProcessStartInfo
                 {

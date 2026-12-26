@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -248,6 +249,78 @@ namespace Flow.Launcher.ViewModel
             }
         }
 
+        private sealed class ScoreDescendingStableComparer : IComparer<(int Score, int Index, ResultViewModel Item)>
+        {
+            internal static readonly ScoreDescendingStableComparer Instance = new();
+
+            public int Compare((int Score, int Index, ResultViewModel Item) x, (int Score, int Index, ResultViewModel Item) y)
+            {
+                var scoreCompare = y.Score.CompareTo(x.Score);
+                return scoreCompare != 0 ? scoreCompare : x.Index.CompareTo(y.Index);
+            }
+        }
+
+        internal static void StableSortByScoreDescending(List<ResultViewModel> list)
+        {
+            var count = list.Count;
+            if (count <= 1)
+                return;
+
+            var alreadySorted = true;
+            for (var i = 1; i < count; i++)
+            {
+                if (list[i - 1].Result.Score < list[i].Result.Score)
+                {
+                    alreadySorted = false;
+                    break;
+                }
+            }
+
+            if (alreadySorted)
+                return;
+
+            if (count <= 16)
+            {
+                for (var i = 1; i < count; i++)
+                {
+                    var key = list[i];
+                    var keyScore = key.Result.Score;
+                    var j = i - 1;
+                    while (j >= 0 && list[j].Result.Score < keyScore)
+                    {
+                        list[j + 1] = list[j];
+                        j--;
+                    }
+
+                    list[j + 1] = key;
+                }
+
+                return;
+            }
+
+            var rented = ArrayPool<(int Score, int Index, ResultViewModel Item)>.Shared.Rent(count);
+            try
+            {
+                for (var i = 0; i < count; i++)
+                {
+                    var item = list[i];
+                    rented[i] = (item.Result.Score, i, item);
+                }
+
+                Array.Sort(rented, 0, count, ScoreDescendingStableComparer.Instance);
+
+                for (var i = 0; i < count; i++)
+                {
+                    list[i] = rented[i].Item;
+                }
+            }
+            finally
+            {
+                Array.Clear(rented, 0, count);
+                ArrayPool<(int Score, int Index, ResultViewModel Item)>.Shared.Return(rented);
+            }
+        }
+
         private List<ResultViewModel> NewResults(List<Result> newRawResults, string resultId)
         {
             List<ResultViewModel> combined;
@@ -273,7 +346,7 @@ namespace Flow.Launcher.ViewModel
                 combined.Add(new ResultViewModel(raw, _settings));
             }
 
-            combined.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+            StableSortByScoreDescending(combined);
             return combined;
         }
 
@@ -325,7 +398,7 @@ namespace Flow.Launcher.ViewModel
                     }
                 }
 
-                clearedList.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+                StableSortByScoreDescending(clearedList);
                 return clearedList;
             }
 
@@ -359,7 +432,7 @@ namespace Flow.Launcher.ViewModel
                 }
             }
 
-            merged.Sort(static (a, b) => b.Result.Score.CompareTo(a.Result.Score));
+            StableSortByScoreDescending(merged);
             return merged;
         }
         #endregion

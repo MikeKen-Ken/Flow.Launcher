@@ -15,10 +15,17 @@ namespace Flow.Launcher
     {
         #region Window WndProc
 
+        private const int WM_IME_ENDCOMPOSITION = 0x010E;
+        private const int WM_INPUTLANGCHANGE = 0x0051;
+
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) 
         {
             switch (msg)
             {
+                case WM_IME_ENDCOMPOSITION:
+                case WM_INPUTLANGCHANGE:
+                    OnImeCompositionEndedFromWndProc();
+                    break;
                 case Win32Helper.WM_ENTERSIZEMOVE:
                     // Do do handle size move event for dialog jump window
                     if (_viewModel.IsDialogJumpWindowUnderDialog())

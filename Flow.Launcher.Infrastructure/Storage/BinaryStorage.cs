@@ -154,7 +154,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                     {
                         bytes = await StorageFileIo.ExecuteWithRetryAsync(async () =>
                         {
-                            await using var stream = StorageFileIo.OpenReadSharedAsync(FilePath);
+                            await using var stream = StorageFileIo.OpenReadSharedOverlapped(FilePath);
                             using var memory = new MemoryStream(stream.CanSeek && stream.Length is > 0 and <= int.MaxValue ? (int)stream.Length : 0);
                             await stream.CopyToAsync(memory).ConfigureAwait(false);
                             return memory.ToArray();

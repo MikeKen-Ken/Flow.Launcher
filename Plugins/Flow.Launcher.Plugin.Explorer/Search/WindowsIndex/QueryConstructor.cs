@@ -80,15 +80,26 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
             return query;
         }
 
+        private int GetMaxResults(SearchPrecisionQuery precisionQuery, bool includeExclusions = true)
+        {
+            var needsOversample = precisionQuery.RequiresPostFilter
+                || (includeExclusions && (Settings.GetNormalizedExcludedFileTypes().Count > 0
+                    || Settings.IndexSearchExcludedSubdirectoryPaths.Count > 0));
+            if (!needsOversample)
+                return Settings.MaxResult;
+
+            var maxBound = Math.Max(Settings.MaxResult, 1000);
+            var scaled = (long)Settings.MaxResult * 8;
+            return (int)Math.Clamp(scaled, Settings.MaxResult, maxBound);
+        }
+
         /// <summary>
         /// Filter-aware directory search that keeps structured filter tokens out of System.FileName
         /// and pushes type/extension constraints into System.ItemType.
         /// </summary>
         internal string Directory(ReadOnlySpan<char> path, SearchPrecisionQuery precisionQuery, bool recursive = false)
         {
-            var maxResults = precisionQuery.RequiresPostFilter
-                ? Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000)
-                : Settings.MaxResult;
+            var maxResults = GetMaxResults(precisionQuery, includeExclusions: false);
             var scopeConstraint = recursive
                 ? RecursiveDirectoryConstraint(path)
                 : TopLevelDirectoryConstraint(path);
@@ -96,18 +107,25 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
             var sql = new StringBuilder();
             sql.Append($"SELECT TOP {maxResults} {CreateBaseQuery().QuerySelectColumns} FROM {SystemIndex} WHERE {scopeConstraint}");
 
-            if (!string.IsNullOrWhiteSpace(precisionQuery.WindowsIndexSearch))
+            if (precisionQuery.MatchTerms.Count > 0)
             {
-                foreach (var rawTerm in precisionQuery.WindowsIndexSearch.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                foreach (var rawTerm in precisionQuery.MatchTerms)
                 {
-                    var term = rawTerm.Length >= 2 && rawTerm[0] == '"' && rawTerm[^1] == '"'
-                        ? rawTerm[1..^1]
-                        : rawTerm;
+                    var term = rawTerm.Trim();
                     if (term.Length == 0)
                         continue;
 
-                    var escapedTerm = EscapeSqlLiteral(term);
-                    sql.Append($" AND (System.FileName LIKE '{escapedTerm}%' OR CONTAINS(System.FileName,'\"{escapedTerm}*\"'))");
+                    var escapedLike = EscapeSqlLiteral(term);
+                    var containsTerm = term.Replace("\"", string.Empty, StringComparison.Ordinal).Trim();
+                    if (containsTerm.Length > 0)
+                    {
+                        var escapedContains = EscapeSqlLiteral(containsTerm);
+                        sql.Append($" AND (System.FileName LIKE '{escapedLike}%' OR CONTAINS(System.FileName,'\"{escapedContains}*\"'))");
+                    }
+                    else
+                    {
+                        sql.Append($" AND System.FileName LIKE '{escapedLike}%'");
+                    }
                 }
             }
 
@@ -128,10 +146,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
 
             var replacedSearchString = ReplaceSpecialCharacterWithTwoSideWhiteSpace(userSearchString);
             var baseQuery = CreateBaseQuery();
-            if (precisionQuery.RequiresPostFilter)
-            {
-                baseQuery.QueryMaxResults = Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000);
-            }
+            baseQuery.QueryMaxResults = GetMaxResults(precisionQuery);
 
             var sql = new StringBuilder();
             sql.Append(baseQuery.GenerateSQLFromUserQuery(replacedSearchString));
@@ -236,6 +251,21 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
                 $"SELECT TOP {Settings.MaxResult} {CreateBaseQuery().QuerySelectColumns} FROM {SystemIndex} WHERE {RestrictionsForFileContentSearch(userSearchString)} AND {RestrictionsForAllFilesAndFoldersSearch} ORDER BY {OrderIdentifier}";
 
             return query;
+        }
+
+        /// <summary>
+        /// Filter-aware content search that strips structured filter tokens out of FREETEXT
+        /// and pushes type/extension constraints into System.ItemType.
+        /// </summary>
+        internal string FileContent(SearchPrecisionQuery precisionQuery)
+        {
+            var sql = new StringBuilder();
+            sql.Append($"SELECT TOP {GetMaxResults(precisionQuery)} {CreateBaseQuery().QuerySelectColumns} FROM {SystemIndex}");
+            sql.Append($" WHERE {RestrictionsForFileContentSearch(precisionQuery.WindowsIndexSearch.AsSpan())}");
+            sql.Append($" AND {RestrictionsForAllFilesAndFoldersSearch}");
+            AppendTypeAndExtensionConstraints(sql, precisionQuery);
+            sql.Append($" ORDER BY {OrderIdentifier}");
+            return sql.ToString();
         }
 
         ///<summary>

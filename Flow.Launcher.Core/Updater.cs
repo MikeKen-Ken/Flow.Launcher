@@ -76,7 +76,7 @@ namespace Flow.Launcher.Core
                         }
                         catch (Exception e)
                         {
-                            result = UpdateAttemptResult.Failed(e);
+                            result = UpdateAttemptResult.Failed(e, cts.Token);
                         }
                     },
                     cts.Cancel).ConfigureAwait(false);
@@ -84,7 +84,7 @@ namespace Flow.Launcher.Core
                 if (cts.IsCancellationRequested || result?.Status == UpdateStatus.Cancelled)
                     return;
 
-                PresentUpdateResult(result);
+                PresentUpdateResult(result, cts.Token);
             }
             catch (Exception e)
             {
@@ -159,7 +159,7 @@ namespace Flow.Launcher.Core
             return UpdateAttemptResult.Applied(newVersionTips);
         }
 
-        private void PresentUpdateResult(UpdateAttemptResult result)
+        private void PresentUpdateResult(UpdateAttemptResult result, CancellationToken userToken = default)
         {
             if (result == null)
                 return;
@@ -181,14 +181,14 @@ namespace Flow.Launcher.Core
                     }
                     return;
                 case UpdateStatus.Failed:
-                    PresentUpdateFailure(result.Error, silentUpdate: false);
+                    PresentUpdateFailure(result.Error, silentUpdate: false, userToken);
                     return;
             }
         }
 
-        private void PresentUpdateFailure(Exception e, bool silentUpdate)
+        private void PresentUpdateFailure(Exception e, bool silentUpdate, CancellationToken userToken = default)
         {
-            if (IsUserCancellation(e))
+            if (IsUserCancellation(e, userToken))
                 return;
 
             if (IsNetworkError(e))
@@ -213,11 +213,11 @@ namespace Flow.Launcher.Core
             _api.ShowMsgBox(detail, Localize.update_flowlauncher_fail());
         }
 
-        private static bool IsUserCancellation(Exception e) =>
-            e is OperationCanceledException && e.InnerException is not TimeoutException;
+        internal static bool IsUserCancellation(Exception e, CancellationToken userToken = default) =>
+            userToken.CanBeCanceled && userToken.IsCancellationRequested && e is OperationCanceledException;
 
-        private static bool IsNetworkError(Exception e) =>
-            e is HttpRequestException or WebException or SocketException or IOException ||
+        internal static bool IsNetworkError(Exception e) =>
+            e is HttpRequestException or WebException or SocketException or IOException or TimeoutException ||
             e?.InnerException is TimeoutException or IOException or SocketException;
 
         // Skip api.github.com: it is a separate host, has no mirror fallback, and a missing
@@ -282,8 +282,8 @@ namespace Flow.Launcher.Core
 
             public static UpdateAttemptResult NotAvailable() => new() { Status = UpdateStatus.NotAvailable };
 
-            public static UpdateAttemptResult Failed(Exception error) =>
-                error is OperationCanceledException && error.InnerException is not TimeoutException
+            public static UpdateAttemptResult Failed(Exception error, CancellationToken userToken = default) =>
+                IsUserCancellation(error, userToken)
                     ? new UpdateAttemptResult { Status = UpdateStatus.Cancelled }
                     : new UpdateAttemptResult { Status = UpdateStatus.Failed, Error = error };
         }

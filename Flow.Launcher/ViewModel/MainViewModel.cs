@@ -923,12 +923,18 @@ namespace Flow.Launcher.ViewModel
         /// <summary>
         /// Async version of <see cref="ChangeQueryText"/>
         /// </summary>
+        private long _visibilityVersion;
+        private static readonly Func<TimeSpan, Task> DefaultHideDelayAsync = static delay => Task.Delay(delay);
+        internal bool BypassLoadingOrExitingCheck { get; set; }
+        internal Func<TimeSpan, Task> HideDelayAsync { get; set; } = DefaultHideDelayAsync;
+
         private async Task ChangeQueryTextAsync(string queryText, bool isReQuery = false)
         {
             // Must check access so that we will not block the UI thread which causes window visibility issue
-            if (!Application.Current.Dispatcher.CheckAccess())
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
             {
-                await Application.Current.Dispatcher.InvokeAsync(() => ChangeQueryTextAsync(queryText, isReQuery));
+                await dispatcher.InvokeAsync(() => ChangeQueryTextAsync(queryText, isReQuery));
                 return;
             }
 
@@ -2508,7 +2514,9 @@ namespace Flow.Launcher.ViewModel
         public void Show()
         {
             // When application is exiting, we should not show the main window
-            if (App.LoadingOrExiting) return;
+            if (!BypassLoadingOrExitingCheck && App.LoadingOrExiting) return;
+
+            Interlocked.Increment(ref _visibilityVersion);
 
             // When application is exiting, the Application.Current will be null
             Application.Current?.Dispatcher.Invoke(() =>
@@ -2558,17 +2566,26 @@ namespace Flow.Launcher.ViewModel
 
         public async void Hide(bool reset = true)
         {
+            try
+            {
+                await HideAsync(reset);
+            }
+            catch (Exception e)
+            {
+                App.API?.LogException(ClassName, "Failed to hide main window", e);
+            }
+        }
+
+        internal async Task HideAsync(bool reset = true)
+        {
             var dispatcher = Application.Current?.Dispatcher;
             if (dispatcher != null && !dispatcher.CheckAccess())
             {
-                await dispatcher.InvokeAsync(() => Hide(reset));
+                await (await dispatcher.InvokeAsync(() => HideAsync(reset))).ConfigureAwait(false);
                 return;
             }
 
-            if (reset && ExternalPreviewVisible)
-            {
-                await CloseExternalPreviewAsync();
-            }
+            var hideVersion = Interlocked.Increment(ref _visibilityVersion);
 
             // Cloak the window first so it disappears on frame 0 before any reset/re-query work runs.
             // When application is exiting, Application.Current will be null.
@@ -2594,6 +2611,13 @@ namespace Flow.Launcher.ViewModel
                 }
             }, DispatcherPriority.Render);
 
+            // Flip logical visibility status immediately once cloaked so ToggleFlowLauncher()
+            // never requires two presses while async reset/delay completes.
+            MainWindowVisibilityStatus = false;
+            VisibilityChanged?.Invoke(this, new VisibilityChangedEventArgs { IsVisible = false });
+            if (Volatile.Read(ref _visibilityVersion) != hideVersion)
+                return;
+
             // Switch keyboard layout
             if (StartWithEnglishMode)
             {
@@ -2607,8 +2631,18 @@ namespace Flow.Launcher.ViewModel
                 _taskbarShownByFlow = false;
             }
 
+            if (reset && ExternalPreviewVisible)
+            {
+                await CloseExternalPreviewAsync();
+                if (Volatile.Read(ref _visibilityVersion) != hideVersion)
+                    return;
+            }
+
             if (reset)
             {
+                if (Volatile.Read(ref _visibilityVersion) != hideVersion)
+                    return;
+
                 lastHistoryIndex = 1;
 
                 BackToQueryResults();
@@ -2636,18 +2670,21 @@ namespace Flow.Launcher.ViewModel
                             LastQuerySelected = false;
                         break;
                 }
+
+                if (Volatile.Read(ref _visibilityVersion) != hideVersion)
+                    return;
             }
 
             // Delay for a while to make sure clock will not flicker
-            if (Application.Current?.MainWindow != null)
+            if (Application.Current?.MainWindow != null || !ReferenceEquals(HideDelayAsync, DefaultHideDelayAsync))
             {
-                await Task.Delay(50);
+                await HideDelayAsync(TimeSpan.FromMilliseconds(50));
             }
 
-            // Update WPF properties
-            MainWindowVisibilityStatus = false;
+            if (Volatile.Read(ref _visibilityVersion) != hideVersion)
+                return;
+
             MainWindowVisibility = Visibility.Collapsed;
-            VisibilityChanged?.Invoke(this, new VisibilityChangedEventArgs { IsVisible = false });
         }
 
 #pragma warning restore VSTHRD100 // Avoid async void methods

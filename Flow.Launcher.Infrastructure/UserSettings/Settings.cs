@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Globalization;
 using System.Text.Json.Serialization;
 using System.Windows;
 using System.Windows.Media;
@@ -117,8 +118,13 @@ namespace Flow.Launcher.Infrastructure.UserSettings
             {
                 if (_language != value)
                 {
+                    var previousPinyin = ShouldUsePinyin;
                     _language = value;
                     OnPropertyChanged();
+                    if (_useAlphabet is null && previousPinyin != ShouldUsePinyin)
+                    {
+                        OnPropertyChanged(nameof(ShouldUsePinyin));
+                    }
                 }
             }
         }
@@ -429,18 +435,30 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         [JsonConverter(typeof(JsonStringEnumConverter))]
         public LOGLEVEL LogLevel { get; set; } = LOGLEVEL.INFO;
 
+        internal static bool IsChineseLanguage(string languageCode, string systemCultureName = null)
+        {
+            if (string.Equals(languageCode, Constant.SystemLanguageCode, StringComparison.OrdinalIgnoreCase))
+            {
+                var effective = systemCultureName ?? CultureInfo.InstalledUICulture.Name;
+                return !string.IsNullOrEmpty(effective) && effective.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            }
+
+            return !string.IsNullOrEmpty(languageCode) && languageCode.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        }
+
         /// <summary>
         /// when false Alphabet static service will always return empty results
         /// </summary>
-        private bool _useAlphabet = true;
+        private bool? _useAlphabet;
         public bool ShouldUsePinyin
         {
-            get => _useAlphabet;
+            get => _useAlphabet ?? IsChineseLanguage(_language);
             set
             {
-                if (_useAlphabet != value)
+                var previous = ShouldUsePinyin;
+                _useAlphabet = value;
+                if (previous != value)
                 {
-                    _useAlphabet = value;
                     OnPropertyChanged();
                 }
             }

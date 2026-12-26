@@ -124,7 +124,21 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     if (Settings.ContentIndexProvider is EverythingSearchManager && !Settings.EnableEverythingContentSearch)
                         return EverythingContentSearchResult(query);
 
-                    searchResults = Settings.ContentIndexProvider.ContentSearchAsync("", searchText, token);
+                    if (Settings.ContentIndexProvider is WindowsIndex.WindowsIndexSearchManager windowsIndexContentManager)
+                    {
+                        searchResults = windowsIndexContentManager.ContentSearchAsync(precisionQuery, token);
+                    }
+                    else if (Settings.ContentIndexProvider is EverythingSearchManager)
+                    {
+                        searchResults = Settings.ContentIndexProvider.ContentSearchAsync("", searchText, token);
+                    }
+                    else
+                    {
+                        var contentSearch = precisionQuery.HasStructuredFilters
+                            ? precisionQuery.WindowsIndexSearch
+                            : searchText;
+                        searchResults = Settings.ContentIndexProvider.ContentSearchAsync("", contentSearch, token);
+                    }
                     engineName = Enum.GetName(Settings.ContentSearchEngine);
                     break;
 
@@ -141,7 +155,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                             || Settings.GetNormalizedExcludedFileTypes().Count > 0
                             || Settings.IndexSearchExcludedSubdirectoryPaths.Count > 0;
                         var maxCount = needsOversample
-                            ? Math.Clamp(Settings.MaxResult * 8, Settings.MaxResult, 1000)
+                            ? (int)Math.Clamp((long)Settings.MaxResult * 8, Settings.MaxResult, Math.Max(Settings.MaxResult, 1000))
                             : Settings.MaxResult;
                         searchResults = everythingManager.SearchAsync(
                             searchText,

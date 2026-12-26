@@ -22,9 +22,6 @@ public partial class PreviewPanel : UserControl
 {
     private static readonly string ClassName = nameof(PreviewPanel);
 
-    [ThreadStatic]
-    private static PreviewPanel? _recycledPanel;
-
     public string FilePath { get; private set; } = string.Empty;
     public string FileName { get; private set; } = string.Empty;
 
@@ -41,6 +38,8 @@ public partial class PreviewPanel : UserControl
     private ImageSource? _previewImage;
 
     private CancellationTokenSource? _cts;
+    private readonly ResultType _type;
+    private bool _needsReload;
     private Settings Settings { get; set; }
 
     public Visibility FileSizeVisibility => Settings.ShowFileSizeInPreviewPanel
@@ -60,66 +59,62 @@ public partial class PreviewPanel : UserControl
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    internal static PreviewPanel Acquire(Settings settings, string filePath, ResultType type)
-    {
-        var recycled = _recycledPanel;
-        if (recycled is not null
-            && recycled.Dispatcher.CheckAccess()
-            && recycled.Parent is null
-            && VisualTreeHelper.GetParent(recycled) is null)
-        {
-            _recycledPanel = null;
-            recycled.Bind(settings, filePath, type);
-            return recycled;
-        }
-
-        return new PreviewPanel(settings, filePath, type);
-    }
-
     public PreviewPanel(Settings settings, string filePath, ResultType type)
     {
         Settings = settings;
+        _type = type;
+        FilePath = filePath;
+        FileName = Path.GetFileName(filePath);
         InitializeComponent();
+        Loaded += OnLoaded;
         Unloaded += OnUnloaded;
-        Bind(settings, filePath, type);
+        StartLoading(resetMetadata: true);
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (!_needsReload)
+            return;
+
+        _needsReload = false;
+        StartLoading(resetMetadata: false);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         DisposeCts();
         PreviewImage = null;
-
-        if (_recycledPanel is null && Parent is null && VisualTreeHelper.GetParent(this) is null)
-        {
-            _recycledPanel = this;
-        }
+        _needsReload = true;
     }
 
-    internal void Bind(Settings settings, string filePath, ResultType type)
+    private void StartLoading(bool resetMetadata)
     {
         DisposeCts();
-        Settings = settings;
-        FilePath = filePath;
-        FileName = Path.GetFileName(filePath);
-        FileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
-        CreatedAt = string.Empty;
-        LastModifiedAt = string.Empty;
-        PreviewImage = null;
-
-        OnPropertyChanged(nameof(FilePath));
-        OnPropertyChanged(nameof(FileName));
-        OnPropertyChanged(nameof(FileSizeVisibility));
-        OnPropertyChanged(nameof(CreatedAtVisibility));
-        OnPropertyChanged(nameof(LastModifiedAtVisibility));
-        OnPropertyChanged(nameof(FileInfoVisibility));
+        if (resetMetadata)
+        {
+            FileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+            CreatedAt = string.Empty;
+            LastModifiedAt = string.Empty;
+            PreviewImage = null;
+        }
 
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
-        _ = LoadMetadataAsync(type, token);
-        _ = LoadImageAsync(token);
-    }
 
-    internal static void ClearRecycledPanel() => _recycledPanel = null;
+        // Snapshot mutable state before dispatching background work to avoid cross-thread races.
+        var settings = Settings;
+        var filePath = FilePath;
+        var type = _type;
+        var showFileSize = settings.ShowFileSizeInPreviewPanel;
+        var showCreated = settings.ShowCreatedDateInPreviewPanel;
+        var showModified = settings.ShowModifiedDateInPreviewPanel;
+        var dateFormat = settings.PreviewPanelDateFormat;
+        var timeFormat = settings.PreviewPanelTimeFormat;
+        var showAge = settings.ShowFileAgeInPreviewPanel;
+
+        _ = LoadMetadataAsync(settings, filePath, type, showFileSize, showCreated, showModified, dateFormat, timeFormat, showAge, token);
+        _ = LoadImageAsync(filePath, token);
+    }
 
     private void DisposeCts()
     {
@@ -154,10 +149,20 @@ public partial class PreviewPanel : UserControl
         {
             if (!token.IsCancellationRequested)
                 action();
-        }, DispatcherPriority.Normal, token).Task;
+        }, DispatcherPriority.Normal).Task;
     }
 
-    private async Task LoadMetadataAsync(ResultType type, CancellationToken token)
+    private async Task LoadMetadataAsync(
+        Settings settings,
+        string filePath,
+        ResultType type,
+        bool showFileSize,
+        bool showCreated,
+        bool showModified,
+        string dateFormat,
+        string timeFormat,
+        bool showAge,
+        CancellationToken token)
     {
         try
         {
@@ -173,31 +178,31 @@ public partial class PreviewPanel : UserControl
                 if (token.IsCancellationRequested)
                     return;
 
-                if (Settings.ShowFileSizeInPreviewPanel)
+                if (showFileSize)
                 {
                     fileSize = type == ResultType.File
-                        ? GetFileSize(FilePath)
-                        : GetFastFolderSize(Settings, FilePath);
+                        ? GetFileSize(filePath)
+                        : GetFastFolderSize(settings, filePath);
                 }
 
                 if (token.IsCancellationRequested)
                     return;
 
-                if (Settings.ShowCreatedDateInPreviewPanel)
+                if (showCreated)
                 {
                     createdAt = type == ResultType.File
-                        ? GetFileCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
-                        : GetFolderCreatedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                        ? GetFileCreatedAt(filePath, dateFormat, timeFormat, showAge)
+                        : GetFolderCreatedAt(filePath, dateFormat, timeFormat, showAge);
                 }
 
                 if (token.IsCancellationRequested)
                     return;
 
-                if (Settings.ShowModifiedDateInPreviewPanel)
+                if (showModified)
                 {
                     lastModifiedAt = type == ResultType.File
-                        ? GetFileLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel)
-                        : GetFolderLastModifiedAt(FilePath, Settings.PreviewPanelDateFormat, Settings.PreviewPanelTimeFormat, Settings.ShowFileAgeInPreviewPanel);
+                        ? GetFileLastModifiedAt(filePath, dateFormat, timeFormat, showAge)
+                        : GetFolderLastModifiedAt(filePath, dateFormat, timeFormat, showAge);
                 }
             }, token).ConfigureAwait(false);
 
@@ -220,18 +225,18 @@ public partial class PreviewPanel : UserControl
         }
         catch (Exception e)
         {
-            Main.Context.API.LogException(ClassName, $"Failed to load metadata for {FilePath}", e);
+            Main.Context.API.LogException(ClassName, $"Failed to load metadata for {filePath}", e);
         }
     }
 
-    private async Task LoadImageAsync(CancellationToken token)
+    private async Task LoadImageAsync(string filePath, CancellationToken token)
     {
         try
         {
             if (token.IsCancellationRequested)
                 return;
 
-            var image = await Main.Context.API.LoadImageAsync(FilePath, true).ConfigureAwait(false);
+            var image = await Main.Context.API.LoadImageAsync(filePath, true).ConfigureAwait(false);
             if (token.IsCancellationRequested || image is null)
                 return;
 
@@ -243,7 +248,7 @@ public partial class PreviewPanel : UserControl
         }
         catch (Exception e)
         {
-            Main.Context.API.LogDebug(ClassName, $"Failed to load preview image for {FilePath}: {e.Message}");
+            Main.Context.API.LogDebug(ClassName, $"Failed to load preview image for {filePath}: {e.Message}");
         }
     }
 

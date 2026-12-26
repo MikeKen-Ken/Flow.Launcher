@@ -109,6 +109,24 @@ namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
             return WindowsIndexFileContentSearchAsync(contentSearch, token);
         }
 
+        internal IAsyncEnumerable<SearchResult> ContentSearchAsync(SearchPrecisionQuery precisionQuery, CancellationToken token)
+        {
+            if (string.IsNullOrWhiteSpace(precisionQuery.WindowsIndexSearch))
+                return AsyncEnumerable.Empty<SearchResult>();
+
+            try
+            {
+                return WindowsIndex.WindowsIndexSearchAsync(
+                    QueryConstructor.CreateQueryHelper().ConnectionString,
+                    QueryConstructor.FileContent(precisionQuery),
+                    token);
+            }
+            catch (COMException)
+            {
+                return HandledEngineNotAvailableExceptionAsync();
+            }
+        }
+
         public IAsyncEnumerable<SearchResult> EnumerateAsync(string path, string search, bool recursive, CancellationToken token)
         {
             return WindowsIndexTopLevelFolderSearchAsync(search, path, recursive, token);
