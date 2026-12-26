@@ -31,11 +31,11 @@ namespace Flow.Launcher.Core
 
         private SemaphoreSlim UpdateLock { get; } = new SemaphoreSlim(1);
 
-        public async Task UpdateAppAsync(bool silentUpdate = true)
+        public async Task UpdateAppAsync(bool silentUpdate = true, CancellationToken cancellationToken = default)
         {
             if (!silentUpdate)
             {
-                if (!await UpdateLock.WaitAsync(TimeSpan.Zero).ConfigureAwait(false))
+                if (!await UpdateLock.WaitAsync(TimeSpan.Zero, cancellationToken).ConfigureAwait(false))
                 {
                     _api.ShowMsgBox(Localize.update_flowlauncher_already_checking(),
                         Localize.update_flowlauncher_update_check());
@@ -44,7 +44,7 @@ namespace Flow.Launcher.Core
             }
             else
             {
-                await UpdateLock.WaitAsync().ConfigureAwait(false);
+                await UpdateLock.WaitAsync(cancellationToken).ConfigureAwait(false);
             }
 
             _api.LogInfo(ClassName, silentUpdate ? "Starting silent update check" : "Starting manual update check");
@@ -53,13 +53,13 @@ namespace Flow.Launcher.Core
             {
                 if (silentUpdate)
                 {
-                    var silentResult = await ExecuteUpdateAsync(null, CancellationToken.None).ConfigureAwait(false);
-                    if (silentResult.Status == UpdateStatus.Applied)
-                        PresentUpdateResult(silentResult);
+                    var silentResult = await ExecuteUpdateAsync(null, cancellationToken).ConfigureAwait(false);
+                    if (silentResult.Status == UpdateStatus.Applied && !cancellationToken.IsCancellationRequested)
+                        PresentUpdateResult(silentResult, cancellationToken);
                     return;
                 }
 
-                using var cts = new CancellationTokenSource();
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 UpdateAttemptResult result = null;
 
                 await _api.ShowProgressBoxAsync(
@@ -86,9 +86,13 @@ namespace Flow.Launcher.Core
 
                 PresentUpdateResult(result, cts.Token);
             }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // Shutdown cancellation requested by caller.
+            }
             catch (Exception e)
             {
-                PresentUpdateFailure(e, silentUpdate);
+                PresentUpdateFailure(e, silentUpdate, cancellationToken);
             }
             finally
             {

@@ -161,9 +161,31 @@ namespace Flow.Launcher.ViewModel
             ? Result.Title
             : Result.TitleToolTip;
 
-        public string ShowSubTitleToolTip => string.IsNullOrEmpty(Result.SubTitleToolTip)
-            ? Result.SubTitle
-            : Result.SubTitleToolTip;
+        private string _resolvedSubTitleToolTip;
+
+        public string ShowSubTitleToolTip => _resolvedSubTitleToolTip
+            ?? (string.IsNullOrEmpty(Result.SubTitleToolTip)
+                ? Result.SubTitle
+                : Result.SubTitleToolTip);
+
+        internal void ResolveSubTitleToolTip()
+        {
+            if (_resolvedSubTitleToolTip != null || Result?.SubTitleToolTipProvider == null)
+                return;
+
+            try
+            {
+                var resolved = Result.SubTitleToolTipProvider();
+                _resolvedSubTitleToolTip = resolved ?? Result.SubTitle ?? string.Empty;
+            }
+            catch (Exception e)
+            {
+                App.API?.LogDebug(ClassName, $"Failed to resolve lazy tooltip for <{Result?.Title}>: {e.Message}");
+                _resolvedSubTitleToolTip = Result?.SubTitleToolTip ?? Result?.SubTitle ?? string.Empty;
+            }
+
+            OnPropertyChanged(nameof(ShowSubTitleToolTip));
+        }
 
         public Visibility ShowDefaultSubTitle => _historyPresentation == null
             ? Visibility.Visible

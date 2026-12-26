@@ -196,15 +196,109 @@ namespace Flow.Launcher.Test.Plugins
         }
 
         [TestCase(@"\", true)]
+        [TestCase(@"/", true)]
         [TestCase(@"\\", true)]
+        [TestCase(@"//", true)]
         [TestCase(@"\\server", true)]
         [TestCase(@"\\server\", true)]
+        [TestCase(@"//server", true)]
+        [TestCase(@"//server/", true)]
+        [TestCase(@"\\\server", true)]
+        [TestCase(@"\/server", true)]
         [TestCase(@"\\server\share", false)]
+        [TestCase(@"//server/share", false)]
         [TestCase(@"\\server\share\dir\", false)]
         [TestCase(@"C:\Windows", false)]
         public void IsIncompleteUncPrefix_BlocksOnlyIncompleteNetworkPrefixes(string path, bool expected)
         {
             Assert.That(Main.IsIncompleteUncPrefix(path), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public async Task QueryAsync_TimesOutSynchronousBlockedProbeWithoutHangingCallerAsync()
+        {
+            var api = new Mock<IPublicAPI>();
+            api.Setup(a => a.LoadSettingJsonStorage<Flow.Launcher.Plugin.Shell.Settings>())
+                .Returns(new Flow.Launcher.Plugin.Shell.Settings());
+            api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+
+            using var release = new ManualResetEventSlim();
+            var plugin = new Main
+            {
+                AutocompleteTimeout = TimeSpan.FromMilliseconds(100),
+                AutocompleteCollector = (_, _, _) =>
+                {
+                    release.Wait(TimeSpan.FromSeconds(5));
+                    return ["never-returned"];
+                }
+            };
+            await plugin.InitAsync(new PluginInitContext { API = api.Object });
+
+            var sw = Stopwatch.StartNew();
+            var results = await plugin.QueryAsync(new Query { Search = @"C:\slow\" }, CancellationToken.None);
+            sw.Stop();
+            release.Set();
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(results.Select(r => r.Title), Does.Contain(@"C:\slow\"));
+                Assert.That(results.Select(r => r.Title), Does.Not.Contain("never-returned"));
+                Assert.That(sw.ElapsedMilliseconds, Is.LessThan(1500));
+            });
+        }
+
+        [Test]
+        public async Task QueryAsync_PrefixPushdown_ReturnsOnlyMatchingEntriesAsync()
+        {
+            var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"fl-shell-prefix-{Guid.NewGuid():N}");
+            System.IO.Directory.CreateDirectory(tempDir);
+            try
+            {
+                System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "alpha.txt"), "");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "alphabet.log"), "");
+                System.IO.File.WriteAllText(System.IO.Path.Combine(tempDir, "beta.txt"), "");
+
+                var api = new Mock<IPublicAPI>();
+                api.Setup(a => a.LoadSettingJsonStorage<Flow.Launcher.Plugin.Shell.Settings>())
+                    .Returns(new Flow.Launcher.Plugin.Shell.Settings());
+                api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+
+                var plugin = new Main();
+                await plugin.InitAsync(new PluginInitContext { API = api.Object });
+
+                var prefix = System.IO.Path.Combine(tempDir, "alp");
+                var results = await plugin.QueryAsync(new Query { Search = prefix }, CancellationToken.None);
+                var titles = results.Select(r => r.Title).ToList();
+
+                // Double-backslash separator must also slice dir/prefix cleanly without passing backslashes into searchPattern.
+                var doubleSepQuery = $"{tempDir}\\\\alp";
+                var doubleSepResults = await plugin.QueryAsync(new Query { Search = doubleSepQuery }, CancellationToken.None);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(titles, Does.Contain(System.IO.Path.Combine(tempDir, "alpha.txt")));
+                    Assert.That(titles, Does.Contain(System.IO.Path.Combine(tempDir, "alphabet.log")));
+                    Assert.That(titles, Does.Not.Contain(System.IO.Path.Combine(tempDir, "beta.txt")));
+                    Assert.That(doubleSepResults.Select(r => r.Title), Does.Contain($"{tempDir}\\\\alpha.txt"));
+                });
+
+                // Calling QueryAsync repeatedly with disposed CancellationTokens must NOT leak AutocompleteProbeGate slots.
+                for (var i = 0; i < 4; i++)
+                {
+                    var disposedCts = new CancellationTokenSource();
+                    var disposedToken = disposedCts.Token;
+                    disposedCts.Dispose();
+                    _ = await plugin.QueryAsync(new Query { Search = prefix }, disposedToken);
+                }
+
+                var afterDisposed = await plugin.QueryAsync(new Query { Search = prefix }, CancellationToken.None);
+                Assert.That(afterDisposed.Select(r => r.Title), Does.Contain(System.IO.Path.Combine(tempDir, "alpha.txt")));
+            }
+            finally
+            {
+                if (System.IO.Directory.Exists(tempDir))
+                    System.IO.Directory.Delete(tempDir, true);
+            }
         }
 
         [Test]

@@ -214,7 +214,10 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 },
                 Score = score,
                 TitleToolTip = Localize.plugin_explorer_plugin_ToolTipOpenDirectory(),
-                SubTitleToolTip = Settings.DisplayMoreInformationInToolTip ? GetFolderMoreInfoTooltip(path) : path,
+                SubTitleToolTip = path,
+                SubTitleToolTipProvider = Settings.DisplayMoreInformationInToolTip
+                    ? () => GetFolderMoreInfoTooltip(path)
+                    : null,
                 ContextData = new SearchResult { Type = ResultType.Folder, FullPath = path, WindowsIndexed = windowsIndexed }
             };
         }
@@ -403,7 +406,10 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     return true;
                 },
                 TitleToolTip = Localize.plugin_explorer_plugin_ToolTipOpenContainingFolder(),
-                SubTitleToolTip = Settings.DisplayMoreInformationInToolTip ? GetFileMoreInfoTooltip(filePath) : filePath,
+                SubTitleToolTip = filePath,
+                SubTitleToolTipProvider = Settings.DisplayMoreInformationInToolTip
+                    ? () => GetFileMoreInfoTooltip(filePath)
+                    : null,
                 ContextData = new SearchResult { Type = ResultType.File, FullPath = filePath, WindowsIndexed = windowsIndexed }
             };
             return result;
@@ -498,12 +504,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Context.API.LogDebug(ClassName, $"Unable to read file tooltip metadata for {filePath}: {e.Message}");
+                Context?.API?.LogDebug(ClassName, $"Unable to read file tooltip metadata for {filePath}: {e.Message}");
                 return filePath;
             }
             catch (Exception e)
             {
-                Context.API.LogException(ClassName, $"Failed to load tooltip for {filePath}", e);
+                Context?.API?.LogException(ClassName, $"Failed to load tooltip for {filePath}", e);
                 return filePath;
             }
         }
@@ -538,12 +544,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
             {
-                Context.API.LogDebug(ClassName, $"Unable to read folder tooltip metadata for {folderPath}: {e.Message}");
+                Context?.API?.LogDebug(ClassName, $"Unable to read folder tooltip metadata for {folderPath}: {e.Message}");
                 return folderPath;
             }
             catch (Exception e)
             {
-                Context.API.LogException(ClassName, $"Failed to load tooltip for {folderPath}", e);
+                Context?.API?.LogException(ClassName, $"Failed to load tooltip for {folderPath}", e);
                 return folderPath;
             }
         }

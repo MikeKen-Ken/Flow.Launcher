@@ -15,7 +15,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
     {
         private static readonly string ClassName = nameof(ProcessHelper);
         private static readonly TimeSpan DefaultCacheTtl = TimeSpan.FromMilliseconds(500);
-        private const long StartTimeToleranceTicks = TimeSpan.TicksPerSecond;
+        private const long StartTimeToleranceTicks = TimeSpan.TicksPerMillisecond * 250;
 
         private readonly HashSet<string> _systemProcessList = new(StringComparer.OrdinalIgnoreCase)
         {
@@ -217,7 +217,8 @@ namespace Flow.Launcher.Plugin.ProcessKiller
         }
 
         /// <summary>
-        /// Returns all non-system processes whose file path matches the given processPath
+        /// Returns all non-system processes whose file path matches the given processPath,
+        /// reusing the short-TTL cached process snapshot.
         /// </summary>
         public List<ProcessSnapshot> GetSimilarProcesses(string processPath)
         {
@@ -226,20 +227,14 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                 return [];
             }
 
+            var allProcesses = GetMatchingProcesses();
             var similarProcesses = new List<ProcessSnapshot>();
-            foreach (var p in Process.GetProcesses())
+            foreach (var p in allProcesses)
             {
-                using (p)
+                if (!string.IsNullOrEmpty(p.Path) &&
+                    string.Equals(p.Path, processPath, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (IsSystemProcessOrFlowLauncher(p))
-                        continue;
-
-                    TryGetProcessMetadata(p, out var filename, out var startTimeUtcTicks);
-                    if (!string.IsNullOrEmpty(filename) &&
-                        string.Equals(filename, processPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        similarProcesses.Add(new ProcessSnapshot(p.Id, p.ProcessName, filename, startTimeUtcTicks));
-                    }
+                    similarProcesses.Add(p);
                 }
             }
 
@@ -287,7 +282,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                 }
 
                 // Guard against PID reuse between snapshot capture and Kill().
-                var liveStartTimeUtcTicks = TryGetProcessStartTimeUtcTicks(process);
+                var liveStartTimeUtcTicks = TryGetProcessStartTimeUtcTicks(processId);
                 if (!MatchesExpectedProcess(process.ProcessName, liveStartTimeUtcTicks, processName, expectedStartTimeUtcTicks))
                 {
                     Main.Context?.API?.LogWarn(
@@ -318,11 +313,18 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             }
         }
 
-        private static long? TryGetProcessStartTimeUtcTicks(Process p)
+        internal static unsafe long? TryGetProcessStartTimeUtcTicks(int processId)
         {
             try
             {
-                return p.StartTime.ToUniversalTime().Ticks;
+                var handle = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)processId);
+                if (handle == HANDLE.Null)
+                {
+                    return null;
+                }
+
+                using var safeHandle = new SafeProcessHandle((nint)handle.Value, true);
+                return QueryStartTimeUtcTicks(safeHandle);
             }
             catch
             {
@@ -330,10 +332,67 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             }
         }
 
-        private static void TryGetProcessMetadata(Process p, out string path, out long? startTimeUtcTicks)
+        private static unsafe long? QueryStartTimeUtcTicks(SafeProcessHandle safeHandle)
         {
-            path = TryGetProcessFilename(p);
-            startTimeUtcTicks = TryGetProcessStartTimeUtcTicks(p);
+            System.Runtime.InteropServices.ComTypes.FILETIME creationTime = default;
+            System.Runtime.InteropServices.ComTypes.FILETIME exitTime = default;
+            System.Runtime.InteropServices.ComTypes.FILETIME kernelTime = default;
+            System.Runtime.InteropServices.ComTypes.FILETIME userTime = default;
+            if (!PInvoke.GetProcessTimes(safeHandle, out creationTime, out exitTime, out kernelTime, out userTime))
+            {
+                return null;
+            }
+
+            var rawFileTime = ((long)(uint)creationTime.dwHighDateTime << 32) | (uint)creationTime.dwLowDateTime;
+            if (rawFileTime <= 0)
+            {
+                return null;
+            }
+
+            return DateTime.FromFileTimeUtc(rawFileTime).Ticks;
+        }
+
+        private static unsafe string QueryImagePath(SafeProcessHandle safeHandle)
+        {
+            var rented = ArrayPool<char>.Shared.Rent(2048);
+            try
+            {
+                var capacity = (uint)rented.Length;
+                if (!PInvoke.QueryFullProcessImageName(safeHandle, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, rented.AsSpan(), ref capacity))
+                {
+                    return string.Empty;
+                }
+
+                return new string(rented, 0, (int)capacity);
+            }
+            finally
+            {
+                ArrayPool<char>.Shared.Return(rented);
+            }
+        }
+
+        private static unsafe void TryGetProcessMetadata(Process p, out string path, out long? startTimeUtcTicks)
+        {
+            path = string.Empty;
+            startTimeUtcTicks = null;
+
+            try
+            {
+                var handle = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)p.Id);
+                if (handle == HANDLE.Null)
+                {
+                    return;
+                }
+
+                using var safeHandle = new SafeProcessHandle((nint)handle.Value, true);
+                path = QueryImagePath(safeHandle);
+                startTimeUtcTicks = QueryStartTimeUtcTicks(safeHandle);
+            }
+            catch
+            {
+                path = string.Empty;
+                startTimeUtcTicks = null;
+            }
         }
 
         public static unsafe string TryGetProcessFilename(Process p)
@@ -341,27 +400,13 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             try
             {
                 var handle = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)p.Id);
-                if (handle == HWND.Null)
+                if (handle == HANDLE.Null)
                 {
                     return string.Empty;
                 }
 
                 using var safeHandle = new SafeProcessHandle((nint)handle.Value, true);
-                var rented = ArrayPool<char>.Shared.Rent(2048);
-                try
-                {
-                    uint capacity = (uint)rented.Length;
-                    if (!PInvoke.QueryFullProcessImageName(safeHandle, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, rented.AsSpan(), ref capacity))
-                    {
-                        return string.Empty;
-                    }
-
-                    return new string(rented, 0, (int)capacity);
-                }
-                finally
-                {
-                    ArrayPool<char>.Shared.Return(rented);
-                }
+                return QueryImagePath(safeHandle);
             }
             catch
             {

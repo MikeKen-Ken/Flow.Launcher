@@ -75,5 +75,42 @@ public class ProcessKillerPluginTest
         var third = helper.GetMatchingProcesses();
         Assert.That(calls, Is.EqualTo(2));
         Assert.That(third[0].Name, Is.EqualTo("app-2"));
+
+        // GetSimilarProcesses must reuse the cached snapshot without re-collecting.
+        var similar = helper.GetSimilarProcesses(@"C:\app.exe");
+        Assert.Multiple(() =>
+        {
+            Assert.That(calls, Is.EqualTo(2));
+            Assert.That(similar, Has.Count.EqualTo(1));
+            Assert.That(similar[0].Id, Is.EqualTo(1234));
+        });
+    }
+
+    [Test]
+    public void TryGetProcessStartTimeUtcTicks_ReturnsCurrentProcessCreationTime()
+    {
+        using var current = System.Diagnostics.Process.GetCurrentProcess();
+        var expected = current.StartTime.ToUniversalTime().Ticks;
+        var actual = ProcessHelper.TryGetProcessStartTimeUtcTicks(current.Id);
+
+        Assert.That(actual, Is.Not.Null);
+        Assert.That(System.Math.Abs(actual!.Value - expected), Is.LessThanOrEqualTo(System.TimeSpan.TicksPerMillisecond * 250));
+    }
+
+    [Test]
+    public async System.Threading.Tasks.Task QueryAsync_HonorsCancellationTokenAsync()
+    {
+        var api = new Mock<IPublicAPI>();
+        api.Setup(a => a.LoadSettingJsonStorage<Flow.Launcher.Plugin.ProcessKiller.Settings>())
+            .Returns(new Flow.Launcher.Plugin.ProcessKiller.Settings());
+
+        var plugin = new Flow.Launcher.Plugin.ProcessKiller.Main();
+        await plugin.InitAsync(new PluginInitContext(new PluginMetadata { ID = "process-killer" }, api.Object));
+
+        using var cts = new System.Threading.CancellationTokenSource();
+        cts.Cancel();
+
+        Assert.ThrowsAsync<System.Threading.Tasks.TaskCanceledException>(() =>
+            plugin.QueryAsync(new Query { Search = "note" }, cts.Token));
     }
 }

@@ -733,5 +733,75 @@ namespace Flow.Launcher.Test.Plugins
                 run();
             }
         }
+
+        [Test]
+        public void ResultManager_DisplayMoreInformationInToolTip_EvaluatesLazilyOnResolve()
+        {
+            var previousContext = Flow.Launcher.Plugin.Explorer.Main.Context;
+            var tempDir = Path.Combine(Path.GetTempPath(), $"fl-lazy-tt-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(tempDir);
+            var tempFile = Path.Combine(tempDir, "sample.txt");
+            File.WriteAllText(tempFile, "hello tooltip");
+
+            var api = new Moq.Mock<IPublicAPI>();
+            api.Setup(a => a.GetTranslation(Moq.It.IsAny<string>())).Returns((string key) => key);
+            api.Setup(a => a.FuzzySearch(Moq.It.IsAny<string>(), Moq.It.IsAny<string>()))
+                .Returns(new Flow.Launcher.Plugin.SharedModels.MatchResult(true, Flow.Launcher.Plugin.SharedModels.SearchPrecisionScore.Regular));
+            var context = new PluginInitContext { API = api.Object };
+            Flow.Launcher.Plugin.Explorer.Main.Context = context;
+            ResultManager.Init(context, new Settings { DisplayMoreInformationInToolTip = true });
+            ResultManager.ClearTooltipCache();
+
+            try
+            {
+                var query = new Query { ActionKeyword = string.Empty, Search = "sample" };
+                var fileResult = ResultManager.CreateFileResult(tempFile, query);
+                var folderResult = ResultManager.CreateFolderResult("temp", tempDir, tempDir, query);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(fileResult.SubTitleToolTip, Is.EqualTo(tempFile));
+                    Assert.That(fileResult.SubTitleToolTipProvider, Is.Not.Null);
+                    Assert.That(folderResult.SubTitleToolTip, Is.EqualTo(tempDir));
+                    Assert.That(folderResult.SubTitleToolTipProvider, Is.Not.Null);
+                });
+
+                var appSettings = new Flow.Launcher.Infrastructure.UserSettings.Settings();
+                var fileVm = new Flow.Launcher.ViewModel.ResultViewModel(fileResult, appSettings);
+                Assert.That(fileVm.ShowSubTitleToolTip, Is.EqualTo(tempFile));
+
+                var changed = false;
+                fileVm.PropertyChanged += (_, e) =>
+                {
+                    if (e.PropertyName == nameof(fileVm.ShowSubTitleToolTip))
+                        changed = true;
+                };
+
+                fileVm.ResolveSubTitleToolTip();
+                Assert.Multiple(() =>
+                {
+                    Assert.That(changed, Is.True);
+                    Assert.That(fileVm.ShowSubTitleToolTip, Is.Not.EqualTo(tempFile));
+                });
+
+                // Provider exception must be caught safely and fall back to SubTitleToolTip.
+                var throwingVm = new Flow.Launcher.ViewModel.ResultViewModel(new Result
+                {
+                    Title = "boom",
+                    SubTitle = "sub",
+                    SubTitleToolTip = "fallback-tip",
+                    SubTitleToolTipProvider = () => throw new IOException("slow share failed")
+                }, appSettings);
+                Assert.DoesNotThrow(throwingVm.ResolveSubTitleToolTip);
+                Assert.That(throwingVm.ShowSubTitleToolTip, Is.EqualTo("fallback-tip"));
+            }
+            finally
+            {
+                ResultManager.ClearTooltipCache();
+                Flow.Launcher.Plugin.Explorer.Main.Context = previousContext;
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+        }
     }
 }

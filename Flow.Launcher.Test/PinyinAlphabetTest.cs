@@ -169,5 +169,43 @@ namespace Flow.Launcher.Test
             settings.ShouldUsePinyin = true;
             Assert.That(matcher.FuzzyMatch("chongqi", "重启").Success, Is.True);
         }
+
+        [Test]
+        public void TwoGenerationCache_PromotesWarmEntriesInsteadOfCliffEviction()
+        {
+            var calls = 0;
+            var settings = new Settings { ShouldUsePinyin = true, UsePolyphonicPhraseOverrides = false };
+            var alphabet = new PinyinAlphabet(settings, content =>
+            {
+                calls++;
+                return WordsHelper.GetPinyinList(content);
+            }, maxGenerationSize: 4);
+
+            // Fill hot generation (4 items) -> rotate with 4 new items (first 4 move to cold).
+            string[] gen1 = ["甲一", "乙二", "丙三", "丁四"];
+            string[] gen2 = ["戊五", "己六", "庚七", "辛八"];
+            string[] gen3 = ["壬九", "癸十", "子一", "丑二"];
+
+            foreach (var s in gen1) _ = alphabet.Translate(s);
+            foreach (var s in gen2) _ = alphabet.Translate(s);
+            Assert.That(calls, Is.EqualTo(8));
+
+            // Touch gen1[0] in cold cache -> promotes to hot cache (rotates gen2 to cold).
+            _ = alphabet.Translate(gen1[0]);
+            Assert.That(calls, Is.EqualTo(8));
+
+            // Fill 3 more items (hot now holds gen1[0] + gen3[0..2] = 4 items).
+            _ = alphabet.Translate(gen3[0]);
+            _ = alphabet.Translate(gen3[1]);
+            _ = alphabet.Translate(gen3[2]);
+            Assert.That(calls, Is.EqualTo(11));
+
+            // gen1[0] must still be cached (promoted to hot); untouched gen1[1] must miss.
+            _ = alphabet.Translate(gen1[0]);
+            Assert.That(calls, Is.EqualTo(11));
+
+            _ = alphabet.Translate(gen1[1]);
+            Assert.That(calls, Is.EqualTo(12));
+        }
     }
 }

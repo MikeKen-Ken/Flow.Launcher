@@ -350,6 +350,42 @@ namespace Flow.Launcher.Test
             }
         }
 
+        [Test]
+        public async Task BinaryStorage_StreamingLoadAndZeroLengthRecovery_WorkProperlyAsync()
+        {
+            var binName = $"fl-stream-test-{Guid.NewGuid():N}";
+            var cacheFile = Path.Combine(Flow.Launcher.Infrastructure.UserSettings.DataLocation.CacheDirectory, $"{binName}{BinaryStorage<System.Collections.Generic.List<(string, bool)>>.FileSuffix}");
+            try
+            {
+                var writer = new BinaryStorage<System.Collections.Generic.List<(string, bool)>>(binName);
+                await writer.SaveAsync([("alpha", true), ("beta", false)]);
+
+                var syncLoaded = new BinaryStorage<System.Collections.Generic.List<(string, bool)>> (binName).TryLoad([]);
+                var asyncLoaded = await new BinaryStorage<System.Collections.Generic.List<(string, bool)>>(binName).TryLoadAsync([]);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(syncLoaded, Is.EqualTo(new[] { ("alpha", true), ("beta", false) }));
+                    Assert.That(asyncLoaded, Is.EqualTo(new[] { ("alpha", true), ("beta", false) }));
+                });
+
+                // Zero-length cache file should recover to default and rewrite.
+                await File.WriteAllBytesAsync(cacheFile, []);
+                var recoveredSync = new BinaryStorage<System.Collections.Generic.List<(string, bool)>>(binName).TryLoad([("fallback", true)]);
+                await File.WriteAllBytesAsync(cacheFile, []);
+                var recoveredAsync = await new BinaryStorage<System.Collections.Generic.List<(string, bool)>>(binName).TryLoadAsync([("fallback-async", true)]);
+                Assert.Multiple(() =>
+                {
+                    Assert.That(recoveredSync, Is.EqualTo(new[] { ("fallback", true) }));
+                    Assert.That(recoveredAsync, Is.EqualTo(new[] { ("fallback-async", true) }));
+                });
+            }
+            finally
+            {
+                if (File.Exists(cacheFile))
+                    File.Delete(cacheFile);
+            }
+        }
+
         private sealed class JsonStoragePayload
         {
             public string Value { get; set; } = string.Empty;

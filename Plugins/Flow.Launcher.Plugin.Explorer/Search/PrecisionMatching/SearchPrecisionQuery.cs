@@ -34,6 +34,119 @@ internal sealed record SearchPrecisionQuery(
         || RequestedFoldersOnly
         || !string.Equals(ProviderSearch, WindowsIndexSearch, StringComparison.Ordinal);
 
+    private static readonly char[] EverythingSpecialChars = ['*', '?', '"', '|', '<', '>', '\\', '!'];
+
+    /// <summary>
+    /// Builds an Everything 1.4/1.5-compatible query that pushes exact/prefix/suffix filename constraints
+    /// down to Everything so oversampling can be avoided when no extra exclusions or complex operators apply.
+    /// </summary>
+    internal string BuildEverythingSearch(out bool pushedDownMatchMode, bool isFullPathSearch = false)
+    {
+        pushedDownMatchMode = false;
+        if (Mode is not (NameMatchMode.Exact or NameMatchMode.Prefix or NameMatchMode.Suffix)
+            || string.IsNullOrEmpty(MatchText)
+            || ProviderSearch.StartsWith("@", StringComparison.Ordinal)
+            || ProviderSearch.IsLocationPathString()
+            || ProviderSearch.IndexOfRecursiveScopeSeparator() >= 0
+            || (Mode == NameMatchMode.Prefix && isFullPathSearch)
+            || MatchText.IndexOfAny(EverythingSpecialChars) >= 0)
+        {
+            return ProviderSearch;
+        }
+
+        var filterTokens = new List<string>();
+        foreach (var token in Tokenize(ProviderSearch))
+        {
+            if (token is "|" or "!" || token.StartsWith('!'))
+            {
+                return ProviderSearch;
+            }
+
+            if (IsKnownSafeEverythingFilter(token))
+            {
+                filterTokens.Add(token);
+                continue;
+            }
+
+            // Bail out on unknown modifier prefixes (e.g. parent:, dupe:, nofolder:) or operators.
+            var unquoted = Unquote(token);
+            if (unquoted.IndexOf(':') > 0 || unquoted.IndexOfAny(EverythingSpecialChars) >= 0)
+            {
+                return ProviderSearch;
+            }
+        }
+
+        var comparison = CaseSensitive ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var hasRequestedExt = Extensions.Count > 0 && HasAnyExtensionSuffix(MatchText, Extensions, comparison);
+
+        string constraint;
+        switch (Mode)
+        {
+            case NameMatchMode.Prefix:
+                constraint = $"startwith:\"{MatchText}\"";
+                break;
+            case NameMatchMode.Exact:
+                constraint = BuildPerExtensionConstraint("wfn", hasRequestedExt);
+                break;
+            case NameMatchMode.Suffix:
+                constraint = BuildPerExtensionConstraint("endwith", hasRequestedExt);
+                break;
+            default:
+                return ProviderSearch;
+        }
+
+        pushedDownMatchMode = true;
+        return filterTokens.Count == 0
+            ? constraint
+            : $"{constraint} {string.Join(' ', filterTokens)}";
+    }
+
+    private static bool IsKnownSafeEverythingFilter(string token)
+    {
+        if (token is "|" or "!")
+            return false;
+
+        return token.StartsWith("ext:", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("file:", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("files:", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("folder:", StringComparison.OrdinalIgnoreCase)
+            || token.Equals("folders:", StringComparison.OrdinalIgnoreCase)
+            || (IsPropertyFilter(token) && token.IndexOf(':') > 0);
+    }
+
+    private string BuildPerExtensionConstraint(string fn, bool hasRequestedExt)
+    {
+        if (Extensions.Count == 0 || hasRequestedExt)
+            return $"{fn}:\"{MatchText}\"";
+
+        if (Extensions.Count == 1)
+            return $"{fn}:\"{MatchText}.{Extensions[0]}\"";
+
+        var clauses = new string[Extensions.Count];
+        for (var i = 0; i < Extensions.Count; i++)
+        {
+            clauses[i] = $"{fn}:\"{MatchText}.{Extensions[i]}\"";
+        }
+
+        return $"<{string.Join('|', clauses)}>";
+    }
+
+    private static bool HasAnyExtensionSuffix(string value, IReadOnlyList<string> extensions, StringComparison comparison)
+    {
+        for (var i = 0; i < extensions.Count; i++)
+        {
+            var ext = extensions[i];
+            if (value.Length > ext.Length
+                && value[value.Length - ext.Length - 1] == '.'
+                && value.AsSpan(value.Length - ext.Length).Equals(ext.AsSpan(), comparison))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static SearchPrecisionQuery Parse(string search)
     {
         var providerTokens = new List<string>();

@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
@@ -68,15 +69,68 @@ namespace Flow.Launcher.Infrastructure.Storage
 
                 if (File.Exists(FilePath))
                 {
-                    byte[]? bytes = null;
+                    var notFound = false;
+                    var isEmpty = false;
                     var readFailed = false;
+                    T? loaded = default;
                     try
                     {
-                        bytes = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllBytesShared(FilePath));
+                        loaded = StorageFileIo.ExecuteWithRetry(() =>
+                        {
+                            using var stream = StorageFileIo.OpenReadShared(FilePath);
+                            if (stream.CanSeek)
+                            {
+                                if (stream.Length == 0)
+                                {
+                                    isEmpty = true;
+                                    return default;
+                                }
+
+                                isEmpty = false;
+                                if (stream.Length <= int.MaxValue)
+                                {
+                                    var length = (int)stream.Length;
+                                    var rented = ArrayPool<byte>.Shared.Rent(length);
+                                    try
+                                    {
+                                        var offset = 0;
+                                        while (offset < length)
+                                        {
+                                            var read = stream.Read(rented, offset, length - offset);
+                                            if (read == 0)
+                                                break;
+                                            offset += read;
+                                        }
+
+                                        if (offset == 0)
+                                        {
+                                            isEmpty = true;
+                                            return default;
+                                        }
+
+                                        return Deserialize(rented.AsSpan(0, offset), defaultData);
+                                    }
+                                    finally
+                                    {
+                                        ArrayPool<byte>.Shared.Return(rented);
+                                    }
+                                }
+                            }
+
+                            var bytes = StorageFileIo.ReadAllBytesShared(FilePath);
+                            if (bytes.Length == 0)
+                            {
+                                isEmpty = true;
+                                return default;
+                            }
+
+                            isEmpty = false;
+                            return Deserialize(bytes, defaultData);
+                        });
                     }
                     catch (FileNotFoundException)
                     {
-                        bytes = null;
+                        notFound = true;
                     }
                     catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
@@ -90,7 +144,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    if (bytes == null)
+                    if (notFound)
                     {
                         Log.Info(ClassName, "Cache file not exist, load default data");
                         Data = defaultData;
@@ -98,7 +152,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    if (bytes.Length == 0)
+                    if (isEmpty)
                     {
                         Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
                         Data = defaultData;
@@ -106,7 +160,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    Data = Deserialize(bytes, defaultData);
+                    Data = loaded ?? defaultData;
                 }
                 else
                 {
@@ -148,21 +202,28 @@ namespace Flow.Launcher.Infrastructure.Storage
 
                 if (File.Exists(FilePath))
                 {
-                    byte[]? bytes = null;
+                    var notFound = false;
+                    var isEmpty = false;
                     var readFailed = false;
+                    T? loaded = default;
                     try
                     {
-                        bytes = await StorageFileIo.ExecuteWithRetryAsync(async () =>
+                        loaded = await StorageFileIo.ExecuteWithRetryAsync(async () =>
                         {
                             await using var stream = StorageFileIo.OpenReadSharedOverlapped(FilePath);
-                            using var memory = new MemoryStream(stream.CanSeek && stream.Length is > 0 and <= int.MaxValue ? (int)stream.Length : 0);
-                            await stream.CopyToAsync(memory).ConfigureAwait(false);
-                            return memory.ToArray();
+                            if (stream.CanSeek && stream.Length == 0)
+                            {
+                                isEmpty = true;
+                                return default;
+                            }
+
+                            isEmpty = false;
+                            return await DeserializeAsync(stream, defaultData).ConfigureAwait(false);
                         }).ConfigureAwait(false);
                     }
                     catch (FileNotFoundException)
                     {
-                        bytes = null;
+                        notFound = true;
                     }
                     catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
@@ -176,7 +237,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    if (bytes == null)
+                    if (notFound)
                     {
                         Log.Info(ClassName, "Cache file not exist, load default data");
                         Data = defaultData;
@@ -184,7 +245,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    if (bytes.Length == 0)
+                    if (isEmpty)
                     {
                         Log.Error(ClassName, $"Zero length cache file <{FilePath}>");
                         Data = defaultData;
@@ -192,7 +253,7 @@ namespace Flow.Launcher.Infrastructure.Storage
                         return Data;
                     }
 
-                    Data = Deserialize(bytes, defaultData);
+                    Data = loaded ?? defaultData;
                 }
                 else
                 {
@@ -213,10 +274,10 @@ namespace Flow.Launcher.Infrastructure.Storage
         {
             try
             {
-                var t = await MemoryPackSerializer.DeserializeAsync<T>(stream);
+                var t = await MemoryPackSerializer.DeserializeAsync<T>(stream).ConfigureAwait(false);
                 return t ?? defaultData;
             }
-            catch (System.Exception e)
+            catch (System.Exception e) when (e is not (IOException or UnauthorizedAccessException))
             {
                 Log.Exception(ClassName, $"Deserialize error for file <{FilePath}>", e);
                 return defaultData;

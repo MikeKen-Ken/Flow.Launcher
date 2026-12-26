@@ -266,6 +266,13 @@ namespace Flow.Launcher.Plugin
         public string SubTitleToolTip { get; set; }
 
         /// <summary>
+        /// Optional delegate invoked lazily when the SubTitle ToolTip is about to open,
+        /// avoiding expensive I/O during result creation.
+        /// </summary>
+        [JsonIgnore]
+        public Func<string> SubTitleToolTipProvider { get; set; }
+
+        /// <summary>
         /// Customized Preview Panel
         /// </summary>
         [JsonIgnore]
@@ -385,6 +392,7 @@ namespace Flow.Launcher.Plugin
                 PluginID = PluginID,
                 TitleToolTip = TitleToolTip,
                 SubTitleToolTip = SubTitleToolTip,
+                SubTitleToolTipProvider = SubTitleToolTipProvider,
                 PreviewPanel = PreviewPanel,
                 HostedPreview = HostedPreview,
                 ProgressBar = ProgressBar,

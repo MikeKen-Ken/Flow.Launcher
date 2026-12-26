@@ -1,13 +1,15 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Controls;
 using Flow.Launcher.Plugin.ProcessKiller.ViewModels;
 using Flow.Launcher.Plugin.ProcessKiller.Views;
 
 namespace Flow.Launcher.Plugin.ProcessKiller
 {
-    public class Main : IPlugin, IPluginI18n, IContextMenu, ISettingProvider
+    public class Main : IAsyncPlugin, IPlugin, IPluginI18n, IContextMenu, ISettingProvider
     {
         internal static PluginInitContext Context { get; private set; }
 
@@ -17,6 +19,12 @@ namespace Flow.Launcher.Plugin.ProcessKiller
 
         private SettingsViewModel _viewModel;
 
+        public Task InitAsync(PluginInitContext context)
+        {
+            Init(context);
+            return Task.CompletedTask;
+        }
+
         public void Init(PluginInitContext context)
         {
             Context = context;
@@ -24,9 +32,17 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             _viewModel = new SettingsViewModel(_settings);
         }
 
+        public Task<List<Result>> QueryAsync(Query query, CancellationToken token)
+        {
+            if (token.IsCancellationRequested)
+                return Task.FromCanceled<List<Result>>(token);
+
+            return Task.Run(() => CreateResultsFromQuery(query, token), token);
+        }
+
         public List<Result> Query(Query query)
         {
-            return CreateResultsFromQuery(query);
+            return CreateResultsFromQuery(query, CancellationToken.None);
         }
 
         public string GetTranslatedPluginTitle()
@@ -77,8 +93,9 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             return menuOptions;
         }
 
-        private List<Result> CreateResultsFromQuery(Query query)
+        private List<Result> CreateResultsFromQuery(Query query, CancellationToken token)
         {
+            token.ThrowIfCancellationRequested();
             // Get all non-system processes
             var allProcessList = processHelper.GetMatchingProcesses();
             if (allProcessList.Count == 0)
@@ -86,6 +103,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                 return null;
             }
 
+            token.ThrowIfCancellationRequested();
             // Filter processes based on search term
             var searchTerm = query.Search;
             var processlist = new List<ProcessResult>();
@@ -97,6 +115,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             {
                 foreach (var p in allProcessList)
                 {
+                    token.ThrowIfCancellationRequested();
                     var progressNameIdTitle = ProcessHelper.GetProcessNameIdTitle(p);
 
                     if (processWindowTitle.TryGetValue(p.Id, out var windowTitle))
@@ -125,6 +144,7 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             {
                 foreach (var p in allProcessList)
                 {
+                    token.ThrowIfCancellationRequested();
                     var progressNameIdTitle = ProcessHelper.GetProcessNameIdTitle(p);
 
                     if (processWindowTitle.TryGetValue(p.Id, out var windowTitle))

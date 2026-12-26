@@ -151,14 +151,15 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     when CanUseIndexSearchByActionKeywords(activeActionKeywords):
                     if (Settings.IndexProvider is EverythingSearchManager everythingManager)
                     {
-                        var needsOversample = precisionQuery.RequiresPostFilter
+                        var everythingSearch = precisionQuery.BuildEverythingSearch(out var pushedDownMatchMode, Settings.EverythingSearchFullPath);
+                        var needsOversample = (precisionQuery.RequiresPostFilter && !pushedDownMatchMode)
                             || Settings.GetNormalizedExcludedFileTypes().Count > 0
                             || Settings.IndexSearchExcludedSubdirectoryPaths.Count > 0;
                         var maxCount = needsOversample
                             ? (int)Math.Clamp((long)Settings.MaxResult * 8, Settings.MaxResult, Math.Max(Settings.MaxResult, 1000))
                             : Settings.MaxResult;
                         searchResults = everythingManager.SearchAsync(
-                            searchText,
+                            everythingSearch,
                             precisionQuery.CaseSensitive,
                             precisionQuery.Mode == NameMatchMode.WholeWord,
                             maxCount,

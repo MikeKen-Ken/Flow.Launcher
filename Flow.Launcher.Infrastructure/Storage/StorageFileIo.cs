@@ -129,20 +129,6 @@ namespace Flow.Launcher.Infrastructure.Storage
                     Options = FileOptions.Asynchronous | FileOptions.SequentialScan
                 });
 
-        internal static string ReadAllTextShared(string path)
-        {
-            using var stream = OpenReadShared(path);
-            using var reader = new StreamReader(stream);
-            return reader.ReadToEnd();
-        }
-
-        internal static async Task<string> ReadAllTextSharedAsync(string path)
-        {
-            await using var stream = OpenReadSharedOverlapped(path);
-            using var reader = new StreamReader(stream);
-            return await reader.ReadToEndAsync().ConfigureAwait(false);
-        }
-
         internal static byte[] ReadAllBytesShared(string path)
         {
             using var stream = OpenReadShared(path);

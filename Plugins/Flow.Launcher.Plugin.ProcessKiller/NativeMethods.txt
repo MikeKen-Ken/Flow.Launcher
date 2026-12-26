@@ -1,5 +1,6 @@
 ﻿QueryFullProcessImageName
 OpenProcess
+GetProcessTimes
 EnumWindows
 GetWindowTextLength
 GetWindowText

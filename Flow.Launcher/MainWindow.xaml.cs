@@ -104,7 +104,6 @@ namespace Flow.Launcher
             Topmost = _settings.ShowAtTopmost;
 
             InitializeComponent();
-            UpdatePosition();
 
             _queryTextBoxTextInputHandler = QueryTextBox_TextInput;
             TextCompositionManager.AddPreviewTextInputStartHandler(QueryTextBox, QueryTextBox_PreviewTextInputStart);
@@ -223,9 +222,6 @@ namespace Flow.Launcher
             PreviewMarkdownScrollViewer.ApplyCodeHighlightTheme(
                 _settings.CodeHighlightTheme,
                 ThemeManager.Current.ActualApplicationTheme == ApplicationTheme.Dark);
-
-            // Force update position
-            UpdatePosition();
 
             // Initialize resize mode after refreshing frame
             SetupResizeMode();

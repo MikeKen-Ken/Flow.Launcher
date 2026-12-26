@@ -57,6 +57,15 @@ namespace Flow.Launcher
             }
         }
 
+        private void SubTitle_ToolTipOpening(object sender, ToolTipEventArgs e)
+        {
+            if (sender is FrameworkElement { DataContext: ResultViewModel { Result.SubTitleToolTipProvider: not null } vm })
+            {
+                // Run provider on a background thread so slow/SMB/large-directory stat IO never stalls the UI thread.
+                _ = System.Threading.Tasks.Task.Run(vm.ResolveSubTitleToolTip);
+            }
+        }
+
         private void OnMouseEnter(object sender, MouseEventArgs e)
         {
             lock (_lock)

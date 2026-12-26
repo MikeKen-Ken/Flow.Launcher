@@ -130,6 +130,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                     if (token.IsCancellationRequested)
                         yield break;
 
+                    buffer.Clear();
                     EverythingApiDllImport.Everything_GetResultFullPathNameW(idx, buffer, BufferSize);
 
                     var highlightedPtr = EverythingApiDllImport.Everything_GetResultHighlightedFileName((uint)idx);
@@ -148,6 +149,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
+                buffer.Clear();
+                if (buffer.Capacity > BufferSize)
+                {
+                    buffer.Capacity = BufferSize;
+                }
+
                 EverythingApiDllImport.Everything_Reset();
                 _semaphore.Release();
             }

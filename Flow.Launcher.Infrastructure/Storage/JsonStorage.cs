@@ -124,19 +124,34 @@ namespace Flow.Launcher.Infrastructure.Storage
                 if (Data != null)
                     return Data;
 
-                string? serialized = null;
+                T? deserialized = default;
+                var hasContent = false;
                 var readFailed = false;
 
                 if (File.Exists(FilePath))
                 {
                     try
                     {
-                        serialized = await StorageFileIo.ExecuteWithRetryAsync(
-                            () => StorageFileIo.ReadAllTextSharedAsync(FilePath)).ConfigureAwait(false);
+                        (hasContent, deserialized) = await StorageFileIo.ExecuteWithRetryAsync(async () =>
+                        {
+                            await using var stream = StorageFileIo.OpenReadSharedOverlapped(FilePath);
+                            if (stream.CanSeek && stream.Length == 0)
+                                return (false, default(T));
+
+                            try
+                            {
+                                var value = await JsonSerializer.DeserializeAsync<T>(stream).ConfigureAwait(false);
+                                return (true, value);
+                            }
+                            catch (JsonException)
+                            {
+                                return (true, default(T));
+                            }
+                        }).ConfigureAwait(false);
                     }
                     catch (FileNotFoundException)
                     {
-                        serialized = null;
+                        hasContent = false;
                     }
                     catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
@@ -154,21 +169,9 @@ namespace Flow.Launcher.Infrastructure.Storage
                     return backup ?? new T();
                 }
 
-                if (!string.IsNullOrEmpty(serialized))
-                {
-                    try
-                    {
-                        Data = JsonSerializer.Deserialize<T>(serialized) ?? await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
-                    }
-                    catch (JsonException)
-                    {
-                        Data = await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
-                    }
-                }
-                else
-                {
-                    Data = await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
-                }
+                Data = hasContent && deserialized != null
+                    ? deserialized
+                    : await LoadBackupOrDefaultAsync(backupOrigin: true).ConfigureAwait(false);
 
                 _loadFailedWithoutBackup = false;
                 return Data.NonNull();
@@ -195,9 +198,14 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             try
             {
-                var serialized = await StorageFileIo.ExecuteWithRetryAsync(
-                    () => StorageFileIo.ReadAllTextSharedAsync(BackupFilePath)).ConfigureAwait(false);
-                data = JsonSerializer.Deserialize<T>(serialized);
+                data = await StorageFileIo.ExecuteWithRetryAsync(async () =>
+                {
+                    await using var stream = StorageFileIo.OpenReadSharedOverlapped(BackupFilePath);
+                    if (stream.CanSeek && stream.Length == 0)
+                        return default;
+
+                    return await JsonSerializer.DeserializeAsync<T>(stream).ConfigureAwait(false);
+                }).ConfigureAwait(false);
             }
             catch (FileNotFoundException)
             {
@@ -262,18 +270,34 @@ namespace Flow.Launcher.Infrastructure.Storage
             fileLock.Wait();
             try
             {
-                string? serialized = null;
+                T? deserialized = default;
+                var hasContent = false;
                 var readFailed = false;
 
                 if (File.Exists(FilePath))
                 {
                     try
                     {
-                        serialized = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllTextShared(FilePath));
+                        (hasContent, deserialized) = StorageFileIo.ExecuteWithRetry(() =>
+                        {
+                            using var stream = StorageFileIo.OpenReadShared(FilePath);
+                            if (stream.CanSeek && stream.Length == 0)
+                                return (false, default(T));
+
+                            try
+                            {
+                                var value = JsonSerializer.Deserialize<T>(stream);
+                                return (true, value);
+                            }
+                            catch (JsonException)
+                            {
+                                return (true, default(T));
+                            }
+                        });
                     }
                     catch (FileNotFoundException)
                     {
-                        serialized = null;
+                        hasContent = false;
                     }
                     catch (System.Exception e) when (e is IOException or UnauthorizedAccessException)
                     {
@@ -291,21 +315,9 @@ namespace Flow.Launcher.Infrastructure.Storage
                     return backup ?? new T();
                 }
 
-                if (!string.IsNullOrEmpty(serialized))
-                {
-                    try
-                    {
-                        Data = JsonSerializer.Deserialize<T>(serialized) ?? TryLoadBackup() ?? LoadDefault(backupOrigin: true);
-                    }
-                    catch (JsonException)
-                    {
-                        Data = TryLoadBackup() ?? LoadDefault(backupOrigin: true);
-                    }
-                }
-                else
-                {
-                    Data = TryLoadBackup() ?? LoadDefault(backupOrigin: true);
-                }
+                Data = hasContent && deserialized != null
+                    ? deserialized
+                    : TryLoadBackup() ?? LoadDefault(backupOrigin: true);
 
                 _loadFailedWithoutBackup = false;
                 return Data.NonNull();
@@ -340,8 +352,14 @@ namespace Flow.Launcher.Infrastructure.Storage
 
             try
             {
-                var serialized = StorageFileIo.ExecuteWithRetry(() => StorageFileIo.ReadAllTextShared(BackupFilePath));
-                var data = JsonSerializer.Deserialize<T>(serialized);
+                var data = StorageFileIo.ExecuteWithRetry(() =>
+                {
+                    using var stream = StorageFileIo.OpenReadShared(BackupFilePath);
+                    if (stream.CanSeek && stream.Length == 0)
+                        return default;
+
+                    return JsonSerializer.Deserialize<T>(stream);
+                });
 
                 if (data != null && restoreToMainFile)
                     RestoreBackup();
@@ -393,8 +411,6 @@ namespace Flow.Launcher.Infrastructure.Storage
                     FilesFolders.ValidateDirectory(targetDir);
                 }
 
-                var serialized = JsonSerializer.Serialize(Data, JsonStorageDefaults.IndentedOptions);
-
                 using (var tempOutput = new FileStream(
                     tempFilePath,
                     new FileStreamOptions
@@ -404,10 +420,8 @@ namespace Flow.Launcher.Infrastructure.Storage
                         Share = FileShare.None,
                         Options = FileOptions.SequentialScan
                     }))
-                using (var writer = new StreamWriter(tempOutput))
                 {
-                    writer.Write(serialized);
-                    writer.Flush();
+                    JsonSerializer.Serialize(tempOutput, Data, JsonStorageDefaults.IndentedOptions);
                     tempOutput.Flush(flushToDisk: false);
                 }
 

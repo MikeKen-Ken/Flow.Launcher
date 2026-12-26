@@ -268,9 +268,28 @@ namespace Flow.Launcher
 
                 RegisterExitEvents();
 
-                AutoStartup();
+                var explorerMenuTitle = Localize.searchWithFlowLauncher();
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        AutoStartup();
+                    }
+                    catch (Exception e)
+                    {
+                        API.LogException(ClassName, "Background AutoStartup check failed", e);
+                    }
+
+                    try
+                    {
+                        SyncExplorerFolderContextMenu(explorerMenuTitle);
+                    }
+                    catch (Exception e)
+                    {
+                        API.LogException(ClassName, "Background Explorer context menu sync failed", e);
+                    }
+                });
                 AutoUpdates();
-                SyncExplorerFolderContextMenu();
 
                 API.SaveAppAllSettings();
                 API.LogInfo(ClassName, "End Flow Launcher startup ------------------------------------------------------");
@@ -347,24 +366,28 @@ namespace Flow.Launcher
                     // but if it fails (permissions, etc) then don't keep retrying
                     // this also gives the user a visual indication in the Settings widget
                     _settings.StartFlowLauncherOnSystemStartup = false;
-                    API.ShowMsgError(Localize.setAutoStartFailed(), e.Message);
+                    _settings.Save();
+                    if (!LoadingOrExiting)
+                        API.ShowMsgError(Localize.setAutoStartFailed(), e.Message);
                 }
             }
         }
 
-        private static void SyncExplorerFolderContextMenu()
+        private static void SyncExplorerFolderContextMenu(string menuTitle)
         {
             try
             {
                 ShellFolderSearchMenu.Sync(
                     _settings.EnableExplorerFolderContextMenu,
-                    Localize.searchWithFlowLauncher());
+                    menuTitle);
             }
             catch (Exception e)
             {
                 _settings.EnableExplorerFolderContextMenu = false;
+                _settings.Save();
                 API.LogException(ClassName, "Failed to update Windows Explorer folder search menu", e);
-                API.ShowMsgError(Localize.explorerFolderContextMenuFailed(), e.Message);
+                if (!LoadingOrExiting)
+                    API.ShowMsgError(Localize.explorerFolderContextMenuFailed(), e.Message);
             }
         }
 
@@ -387,15 +410,19 @@ namespace Flow.Launcher
 
                     // check update every 5 hours
                     using var timer = new PeriodicTimer(TimeSpan.FromHours(5));
-                    await Ioc.Default.GetRequiredService<Updater>().UpdateAppAsync();
-
+                    var updater = Ioc.Default.GetRequiredService<Updater>();
                     try
                     {
+                        await updater.UpdateAppAsync(silentUpdate: true, cancellationToken: token);
+
                         while (await timer.WaitForNextTickAsync(token))
-                            // check updates on startup
-                            await Ioc.Default.GetRequiredService<Updater>().UpdateAppAsync();
+                            await updater.UpdateAppAsync(silentUpdate: true, cancellationToken: token);
                     }
                     catch (OperationCanceledException)
+                    {
+                        // Expected when application is shutting down
+                    }
+                    catch (ObjectDisposedException)
                     {
                         // Expected when application is shutting down
                     }
@@ -422,24 +449,25 @@ namespace Flow.Launcher
 
                     // check plugin updates every 5 hour
                     using var timer = new PeriodicTimer(TimeSpan.FromHours(5));
-                    await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
-                    {
-                        await Current.Dispatcher.InvokeAsync(async () =>
-                        {
-                            var pluginUpdateWindow = new PluginUpdateWindow(plugins);
-                            if (pluginUpdateWindow.ShowDialog() is true)
-                            {
-                                await pluginUpdateWindow.UpdatePluginsAsync();
-                            }
-                        }).Task.Unwrap();
-                    });
-
                     try
                     {
+                        await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
+                        {
+                            token.ThrowIfCancellationRequested();
+                            await Current.Dispatcher.InvokeAsync(async () =>
+                            {
+                                var pluginUpdateWindow = new PluginUpdateWindow(plugins);
+                                if (pluginUpdateWindow.ShowDialog() is true)
+                                {
+                                    await pluginUpdateWindow.UpdatePluginsAsync();
+                                }
+                            }).Task.Unwrap();
+                        }, token: token);
+
                         while (await timer.WaitForNextTickAsync(token))
-                            // check updates on startup
                             await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
                             {
+                                token.ThrowIfCancellationRequested();
                                 await Current.Dispatcher.InvokeAsync(async () =>
                                 {
                                     var pluginUpdateWindow = new PluginUpdateWindow(plugins);
@@ -448,9 +476,13 @@ namespace Flow.Launcher
                                         await pluginUpdateWindow.UpdatePluginsAsync();
                                     }
                                 }).Task.Unwrap();
-                            });
+                            }, token: token);
                     }
                     catch (OperationCanceledException)
+                    {
+                        // Expected when application is shutting down
+                    }
+                    catch (ObjectDisposedException)
                     {
                         // Expected when application is shutting down
                     }

@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using Flow.Launcher.Plugin;
@@ -138,7 +140,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             {
                 try
                 {
-                    return StartSTAThread(() =>
+                    return DedicatedStaWorker.Instance.Invoke(() =>
                     {
                         if (shellWindow is not IWebBrowser2 explorer) return true;
 
@@ -167,7 +169,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                         }
 
                         return true;
-                    }) ?? true;
+                    }, TimeSpan.FromSeconds(2));
                 }
                 catch
                 {
@@ -178,22 +180,6 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             });
 
             return window;
-        }
-
-        private static bool? StartSTAThread(Func<bool> action)
-        {
-            bool? result = null;
-            var thread = new Thread(() =>
-            {
-                result = action();
-            })
-            {
-                IsBackground = true
-            };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
-            return result;
         }
 
         private static string GetLocation(IWebBrowser2 window)
@@ -242,6 +228,81 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
         }
 
         #endregion
+    }
+
+    internal sealed class DedicatedStaWorker
+    {
+        internal static readonly DedicatedStaWorker Instance = new();
+
+        private readonly BlockingCollection<Action> _queue = new();
+        private readonly int _staThreadId;
+
+        private DedicatedStaWorker()
+        {
+            using var ready = new ManualResetEventSlim();
+            var threadId = 0;
+            var thread = new Thread(() =>
+            {
+                threadId = Environment.CurrentManagedThreadId;
+                ready.Set();
+                foreach (var work in _queue.GetConsumingEnumerable())
+                {
+                    work();
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Flow.Launcher.ExplorerSTA"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            ready.Wait();
+            _staThreadId = threadId;
+        }
+
+        internal T Invoke<T>(Func<T> action, TimeSpan? timeout = null)
+        {
+            ArgumentNullException.ThrowIfNull(action);
+
+            if (Environment.CurrentManagedThreadId == _staThreadId)
+            {
+                return action();
+            }
+
+            T result = default;
+            ExceptionDispatchInfo error = null;
+            using var done = new ManualResetEventSlim();
+            _queue.Add(() =>
+            {
+                try
+                {
+                    result = action();
+                }
+                catch (System.Exception ex)
+                {
+                    error = ExceptionDispatchInfo.Capture(ex);
+                }
+                finally
+                {
+                    done.Set();
+                }
+            });
+
+            if (timeout is { } limit)
+            {
+                if (!done.Wait(limit))
+                {
+                    throw new TimeoutException($"STA worker did not complete within {limit.TotalMilliseconds:0}ms.");
+                }
+            }
+            else
+            {
+                done.Wait();
+            }
+
+            error?.Throw();
+            return result;
+        }
     }
 
     #region COM Interfaces

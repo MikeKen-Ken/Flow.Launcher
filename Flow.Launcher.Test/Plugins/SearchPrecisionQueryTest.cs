@@ -161,4 +161,44 @@ public class SearchPrecisionQueryTest
         Assert.That(query.HasStructuredFilters, Is.True);
         Assert.That(query.RequestedFilesOnly, Is.True);
     }
+
+    [TestCase("edge ext:exe match:exact", true, "wfn:\"edge.exe\" ext:exe")]
+    [TestCase("edge.exe ext:exe match:exact", true, "wfn:\"edge.exe\" ext:exe")]
+    [TestCase("edge ext:exe;com match:exact", true, "<wfn:\"edge.exe\"|wfn:\"edge.com\"> ext:exe;com")]
+    [TestCase("report ext:pdf match:prefix", true, "startwith:\"report\" ext:pdf")]
+    [TestCase("report size:>1mb match:suffix", true, "endwith:\"report\" size:>1mb")]
+    [TestCase("report ext:pdf;docx match:suffix", true, "<endwith:\"report.pdf\"|endwith:\"report.docx\"> ext:pdf;docx")]
+    [TestCase("\"my report\" match:exact", true, "wfn:\"my report\"")]
+    [TestCase("edge match:word", false, "edge")]
+    [TestCase("@^edge.* match:exact", false, "@^edge.*")]
+    [TestCase("edge* match:prefix", false, "edge*")]
+    [TestCase("report !temp match:exact", false, "report !temp")]
+    [TestCase("report !ext:tmp match:prefix", false, "report !ext:tmp")]
+    [TestCase("foo | bar match:exact", false, "foo | bar")]
+    [TestCase("parent:C:\\Docs report match:exact", false, "parent:C:\\Docs report")]
+    [TestCase("C:\\Docs\\report match:exact", false, "C:\\Docs\\report")]
+    public void BuildEverythingSearch_PushesDownCompatibleModesOnly(string input, bool expectedPushedDown, string expectedSearch)
+    {
+        var query = SearchPrecisionQuery.Parse(input);
+        var built = query.BuildEverythingSearch(out var pushedDown);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pushedDown, Is.EqualTo(expectedPushedDown));
+            Assert.That(built, Is.EqualTo(expectedSearch));
+        });
+    }
+
+    [Test]
+    public void BuildEverythingSearch_PrefixWithFullPathSearchEnabled_FallsBackWithoutPushdown()
+    {
+        var query = SearchPrecisionQuery.Parse("report ext:pdf match:prefix");
+        var built = query.BuildEverythingSearch(out var pushedDown, isFullPathSearch: true);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(pushedDown, Is.False);
+            Assert.That(built, Is.EqualTo("report ext:pdf"));
+        });
+    }
 }

@@ -27,30 +27,35 @@ namespace Flow.Launcher.Infrastructure
             string Translation,
             TranslationMapping Map);
 
-        private const int MaxCacheSize = 16384;
+        private const int DefaultMaxGenerationSize = 8192;
+        private readonly int _maxGenerationSize;
         private readonly Lock _configurationLock = new();
         private readonly Settings _settings;
         private PinyinConfiguration _configuration;
-        private readonly Dictionary<string, CachedTranslation> _pinyinCache = new();
+        private Dictionary<string, CachedTranslation> _hotCache = new();
+        private Dictionary<string, CachedTranslation> _coldCache = new();
         private readonly Func<string, string[]> _getPinyinList;
-        
+
         public PinyinAlphabet()
             : this(Ioc.Default.GetRequiredService<Settings>())
         {
         }
 
         public PinyinAlphabet(Settings settings)
-            : this(settings, content => WordsHelper.GetPinyinList(content))
+            : this(settings, content => WordsHelper.GetPinyinList(content), DefaultMaxGenerationSize)
         {
         }
 
-        internal PinyinAlphabet(Settings settings, Func<string, string[]> getPinyinList)
+        internal PinyinAlphabet(Settings settings, Func<string, string[]> getPinyinList, int maxGenerationSize = DefaultMaxGenerationSize)
         {
             ArgumentNullException.ThrowIfNull(settings);
             ArgumentNullException.ThrowIfNull(getPinyinList);
+            if (maxGenerationSize <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxGenerationSize), "Generation size must be positive.");
 
             _settings = settings;
             _getPinyinList = getPinyinList;
+            _maxGenerationSize = maxGenerationSize;
             _configuration = CreateConfiguration(0);
 
             _settings.PropertyChanged += (sender, e) =>
@@ -72,7 +77,8 @@ namespace Flow.Launcher.Infrastructure
             lock (_configurationLock)
             {
                 _configuration = CreateConfiguration(_configuration.Revision + 1);
-                _pinyinCache.Clear();
+                _hotCache.Clear();
+                _coldCache.Clear();
             }
         }
 
@@ -224,8 +230,14 @@ namespace Flow.Launcher.Infrastructure
                         return (content, null);
                     }
 
-                    if (_pinyinCache.TryGetValue(content, out var cached) && cached.Revision == configuration.Revision)
+                    if (_hotCache.TryGetValue(content, out var cached) && cached.Revision == configuration.Revision)
                     {
+                        return (cached.Translation, cached.Map);
+                    }
+
+                    if (_coldCache.TryGetValue(content, out cached) && cached.Revision == configuration.Revision)
+                    {
+                        StoreInHotCacheLocked(content, cached);
                         return (cached.Translation, cached.Map);
                     }
                 }
@@ -241,15 +253,21 @@ namespace Flow.Launcher.Infrastructure
                         continue;
                     }
 
-                    if (_pinyinCache.Count >= MaxCacheSize && !_pinyinCache.ContainsKey(content))
-                    {
-                        _pinyinCache.Clear();
-                    }
-
-                    _pinyinCache[content] = new CachedTranslation(configuration.Revision, result.translation, result.map);
+                    StoreInHotCacheLocked(content, new CachedTranslation(configuration.Revision, result.translation, result.map));
                     return result;
                 }
             }
+        }
+
+        private void StoreInHotCacheLocked(string content, CachedTranslation entry)
+        {
+            if (_hotCache.Count >= _maxGenerationSize && !_hotCache.ContainsKey(content))
+            {
+                _coldCache.Clear();
+                (_coldCache, _hotCache) = (_hotCache, _coldCache);
+            }
+
+            _hotCache[content] = entry;
         }
 
         private (string translation, TranslationMapping map) BuildCacheFromContent(

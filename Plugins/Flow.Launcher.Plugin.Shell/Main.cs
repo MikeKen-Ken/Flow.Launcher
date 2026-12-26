@@ -19,7 +19,11 @@ namespace Flow.Launcher.Plugin.Shell
     {
         private static readonly string ClassName = nameof(Main);
         private static readonly TimeSpan FilesystemAutocompleteTimeout = TimeSpan.FromMilliseconds(250);
+        private static readonly SemaphoreSlim AutocompleteProbeGate = new(2, 2);
         private const int MaxAutocompleteResults = 200;
+
+        internal Func<string, HashSet<string>, CancellationToken, List<string>> AutocompleteCollector { get; set; } = CollectFilesystemAutocomplete;
+        internal TimeSpan AutocompleteTimeout { get; set; } = FilesystemAutocompleteTimeout;
 
         internal static PluginInitContext Context { get; private set; }
 
@@ -59,12 +63,62 @@ namespace Flow.Launcher.Plugin.Shell
 
             try
             {
+                // Link caller token BEFORE acquiring the gate so ObjectDisposedException cannot leak a slot.
                 using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-                timeoutCts.CancelAfter(FilesystemAutocompleteTimeout);
+                timeoutCts.CancelAfter(AutocompleteTimeout);
                 var lookupToken = timeoutCts.Token;
 
-                var autocomplete = await Task.Run(() => CollectFilesystemAutocomplete(cmd, seen, lookupToken), lookupToken)
-                    .ConfigureAwait(false);
+                if (!AutocompleteProbeGate.Wait(0))
+                {
+                    return results;
+                }
+
+                var collector = AutocompleteCollector;
+                var gateReleasedByTask = false;
+                Task<List<string>> probeTask;
+                try
+                {
+                    // Do not pass lookupToken into Task.Run so the finally block always releases AutocompleteProbeGate.
+                    probeTask = Task.Run(() =>
+                    {
+                        try
+                        {
+                            lookupToken.ThrowIfCancellationRequested();
+                            return collector(cmd, seen, lookupToken);
+                        }
+                        finally
+                        {
+                            AutocompleteProbeGate.Release();
+                        }
+                    });
+                    gateReleasedByTask = true;
+                }
+                finally
+                {
+                    if (!gateReleasedByTask)
+                    {
+                        AutocompleteProbeGate.Release();
+                    }
+                }
+
+                List<string> autocomplete;
+                try
+                {
+                    autocomplete = await probeTask.WaitAsync(lookupToken).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Prevent unobserved task exceptions if a hung SMB probe faults after caller timeout.
+                    if (!probeTask.IsCompleted)
+                    {
+                        _ = probeTask.ContinueWith(
+                            static t => _ = t.Exception,
+                            CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+                    }
+                    throw;
+                }
 
                 foreach (var entry in autocomplete)
                 {
@@ -125,13 +179,13 @@ namespace Flow.Launcher.Plugin.Shell
             if (string.IsNullOrEmpty(path))
                 return false;
 
-            if (path == "\\" || path == "\\\\")
+            if (path is "\\" or "/" or "\\\\" or "//" or "\\/" or "/\\")
                 return true;
 
-            if (path.StartsWith(@"\\", StringComparison.Ordinal))
+            if (path.Length >= 2 && (path[0] is '\\' or '/') && (path[1] is '\\' or '/'))
             {
-                // "\\server" or "\\server\" without a share name stalls SMB discovery.
-                var remainder = path.AsSpan(2).TrimEnd(['\\', '/']);
+                // "\\server", "//server", "\\\server", or "\\server\" without a share name stalls SMB discovery.
+                var remainder = path.AsSpan(2).Trim(['\\', '/']);
                 return remainder.IsEmpty || remainder.IndexOfAny(['\\', '/']) < 0;
             }
 
@@ -183,12 +237,8 @@ namespace Flow.Launcher.Plugin.Shell
                 if (!string.IsNullOrEmpty(parent) && !IsIncompleteUncPrefix(parent) && Directory.Exists(parent))
                 {
                     basedir = parent;
-                    var dirName = Path.GetDirectoryName(cmd);
-                    dir = string.IsNullOrEmpty(dirName)
-                        ? string.Empty
-                        : (dirName.EndsWith('/') || dirName.EndsWith('\\'))
-                            ? dirName
-                            : cmd[..(dirName.Length + 1)];
+                    var lastSep = cmd.LastIndexOfAny(['\\', '/']);
+                    dir = lastSep >= 0 ? cmd[..(lastSep + 1)] : string.Empty;
                 }
             }
 
@@ -197,8 +247,19 @@ namespace Flow.Launcher.Plugin.Shell
                 return [];
             }
 
+            var prefix = cmd.Length > dir.Length ? cmd[dir.Length..] : string.Empty;
+            var searchPattern = !string.IsNullOrEmpty(prefix) && prefix.IndexOfAny(['*', '?', '\\', '/']) < 0
+                ? $"{prefix}*"
+                : "*";
+            var enumerationOptions = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                ReturnSpecialDirectories = false,
+                MatchCasing = MatchCasing.CaseInsensitive
+            };
+
             var matches = new List<string>();
-            foreach (var entry in Directory.EnumerateFileSystemEntries(basedir))
+            foreach (var entry in Directory.EnumerateFileSystemEntries(basedir, searchPattern, enumerationOptions))
             {
                 token.ThrowIfCancellationRequested();
                 var candidate = dir + Path.GetFileName(entry);
