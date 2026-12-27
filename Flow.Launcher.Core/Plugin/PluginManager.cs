@@ -41,6 +41,48 @@ namespace Flow.Launcher.Core.Plugin
         private static readonly ConcurrentBag<PluginPair> _externalPreviewPlugins = [];
 
         /// <summary>
+        /// Built-in customized plugins that must not be overwritten or uninstalled via upstream manifest/plugin packages.
+        /// </summary>
+        public static readonly HashSet<string> BundledPluginIds = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "572be03c74c642baae319fc283e561a8", // Explorer
+            "b64d0a79-329a-48b0-b53f-d658318a1bf6", // ProcessKiller
+            "791FC278BA414111B8D1886DFE447410", // Program
+            "D409510CD0D2481F853690A07E6DC426", // Shell
+            "CEA08895D2544B019B2E9C5009600DF4", // Sys
+        };
+
+        public static bool IsBundledPluginId(string id) =>
+            !string.IsNullOrWhiteSpace(id) && BundledPluginIds.Contains(id.Trim());
+
+        public static bool IsBundledOrPreinstalledPlugin(PluginMetadata metadata)
+        {
+            if (metadata == null)
+                return false;
+
+            if (IsBundledPluginId(metadata.ID))
+                return true;
+
+            if (string.IsNullOrWhiteSpace(metadata.PluginDirectory))
+                return false;
+
+            try
+            {
+                if (!Path.IsPathFullyQualified(metadata.PluginDirectory))
+                    return false;
+
+                return FilesFolders.PathContains(
+                    Constant.PreinstalledDirectory,
+                    Path.GetFullPath(metadata.PluginDirectory),
+                    allowEqual: true);
+            }
+            catch (Exception)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
         /// Directories that will hold Flow Launcher plugin directory
         /// </summary>
         public static readonly string[] Directories =
@@ -900,6 +942,17 @@ namespace Flow.Launcher.Core.Plugin
 
         public static async Task<bool> UpdatePluginAsync(PluginMetadata existingVersion, UserPlugin newVersion, string zipFilePath)
         {
+            if (existingVersion == null || newVersion == null)
+                return false;
+
+            if (IsBundledOrPreinstalledPlugin(existingVersion) || IsBundledPluginId(newVersion.ID))
+            {
+                PublicApi.Instance.LogWarn(ClassName,
+                    $"Blocked updating bundled or preinstalled plugin '{existingVersion.Name}' ({existingVersion.ID}).");
+                PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
+                return false;
+            }
+
             if (PluginModified(existingVersion.ID))
             {
                 PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(existingVersion.Name),
@@ -977,6 +1030,19 @@ namespace Flow.Launcher.Core.Plugin
 
         internal static bool InstallPlugin(UserPlugin plugin, string zipFilePath, bool checkModified)
         {
+            if (plugin == null || string.IsNullOrWhiteSpace(zipFilePath))
+                return false;
+
+            if (IsBundledPluginId(plugin.ID) ||
+                IsBundledOrPreinstalledPlugin(GetPluginForId(plugin.ID)?.Metadata))
+            {
+                PublicApi.Instance.LogWarn(ClassName,
+                    $"Blocked installing over bundled or preinstalled plugin '{plugin.Name}' ({plugin.ID}).");
+                PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(plugin.Name),
+                    Localize.ErrorInstallingPlugin());
+                return false;
+            }
+
             if (checkModified && PluginModified(plugin.ID))
             {
                 PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(plugin.Name),
@@ -1022,6 +1088,30 @@ namespace Flow.Launcher.Core.Plugin
                     return false;
                 }
 
+                if (string.IsNullOrWhiteSpace(plugin.ID) ||
+                    string.IsNullOrWhiteSpace(newMetadata.ID) ||
+                    !string.Equals(plugin.ID.Trim(), newMetadata.ID.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    PublicApi.Instance.LogError(ClassName,
+                        $"Blocked installing plugin package for '{plugin.Name}': requested ID '{plugin.ID}' does not match archive {Constant.PluginMetadataFileName} ID '{newMetadata.ID}'.");
+                    PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(plugin.Name),
+                        Localize.ErrorInstallingPlugin());
+                    return false;
+                }
+
+                if (IsBundledPluginId(newMetadata.ID) ||
+                    IsBundledOrPreinstalledPlugin(GetPluginForId(newMetadata.ID)?.Metadata) ||
+                    GetAllLoadedPlugins().Any(p =>
+                        string.Equals(p.Metadata?.ID, newMetadata.ID, StringComparison.OrdinalIgnoreCase) &&
+                        IsBundledOrPreinstalledPlugin(p.Metadata)))
+                {
+                    PublicApi.Instance.LogWarn(ClassName,
+                        $"Blocked installing plugin package targeting bundled or preinstalled plugin ID '{newMetadata.ID}' ({newMetadata.Name}).");
+                    PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(plugin.Name),
+                        Localize.ErrorInstallingPlugin());
+                    return false;
+                }
+
                 if (SameOrLesserPluginVersionExists(newMetadata))
                 {
                     PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(plugin.Name),
@@ -1045,21 +1135,7 @@ namespace Flow.Launcher.Core.Plugin
                 var safeVersion = string.IsNullOrEmpty(plugin.Version) ? null : SanitizeFileNameSegment(plugin.Version, "0.0.0");
                 var folderName = string.IsNullOrEmpty(safeVersion) ? $"{safeName}-{Guid.NewGuid()}" : $"{safeName}-{safeVersion}";
 
-                var defaultPluginIDs = new List<string>
-                    {
-                        "572be03c74c642baae319fc283e561a8", // Explorer
-                        "b64d0a79-329a-48b0-b53f-d658318a1bf6", // ProcessKiller
-                        "791FC278BA414111B8D1886DFE447410", // Program
-                        "D409510CD0D2481F853690A07E6DC426", // Shell
-                        "CEA08895D2544B019B2E9C5009600DF4" // Sys
-                    };
-
-                // Treat default plugin differently, it needs to be removable along with each flow release
-                var installDirectory = !defaultPluginIDs.Any(x => x == plugin.ID)
-                                        ? DataLocation.PluginsDirectory
-                                        : Constant.PreinstalledDirectory;
-
-                var newPluginPath = Path.Combine(installDirectory, folderName);
+                var newPluginPath = Path.Combine(DataLocation.PluginsDirectory, folderName);
 
                 FilesFolders.CopyAll(pluginFolderPath, newPluginPath, (s) => PublicApi.Instance.ShowMsgBox(s));
 
@@ -1098,6 +1174,18 @@ namespace Flow.Launcher.Core.Plugin
 
         internal static async Task<bool> UninstallPluginAsync(PluginMetadata plugin, bool removePluginFromSettings, bool removePluginSettings, bool checkModified)
         {
+            if (plugin == null)
+                return false;
+
+            if (IsBundledOrPreinstalledPlugin(plugin))
+            {
+                PublicApi.Instance.LogWarn(ClassName,
+                    $"Blocked uninstalling bundled or preinstalled plugin '{plugin.Name}' ({plugin.ID}).");
+                PublicApi.Instance.ShowMsgError(Localize.failedToUninstallPluginTitle(plugin.Name),
+                    Localize.ErrorUninstallingPlugin());
+                return false;
+            }
+
             if (checkModified && PluginModified(plugin.ID))
             {
                 PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(plugin.Name),

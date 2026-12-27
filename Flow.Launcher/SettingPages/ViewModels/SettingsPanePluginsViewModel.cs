@@ -285,6 +285,12 @@ public partial class SettingsPanePluginsViewModel : BaseModel
 
         foreach (var vm in PluginViewModels)
         {
+            if (PluginManager.IsBundledOrPreinstalledPlugin(vm.PluginPair.Metadata))
+            {
+                vm.UpdateInfo = null;
+                continue;
+            }
+
             var manifestPlugin = manifest.FirstOrDefault(p => p.ID == vm.PluginPair.Metadata.ID);
             if (manifestPlugin == null)
             {

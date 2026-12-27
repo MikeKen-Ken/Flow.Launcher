@@ -610,9 +610,17 @@ namespace Flow.Launcher
                         await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
                         {
                             token.ThrowIfCancellationRequested();
+                            var eligiblePlugins = plugins?
+                                .Where(p => p != null &&
+                                            !PluginManager.IsBundledOrPreinstalledPlugin(p.PluginExistingMetadata) &&
+                                            !PluginManager.IsBundledPluginId(p.ID))
+                                .ToList();
+                            if (eligiblePlugins is not { Count: > 0 })
+                                return;
+
                             await Current.Dispatcher.InvokeAsync(async () =>
                             {
-                                var pluginUpdateWindow = new PluginUpdateWindow(plugins);
+                                var pluginUpdateWindow = new PluginUpdateWindow(eligiblePlugins);
                                 if (pluginUpdateWindow.ShowDialog() is true)
                                 {
                                     await pluginUpdateWindow.UpdatePluginsAsync();
@@ -624,9 +632,17 @@ namespace Flow.Launcher
                             await PluginInstaller.CheckForPluginUpdatesAsync(async (plugins) =>
                             {
                                 token.ThrowIfCancellationRequested();
+                                var eligiblePlugins = plugins?
+                                    .Where(p => p != null &&
+                                                !PluginManager.IsBundledOrPreinstalledPlugin(p.PluginExistingMetadata) &&
+                                                !PluginManager.IsBundledPluginId(p.ID))
+                                    .ToList();
+                                if (eligiblePlugins is not { Count: > 0 })
+                                    return;
+
                                 await Current.Dispatcher.InvokeAsync(async () =>
                                 {
-                                    var pluginUpdateWindow = new PluginUpdateWindow(plugins);
+                                    var pluginUpdateWindow = new PluginUpdateWindow(eligiblePlugins);
                                     if (pluginUpdateWindow.ShowDialog() is true)
                                     {
                                         await pluginUpdateWindow.UpdatePluginsAsync();

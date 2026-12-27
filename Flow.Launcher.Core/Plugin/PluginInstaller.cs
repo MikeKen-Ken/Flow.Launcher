@@ -25,6 +25,10 @@ public static class PluginInstaller
 
     private static readonly SemaphoreSlim UpdatePluginsSemaphore = new(1, 1);
 
+    private static int _activeOperations;
+
+    public static bool HasActiveOperations => Volatile.Read(ref _activeOperations) > 0;
+
     /// <summary>
     /// Installs a plugin and restarts the application if required by settings. Prompts user for confirmation and handles download if needed.
     /// </summary>
@@ -32,6 +36,18 @@ public static class PluginInstaller
     /// <returns>A Task representing the asynchronous install operation.</returns>
     public static async Task InstallPluginAndCheckRestartAsync(UserPlugin newPlugin)
     {
+        if (newPlugin == null)
+            return;
+
+        if (PluginManager.IsBundledPluginId(newPlugin.ID))
+        {
+            PublicApi.Instance.LogWarn(ClassName,
+                $"Blocked installing over bundled plugin '{newPlugin.Name}' ({newPlugin.ID}).");
+            PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(newPlugin.Name),
+                Localize.ErrorInstallingPlugin());
+            return;
+        }
+
         if (PublicApi.Instance.PluginModified(newPlugin.ID))
         {
             PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(newPlugin.Name),
@@ -39,73 +55,81 @@ public static class PluginInstaller
             return;
         }
 
-        if (PublicApi.Instance.ShowMsgBox(
-            Localize.InstallPromptSubtitle(newPlugin.Name, newPlugin.Author, Environment.NewLine),
-            Localize.InstallPromptTitle(),
-            button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-
-        string downloadedTempZip = null;
+        Interlocked.Increment(ref _activeOperations);
         try
         {
-            // at minimum should provide a name, but handle plugin that is not downloaded from plugins manifest and is a url download
-            var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
-            var safeVersion = string.IsNullOrEmpty(newPlugin.Version) ? null : PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
-            var downloadFilename = string.IsNullOrEmpty(safeVersion)
-                ? $"{safeName}-{Guid.NewGuid():N}.zip"
-                : $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip";
+            if (PublicApi.Instance.ShowMsgBox(
+                Localize.InstallPromptSubtitle(newPlugin.Name, newPlugin.Author, Environment.NewLine),
+                Localize.InstallPromptTitle(),
+                button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
 
-            var filePath = Path.Combine(Path.GetTempPath(), downloadFilename);
-
-            using var cts = new CancellationTokenSource();
-
-            if (!newPlugin.IsFromLocalInstallPath)
+            string downloadedTempZip = null;
+            try
             {
-                downloadedTempZip = filePath;
-                await DownloadFileAsync(
-                    $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
-                    newPlugin.UrlDownload, filePath, cts);
+                // at minimum should provide a name, but handle plugin that is not downloaded from plugins manifest and is a url download
+                var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
+                var safeVersion = string.IsNullOrEmpty(newPlugin.Version) ? null : PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
+                var downloadFilename = string.IsNullOrEmpty(safeVersion)
+                    ? $"{safeName}-{Guid.NewGuid():N}.zip"
+                    : $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip";
+
+                var filePath = Path.Combine(Path.GetTempPath(), downloadFilename);
+
+                using var cts = new CancellationTokenSource();
+
+                if (!newPlugin.IsFromLocalInstallPath)
+                {
+                    downloadedTempZip = filePath;
+                    await DownloadFileAsync(
+                        $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
+                        newPlugin.UrlDownload, filePath, cts);
+                }
+                else
+                {
+                    filePath = newPlugin.LocalInstallPath;
+                }
+
+                // check if user cancelled download before installing plugin
+                if (cts.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                if (!File.Exists(filePath))
+                {
+                    throw new FileNotFoundException($"Plugin {newPlugin.ID} zip file not found at {filePath}", filePath);
+                }
+
+                if (!PublicApi.Instance.InstallPlugin(newPlugin, filePath))
+                {
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                PublicApi.Instance.LogException(ClassName, "Failed to install plugin", e);
+                PublicApi.Instance.ShowMsgError(Localize.ErrorInstallingPlugin());
+                return; // do not restart on failure
+            }
+            finally
+            {
+                CleanupTempZipFile(downloadedTempZip);
+            }
+
+            if (Settings.AutoRestartAfterChanging)
+            {
+                PublicApi.Instance.RestartApp();
             }
             else
             {
-                filePath = newPlugin.LocalInstallPath;
+                PublicApi.Instance.ShowMsg(
+                    Localize.installbtn(),
+                    Localize.InstallSuccessNoRestart(newPlugin.Name));
             }
-
-            // check if user cancelled download before installing plugin
-            if (cts.IsCancellationRequested)
-            {
-                return;
-            }
-
-            if (!File.Exists(filePath))
-            {
-                throw new FileNotFoundException($"Plugin {newPlugin.ID} zip file not found at {filePath}", filePath);
-            }
-
-            if (!PublicApi.Instance.InstallPlugin(newPlugin, filePath))
-            {
-                return;
-            }
-        }
-        catch (Exception e)
-        {
-            PublicApi.Instance.LogException(ClassName, "Failed to install plugin", e);
-            PublicApi.Instance.ShowMsgError(Localize.ErrorInstallingPlugin());
-            return; // do not restart on failure
         }
         finally
         {
-            CleanupTempZipFile(downloadedTempZip);
-        }
-
-        if (Settings.AutoRestartAfterChanging)
-        {
-            PublicApi.Instance.RestartApp();
-        }
-        else
-        {
-            PublicApi.Instance.ShowMsg(
-                Localize.installbtn(),
-                Localize.InstallSuccessNoRestart(newPlugin.Name));
+            Interlocked.Decrement(ref _activeOperations);
         }
     }
 
@@ -116,42 +140,81 @@ public static class PluginInstaller
     /// <returns>A Task representing the asynchronous install operation.</returns>
     public static async Task InstallPluginAndCheckRestartAsync(string filePath)
     {
-        UserPlugin plugin;
+        Interlocked.Increment(ref _activeOperations);
         try
         {
-            using ZipArchive archive = ZipFile.OpenRead(filePath);
-            var pluginJsonEntry = archive.Entries.FirstOrDefault(x => x.Name == "plugin.json") ??
-                throw new FileNotFoundException("The zip file does not contain a plugin.json file.");
+            UserPlugin plugin;
+            try
+            {
+                using ZipArchive archive = ZipFile.OpenRead(filePath);
+                var pluginJsonEntries = archive.Entries
+                    .Where(x => !x.FullName.EndsWith('/') &&
+                                !x.FullName.EndsWith('\\') &&
+                                string.Equals(
+                                    Path.GetFileName(x.FullName.Replace('\\', '/')),
+                                    Infrastructure.Constant.PluginMetadataFileName,
+                                    StringComparison.OrdinalIgnoreCase))
+                    .ToList();
 
-            using Stream stream = pluginJsonEntry.Open();
-            plugin = JsonSerializer.Deserialize<UserPlugin>(stream);
-            plugin.IcoPath = "Images\\zipfolder.png";
-            plugin.LocalInstallPath = filePath;
-        }
-        catch (Exception e)
-        {
-            PublicApi.Instance.LogException(ClassName, "Failed to validate zip file", e);
-            PublicApi.Instance.ShowMsgError(Localize.ZipFileNotHavePluginJson());
-            return;
-        }
+                if (pluginJsonEntries.Count != 1)
+                {
+                    throw new InvalidDataException(
+                        $"The zip file must contain exactly one {Infrastructure.Constant.PluginMetadataFileName} file (found {pluginJsonEntries.Count}).");
+                }
 
-        if (PublicApi.Instance.PluginModified(plugin.ID))
-        {
-            PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(plugin.Name),
-                Localize.pluginModifiedAlreadyMessage());
-            return;
-        }
+                var pluginJsonEntry = pluginJsonEntries[0];
+                if (!IsTopLevelPluginMetadataEntry(pluginJsonEntry.FullName))
+                {
+                    throw new InvalidDataException(
+                        $"The {Infrastructure.Constant.PluginMetadataFileName} entry '{pluginJsonEntry.FullName}' must be at the archive root or inside a single top-level folder.");
+                }
 
-        if (Settings.ShowUnknownSourceWarning)
-        {
-            if (!InstallSourceKnown(plugin.Website)
-                && PublicApi.Instance.ShowMsgBox(Localize.InstallFromUnknownSourceSubtitle(Environment.NewLine),
-                    Localize.InstallFromUnknownSourceTitle(),
-                    MessageBoxButton.YesNo) == MessageBoxResult.No)
+                using Stream stream = pluginJsonEntry.Open();
+                plugin = JsonSerializer.Deserialize<UserPlugin>(stream);
+                if (plugin == null)
+                    throw new JsonException("Deserialized plugin.json is null.");
+                plugin.IcoPath = "Images\\zipfolder.png";
+                plugin.LocalInstallPath = filePath;
+            }
+            catch (Exception e)
+            {
+                PublicApi.Instance.LogException(ClassName, "Failed to validate zip file", e);
+                PublicApi.Instance.ShowMsgError(Localize.ZipFileNotHavePluginJson());
                 return;
-        }
+            }
 
-        await InstallPluginAndCheckRestartAsync(plugin);
+            if (PluginManager.IsBundledPluginId(plugin.ID) ||
+                PluginManager.IsBundledOrPreinstalledPlugin(PluginManager.GetPluginForId(plugin.ID)?.Metadata))
+            {
+                PublicApi.Instance.LogWarn(ClassName,
+                    $"Blocked installing local package targeting bundled or preinstalled plugin '{plugin.Name}' ({plugin.ID}).");
+                PublicApi.Instance.ShowMsgError(Localize.failedToInstallPluginTitle(plugin.Name),
+                    Localize.ErrorInstallingPlugin());
+                return;
+            }
+
+            if (PublicApi.Instance.PluginModified(plugin.ID))
+            {
+                PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(plugin.Name),
+                    Localize.pluginModifiedAlreadyMessage());
+                return;
+            }
+
+            if (Settings.ShowUnknownSourceWarning)
+            {
+                if (!InstallSourceKnown(plugin)
+                    && PublicApi.Instance.ShowMsgBox(Localize.InstallFromUnknownSourceSubtitle(Environment.NewLine),
+                        Localize.InstallFromUnknownSourceTitle(),
+                        MessageBoxButton.YesNo) == MessageBoxResult.No)
+                    return;
+            }
+
+            await InstallPluginAndCheckRestartAsync(plugin);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeOperations);
+        }
     }
 
     /// <summary>
@@ -161,6 +224,18 @@ public static class PluginInstaller
     /// <returns>A Task representing the asynchronous uninstall operation.</returns>
     public static async Task UninstallPluginAndCheckRestartAsync(PluginMetadata oldPlugin)
     {
+        if (oldPlugin == null)
+            return;
+
+        if (PluginManager.IsBundledOrPreinstalledPlugin(oldPlugin))
+        {
+            PublicApi.Instance.LogWarn(ClassName,
+                $"Blocked uninstalling bundled or preinstalled plugin '{oldPlugin.Name}' ({oldPlugin.ID}).");
+            PublicApi.Instance.ShowMsgError(Localize.failedToUninstallPluginTitle(oldPlugin.Name),
+                Localize.ErrorUninstallingPlugin());
+            return;
+        }
+
         if (PublicApi.Instance.PluginModified(oldPlugin.ID))
         {
             PublicApi.Instance.ShowMsgError(Localize.pluginModifiedAlreadyTitle(oldPlugin.Name),
@@ -168,39 +243,47 @@ public static class PluginInstaller
             return;
         }
 
-        if (PublicApi.Instance.ShowMsgBox(
-            Localize.UninstallPromptSubtitle(oldPlugin.Name, oldPlugin.Author, Environment.NewLine),
-            Localize.UninstallPromptTitle(),
-            button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-
-        var removePluginSettings = PublicApi.Instance.ShowMsgBox(
-            Localize.KeepPluginSettingsSubtitle(),
-            Localize.KeepPluginSettingsTitle(),
-            button: MessageBoxButton.YesNo) == MessageBoxResult.No;
-
+        Interlocked.Increment(ref _activeOperations);
         try
         {
-            if (!await PublicApi.Instance.UninstallPluginAsync(oldPlugin, removePluginSettings))
+            if (PublicApi.Instance.ShowMsgBox(
+                Localize.UninstallPromptSubtitle(oldPlugin.Name, oldPlugin.Author, Environment.NewLine),
+                Localize.UninstallPromptTitle(),
+                button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+
+            var removePluginSettings = PublicApi.Instance.ShowMsgBox(
+                Localize.KeepPluginSettingsSubtitle(),
+                Localize.KeepPluginSettingsTitle(),
+                button: MessageBoxButton.YesNo) == MessageBoxResult.No;
+
+            try
             {
-                return;
+                if (!await PublicApi.Instance.UninstallPluginAsync(oldPlugin, removePluginSettings))
+                {
+                    return;
+                }
+            }
+            catch (Exception e)
+            {
+                PublicApi.Instance.LogException(ClassName, "Failed to uninstall plugin", e);
+                PublicApi.Instance.ShowMsgError(Localize.ErrorUninstallingPlugin());
+                return; // don not restart on failure
+            }
+
+            if (Settings.AutoRestartAfterChanging)
+            {
+                PublicApi.Instance.RestartApp();
+            }
+            else
+            {
+                PublicApi.Instance.ShowMsg(
+                    Localize.uninstallbtn(),
+                    Localize.UninstallSuccessNoRestart(oldPlugin.Name));
             }
         }
-        catch (Exception e)
+        finally
         {
-            PublicApi.Instance.LogException(ClassName, "Failed to uninstall plugin", e);
-            PublicApi.Instance.ShowMsgError(Localize.ErrorUninstallingPlugin());
-            return; // don not restart on failure
-        }
-
-        if (Settings.AutoRestartAfterChanging)
-        {
-            PublicApi.Instance.RestartApp();
-        }
-        else
-        {
-            PublicApi.Instance.ShowMsg(
-                Localize.uninstallbtn(),
-                Localize.UninstallSuccessNoRestart(oldPlugin.Name));
+            Interlocked.Decrement(ref _activeOperations);
         }
     }
 
@@ -212,66 +295,85 @@ public static class PluginInstaller
     /// <returns>True if the update was successful; otherwise false.</returns>
     public static async Task<bool> UpdatePluginAndCheckRestartAsync(UserPlugin newPlugin, PluginMetadata oldPlugin)
     {
-        if (PublicApi.Instance.ShowMsgBox(
-            Localize.UpdatePromptSubtitle(oldPlugin.Name, oldPlugin.Author, Environment.NewLine),
-            Localize.UpdatePromptTitle(),
-            button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return false;
+        if (newPlugin == null || oldPlugin == null)
+            return false;
 
-        string downloadedTempZip = null;
+        if (PluginManager.IsBundledOrPreinstalledPlugin(oldPlugin) || PluginManager.IsBundledPluginId(newPlugin.ID))
+        {
+            PublicApi.Instance.LogWarn(ClassName,
+                $"Blocked updating bundled or preinstalled plugin '{oldPlugin.Name}' ({oldPlugin.ID}).");
+            PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
+            return false;
+        }
+
+        Interlocked.Increment(ref _activeOperations);
         try
         {
-            var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
-            var safeVersion = PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
-            var filePath = Path.Combine(Path.GetTempPath(), $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip");
+            if (PublicApi.Instance.ShowMsgBox(
+                Localize.UpdatePromptSubtitle(oldPlugin.Name, oldPlugin.Author, Environment.NewLine),
+                Localize.UpdatePromptTitle(),
+                button: MessageBoxButton.YesNo) != MessageBoxResult.Yes) return false;
 
-            using var cts = new CancellationTokenSource();
-
-            if (!newPlugin.IsFromLocalInstallPath)
+            string downloadedTempZip = null;
+            try
             {
-                downloadedTempZip = filePath;
-                await DownloadFileAsync(
-                    $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
-                    newPlugin.UrlDownload, filePath, cts);
+                var safeName = PluginManager.SanitizeFileNameSegment(newPlugin.Name);
+                var safeVersion = PluginManager.SanitizeFileNameSegment(newPlugin.Version, "0.0.0");
+                var filePath = Path.Combine(Path.GetTempPath(), $"{safeName}-{safeVersion}-{Guid.NewGuid():N}.zip");
+
+                using var cts = new CancellationTokenSource();
+
+                if (!newPlugin.IsFromLocalInstallPath)
+                {
+                    downloadedTempZip = filePath;
+                    await DownloadFileAsync(
+                        $"{Localize.DownloadingPlugin()} {newPlugin.Name}",
+                        newPlugin.UrlDownload, filePath, cts);
+                }
+                else
+                {
+                    filePath = newPlugin.LocalInstallPath;
+                }
+
+                // check if user cancelled download before installing plugin
+                if (cts.IsCancellationRequested)
+                {
+                    return false;
+                }
+
+                if (!await PublicApi.Instance.UpdatePluginAsync(oldPlugin, newPlugin, filePath))
+                {
+                    return false;
+                }
+            }
+            catch (Exception e)
+            {
+                PublicApi.Instance.LogException(ClassName, "Failed to update plugin", e);
+                PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
+                return false; // do not restart on failure
+            }
+            finally
+            {
+                CleanupTempZipFile(downloadedTempZip);
+            }
+
+            if (Settings.AutoRestartAfterChanging)
+            {
+                PublicApi.Instance.RestartApp();
             }
             else
             {
-                filePath = newPlugin.LocalInstallPath;
+                PublicApi.Instance.ShowMsg(
+                    Localize.updatebtn(),
+                    Localize.UpdateSuccessNoRestart(newPlugin.Name));
             }
 
-            // check if user cancelled download before installing plugin
-            if (cts.IsCancellationRequested)
-            {
-                return false;
-            }
-
-            if (!await PublicApi.Instance.UpdatePluginAsync(oldPlugin, newPlugin, filePath))
-            {
-                return false;
-            }
-        }
-        catch (Exception e)
-        {
-            PublicApi.Instance.LogException(ClassName, "Failed to update plugin", e);
-            PublicApi.Instance.ShowMsgError(Localize.ErrorUpdatingPlugin());
-            return false; // do not restart on failure
+            return true;
         }
         finally
         {
-            CleanupTempZipFile(downloadedTempZip);
+            Interlocked.Decrement(ref _activeOperations);
         }
-
-        if (Settings.AutoRestartAfterChanging)
-        {
-            PublicApi.Instance.RestartApp();
-        }
-        else
-        {
-            PublicApi.Instance.ShowMsg(
-                Localize.updatebtn(),
-                Localize.UpdateSuccessNoRestart(newPlugin.Name));
-        }
-
-        return true;
     }
 
     /// <summary>
@@ -292,7 +394,9 @@ public static class PluginInstaller
             from existingPlugin in PublicApi.Instance.GetAllPlugins()
             join pluginUpdateSource in PublicApi.Instance.GetPluginManifest()
                 on existingPlugin.Metadata.ID equals pluginUpdateSource.ID
-            where IsUpdateAvailable(existingPlugin.Metadata.Version, pluginUpdateSource.Version)
+            where !PluginManager.IsBundledOrPreinstalledPlugin(existingPlugin.Metadata)
+                  && !PluginManager.IsBundledPluginId(pluginUpdateSource.ID)
+                  && IsUpdateAvailable(existingPlugin.Metadata.Version, pluginUpdateSource.Version)
                   && !PublicApi.Instance.PluginModified(existingPlugin.Metadata.ID)
             select
                 new PluginUpdateInfo()
@@ -358,14 +462,22 @@ public static class PluginInstaller
         IEnumerable<PluginUpdateInfo> resultsForUpdate,
         bool restart)
     {
-        await UpdatePluginsSemaphore.WaitAsync();
+        Interlocked.Increment(ref _activeOperations);
         try
         {
-            return await UpdateAllPluginsCoreAsync(resultsForUpdate, restart);
+            await UpdatePluginsSemaphore.WaitAsync();
+            try
+            {
+                return await UpdateAllPluginsCoreAsync(resultsForUpdate, restart);
+            }
+            finally
+            {
+                UpdatePluginsSemaphore.Release();
+            }
         }
         finally
         {
-            UpdatePluginsSemaphore.Release();
+            Interlocked.Decrement(ref _activeOperations);
         }
     }
 
@@ -373,7 +485,13 @@ public static class PluginInstaller
         IEnumerable<PluginUpdateInfo> resultsForUpdate,
         bool restart)
     {
-        var updateResults = await Task.WhenAll(resultsForUpdate.Select(async plugin =>
+        var eligiblePlugins = (resultsForUpdate ?? [])
+            .Where(plugin => plugin != null &&
+                             !PluginManager.IsBundledOrPreinstalledPlugin(plugin.PluginExistingMetadata) &&
+                             !PluginManager.IsBundledPluginId(plugin.ID))
+            .ToList();
+
+        var updateResults = await Task.WhenAll(eligiblePlugins.Select(async plugin =>
         {
             var safeName = PluginManager.SanitizeFileNameSegment(plugin.Name);
             var safeVersion = PluginManager.SanitizeFileNameSegment(plugin.NewVersion, "0.0.0");
@@ -495,33 +613,113 @@ public static class PluginInstaller
         }
     }
 
-    /// <summary>
-    /// Determines if the plugin install source is a known/approved source (e.g., GitHub and matches an existing plugin author).
-    /// </summary>
-    /// <param name="url">The URL to check.</param>
-    /// <returns>True if the source is known, otherwise false.</returns>
-    private static bool InstallSourceKnown(string url)
+    internal static bool IsTopLevelPluginMetadataEntry(string fullName)
     {
-        if (string.IsNullOrEmpty(url))
+        if (string.IsNullOrWhiteSpace(fullName) ||
+            fullName.EndsWith('/') ||
+            fullName.EndsWith('\\'))
+        {
+            return false;
+        }
+
+        var normalized = fullName.Replace('\\', '/').TrimStart('/');
+        var parts = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            1 => string.Equals(parts[0], Infrastructure.Constant.PluginMetadataFileName, StringComparison.OrdinalIgnoreCase),
+            2 => !string.IsNullOrWhiteSpace(parts[0]) &&
+                 parts[0] is not "." and not ".." &&
+                 string.Equals(parts[1], Infrastructure.Constant.PluginMetadataFileName, StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+    }
+
+    /// <summary>
+    /// Determines if the plugin install source is a known/approved source (HTTPS GitHub repository matching an entry in the official plugin manifest).
+    /// </summary>
+    /// <param name="plugin">The plugin to validate.</param>
+    /// <returns>True if the source is known, otherwise false.</returns>
+    private static bool InstallSourceKnown(UserPlugin plugin) =>
+        IsInstallSourceKnown(plugin, PublicApi.Instance.GetPluginManifest());
+
+    internal static bool IsInstallSourceKnown(UserPlugin plugin, IReadOnlyCollection<UserPlugin> manifest)
+    {
+        if (plugin == null || string.IsNullOrWhiteSpace(plugin.ID) || manifest == null || manifest.Count == 0)
             return false;
 
-        var pieces = url.Split('/');
-
-        if (pieces.Length < 4)
+        if (!TryGetGitHubRepoIdentity(plugin.Website, out var pluginOwner, out var pluginRepo))
             return false;
 
-        var author = pieces[3];
-        var acceptedHost = "github.com";
-        var acceptedSource = "https://github.com";
-        var constructedUrlPart = string.Format("{0}/{1}/", acceptedSource, author);
+        foreach (var entry in manifest)
+        {
+            if (entry == null || !string.Equals(entry.ID, plugin.ID, StringComparison.OrdinalIgnoreCase))
+                continue;
 
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Host != acceptedHost)
+            if (TryGetGitHubRepoIdentity(entry.Website, out var websiteOwner, out var websiteRepo) &&
+                string.Equals(websiteOwner, pluginOwner, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(websiteRepo, pluginRepo, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (TryGetGitHubRepoIdentity(entry.UrlDownload, out var downloadOwner, out var downloadRepo) &&
+                string.Equals(downloadOwner, pluginOwner, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(downloadRepo, pluginRepo, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static bool TryGetGitHubRepoIdentity(string url, out string owner, out string repo)
+    {
+        owner = string.Empty;
+        repo = string.Empty;
+
+        if (string.IsNullOrWhiteSpace(url))
             return false;
 
-        return PublicApi.Instance.GetAllPlugins().Any(x =>
-            !string.IsNullOrEmpty(x.Metadata.Website) &&
-            x.Metadata.Website.StartsWith(constructedUrlPart)
-        );
+        var trimmed = url.Trim();
+        if (trimmed.Contains("..", StringComparison.Ordinal) ||
+            trimmed.Contains("%2e", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+            return false;
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase) ||
+            !uri.IsDefaultPort ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return false;
+        }
+
+        var segments = uri.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < 2)
+            return false;
+
+        var candidateOwner = Uri.UnescapeDataString(segments[0]);
+        var candidateRepo = Uri.UnescapeDataString(segments[1]);
+        if (string.IsNullOrWhiteSpace(candidateOwner) ||
+            string.IsNullOrWhiteSpace(candidateRepo) ||
+            candidateOwner is "." or ".." ||
+            candidateRepo is "." or ".." ||
+            candidateOwner.Contains('/') ||
+            candidateOwner.Contains('\\') ||
+            candidateRepo.Contains('/') ||
+            candidateRepo.Contains('\\'))
+        {
+            return false;
+        }
+
+        owner = candidateOwner;
+        repo = candidateRepo;
+        return true;
     }
 
     /// <summary>
