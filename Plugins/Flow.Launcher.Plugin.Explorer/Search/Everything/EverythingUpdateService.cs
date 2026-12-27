@@ -273,6 +273,7 @@ public sealed class EverythingUpdateService : IDisposable
 
         try
         {
+            using var _ = ActiveOperationTracker.BeginOperation();
             var (exitCode, stdout, stderr) = await RunWingetCommandAsync(
                 wingetPath,
                 $"show --id {packageId} --exact --accept-source-agreements",
@@ -374,6 +375,7 @@ public sealed class EverythingUpdateService : IDisposable
 
         try
         {
+            using var operationScope = ActiveOperationTracker.BeginOperation();
             var wingetPath = ResolveWingetExecutablePath();
             if (string.IsNullOrEmpty(wingetPath))
             {

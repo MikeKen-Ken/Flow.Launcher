@@ -1,9 +1,12 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Flow.Launcher.Core;
@@ -59,6 +62,7 @@ namespace Flow.Launcher
         private static AutoUpdateScheduler _autoUpdateScheduler;
         private static IdleRestartCoordinator _idleRestartCoordinator;
         private static Updater _autoUpdateTarget;
+        private static int _isShuttingDownForRestart;
 
         #endregion
 
@@ -79,7 +83,10 @@ namespace Flow.Launcher
                     .UseContentRoot(AppContext.BaseDirectory)
                     .ConfigureServices(services => services
                         .AddSingleton(_ => _settings)
-                        .AddSingleton(sp => new Updater(sp.GetRequiredService<IPublicAPI>(), Launcher.Properties.Settings.Default.GithubRepo))
+                        .AddSingleton(sp => new Updater(
+                            sp.GetRequiredService<IPublicAPI>(),
+                            Launcher.Properties.Settings.Default.GithubRepo,
+                            ShutdownForRestartAsync))
                         .AddSingleton<Portable>()
                         .AddSingleton<IAlphabet, PinyinAlphabet>()
                         .AddSingleton<StringMatcher>()
@@ -509,30 +516,147 @@ namespace Flow.Launcher
 
         private static bool EvaluateSafeRestartOnUiThread(Application app)
         {
-            if (LoadingOrExiting || _mainWindow == null || _settings == null || !_settings.AutoUpdates)
-                return false;
-
-            if (FolderSearchInvoker.IsHoldingWindowOpen
-                || ProgressBoxEx.HasActiveOperations
-                || (_autoUpdateTarget?.IsUpdateInProgress ?? false))
-                return false;
-
             var mainVm = Ioc.Default.GetService<MainViewModel>();
-            if (mainVm == null
-                || mainVm.MainWindowVisibilityStatus
-                || mainVm.ExternalPreviewVisible
-                || _mainWindow.Visibility == Visibility.Visible)
+            var mainWindow = _mainWindow;
+
+            var hasOtherVisibleOrDisabledWpfWindows = false;
+            var knownWpfHandles = new HashSet<nint>();
+            var mainHwnd = mainWindow != null ? new WindowInteropHelper(mainWindow).Handle : nint.Zero;
+            if (mainHwnd != nint.Zero)
+            {
+                knownWpfHandles.Add(mainHwnd);
+            }
+
+            if (app != null)
+            {
+                foreach (Window window in app.Windows)
+                {
+                    var hwnd = new WindowInteropHelper(window).Handle;
+                    if (hwnd != nint.Zero)
+                    {
+                        knownWpfHandles.Add(hwnd);
+                    }
+
+                    if (!ReferenceEquals(window, mainWindow) && (window.IsVisible || !window.IsEnabled))
+                    {
+                        hasOtherVisibleOrDisabledWpfWindows = true;
+                        break;
+                    }
+                }
+            }
+
+            var hasOpenWinForms = System.Windows.Forms.Application.OpenForms.Count > 0;
+            var hasVisibleThreadModalWindow = mainHwnd != nint.Zero &&
+                Win32Helper.HasVisibleThreadModalWindow(mainHwnd, knownWpfHandles);
+
+            return EvaluateSafeRestartState(
+                loadingOrExiting: LoadingOrExiting,
+                hasMainWindow: mainWindow != null,
+                autoUpdatesEnabled: _settings != null && _settings.AutoUpdates,
+                isHoldingFolderSearchOpen: FolderSearchInvoker.IsHoldingWindowOpen,
+                hasProgressOperations: ProgressBoxEx.HasActiveOperations,
+                hasPluginInstallerOperations: PluginInstaller.HasActiveOperations,
+                hasImportExportOperations: ImportExportService.HasActiveOperations,
+                hasActiveTrackerOperations: ActiveOperationTracker.HasActiveOperations,
+                isUpdateInProgress: _autoUpdateTarget?.IsUpdateInProgress ?? false,
+                isTrayContextMenuOpen: mainWindow?.IsTrayContextMenuOpen ?? false,
+                isHideOnLostFocusSuspended: mainWindow?.IsHideOnLostFocusSuspended ?? false,
+                isMainWindowEnabled: mainWindow?.IsEnabled ?? false,
+                isMainWindowVisible: mainWindow?.Visibility == Visibility.Visible,
+                mainWindowVisibilityStatus: mainVm?.MainWindowVisibilityStatus ?? true,
+                externalPreviewVisible: mainVm?.ExternalPreviewVisible ?? false,
+                hasMainViewModel: mainVm != null,
+                hasOtherVisibleOrDisabledWpfWindows: hasOtherVisibleOrDisabledWpfWindows,
+                hasOpenWinForms: hasOpenWinForms,
+                hasVisibleThreadModalWindow: hasVisibleThreadModalWindow);
+        }
+
+        internal static bool EvaluateSafeRestartState(
+            bool loadingOrExiting,
+            bool hasMainWindow,
+            bool autoUpdatesEnabled,
+            bool isHoldingFolderSearchOpen,
+            bool hasProgressOperations,
+            bool hasPluginInstallerOperations,
+            bool hasImportExportOperations,
+            bool hasActiveTrackerOperations,
+            bool isUpdateInProgress,
+            bool isTrayContextMenuOpen,
+            bool isHideOnLostFocusSuspended,
+            bool isMainWindowEnabled,
+            bool isMainWindowVisible,
+            bool mainWindowVisibilityStatus,
+            bool externalPreviewVisible,
+            bool hasMainViewModel,
+            bool hasOtherVisibleOrDisabledWpfWindows,
+            bool hasOpenWinForms,
+            bool hasVisibleThreadModalWindow)
+        {
+            if (loadingOrExiting || !hasMainWindow || !autoUpdatesEnabled)
+                return false;
+
+            if (isHoldingFolderSearchOpen
+                || hasProgressOperations
+                || hasPluginInstallerOperations
+                || hasImportExportOperations
+                || hasActiveTrackerOperations
+                || isUpdateInProgress)
             {
                 return false;
             }
 
-            foreach (Window window in app.Windows)
+            if (isTrayContextMenuOpen || isHideOnLostFocusSuspended || !isMainWindowEnabled)
+                return false;
+
+            if (!hasMainViewModel
+                || mainWindowVisibilityStatus
+                || externalPreviewVisible
+                || isMainWindowVisible)
             {
-                if (!ReferenceEquals(window, _mainWindow) && window.IsVisible)
-                    return false;
+                return false;
             }
+
+            if (hasOtherVisibleOrDisabledWpfWindows || hasOpenWinForms || hasVisibleThreadModalWindow)
+                return false;
 
             return true;
+        }
+
+        internal static async Task ShutdownForRestartAsync()
+        {
+            if (Interlocked.Exchange(ref _isShuttingDownForRestart, 1) != 0)
+                return;
+
+            var app = Current;
+            var dispatcher = app?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess() && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            {
+                await dispatcher.InvokeAsync(ShutdownForRestartCoreAsync).Task.Unwrap().ConfigureAwait(false);
+                return;
+            }
+
+            await ShutdownForRestartCoreAsync().ConfigureAwait(false);
+        }
+
+        private static async Task ShutdownForRestartCoreAsync()
+        {
+            API?.LogInfo(ClassName, "Shutting down Flow Launcher gracefully for restart");
+            _mainWindow?.PrepareForRestart();
+            API?.SaveAppAllSettings();
+            _autoUpdateTarget?.SyncPortableDataForPendingRestart(silentMode: true);
+            await PluginManager.DisposePluginsAsync().ConfigureAwait(false);
+            Notification.Uninstall();
+
+            var app = Current;
+            var dispatcher = app?.Dispatcher;
+            if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            {
+                await dispatcher.InvokeAsync(() => app.Shutdown());
+            }
+            else
+            {
+                app?.Shutdown();
+            }
         }
 
         private static bool PerformSilentUpdateRestart(Updater updater, string version)
@@ -745,6 +869,14 @@ namespace Flow.Launcher
 
                 if (disposing)
                 {
+                    if (_autoUpdateTarget != null &&
+                        !string.IsNullOrEmpty(_autoUpdateTarget.PendingRestartVersion) &&
+                        !_autoUpdateTarget.IsPortableDataSyncedForPendingRestart)
+                    {
+                        API?.SaveAppAllSettings();
+                        _autoUpdateTarget.SyncPortableDataForPendingRestart(silentMode: true);
+                    }
+
                     if (_autoUpdateTarget != null)
                         _autoUpdateTarget.UpdateReadyForRestart -= OnUpdateReadyForRestart;
                     _idleRestartCoordinator?.Dispose();

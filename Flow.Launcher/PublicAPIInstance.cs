@@ -76,16 +76,54 @@ namespace Flow.Launcher
         public void RestartApp()
         {
             _mainVM.Hide();
-
-            // We must manually save
-            // UpdateManager.RestartApp() will call Environment.Exit(0)
-            // which will cause ungraceful exit
             SaveAppAllSettings();
 
-            // Restart requires Squirrel's Update.exe to be present in the parent folder, 
+            // Restart requires Squirrel's Update.exe to be present in the parent folder,
             // it is only published from the project's release pipeline. When debugging without it,
-            // the project may not restart or just terminates. This is expected.
-            UpdateManager.RestartApp(Constant.ApplicationFileName);
+            // RestartAppWhenExited logs and does not restart.
+            _ = RestartAppCoreAsync();
+        }
+
+        internal async Task RestartAppCoreAsync(
+            Func<string, string, Task> restartAppWhenExitedAsync = null,
+            Func<Task> shutdownForRestartAsync = null,
+            TimeSpan? waitTimeout = null)
+        {
+            var restartAsync = restartAppWhenExitedAsync ?? ((exe, args) => UpdateManager.RestartAppWhenExited(exe, args));
+            var shutdownAsync = shutdownForRestartAsync ?? App.ShutdownForRestartAsync;
+            var timeout = waitTimeout ?? TimeSpan.FromSeconds(10);
+
+            try
+            {
+                await Task.Run(async () =>
+                {
+                    await restartAsync(Constant.ApplicationFileName, null)
+                        .WaitAsync(timeout)
+                        .ConfigureAwait(false);
+                }).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                LogException(ClassName, "Failed to schedule Squirrel RestartAppWhenExited", ex);
+                return;
+            }
+
+            try
+            {
+                var dispatcher = Application.Current?.Dispatcher;
+                if (dispatcher != null && !dispatcher.CheckAccess() && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    await dispatcher.InvokeAsync(shutdownAsync).Task.Unwrap().ConfigureAwait(false);
+                }
+                else
+                {
+                    await shutdownAsync().ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogException(ClassName, "Failed to shut down application for restart", ex);
+            }
         }
 
         public void ShowMainWindow() => _mainVM.Show();

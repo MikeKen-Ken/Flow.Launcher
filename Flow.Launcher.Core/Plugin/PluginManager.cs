@@ -1281,23 +1281,49 @@ namespace Flow.Launcher.Core.Plugin
             return true;
         }
 
-        internal static bool IsMinimumAppVersionSatisfied(string pluginName, string minimumAppVersion)
+        internal static bool IsMinimumAppVersionSatisfied(string pluginName, string minimumAppVersion) =>
+            IsMinimumAppVersionSatisfied(pluginName, minimumAppVersion, Constant.Version);
+
+        internal static bool IsMinimumAppVersionSatisfied(string pluginName, string minimumAppVersion, string currentAppVersion)
         {
             // If the minimum app version is not specified in plugin.json, this plugin is compatible with all app versions
             if (string.IsNullOrEmpty(minimumAppVersion))
                 return true;
 
-            var appVersion = Version.Parse(Constant.Version);
+            if (!TryParseAppVersion(currentAppVersion, out var appVersion))
+            {
+                PublicApi.Instance.LogError(ClassName,
+                    $"Failed to parse the current app version {currentAppVersion}.");
+                return false;
+            }
 
-            if (!Version.TryParse(minimumAppVersion, out var minimumVersion))
+            if (!TryParseAppVersion(minimumAppVersion, out var minimumVersion))
             {
                 PublicApi.Instance.LogError(ClassName,
                     $"Failed to parse the minimum app version {minimumAppVersion} for plugin {pluginName}.");
                 return false;  // If the minimum app version specified in plugin.json is invalid, we assume it is not satisfied
             }
 
-            if (appVersion >= minimumVersion)
+            return appVersion >= minimumVersion;
+        }
+
+        internal static bool TryParseAppVersion(string rawVersion, out Version version)
+        {
+            version = null;
+            if (string.IsNullOrWhiteSpace(rawVersion))
+                return false;
+
+            var trimmed = rawVersion.Trim();
+            if (Version.TryParse(trimmed, out version))
                 return true;
+
+            var suffixIndex = trimmed.IndexOfAny(['-', '+']);
+            if (suffixIndex > 0)
+            {
+                var core = trimmed[..suffixIndex];
+                if (Version.TryParse(core, out version))
+                    return true;
+            }
 
             return false;
         }

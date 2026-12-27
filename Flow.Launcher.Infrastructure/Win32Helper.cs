@@ -393,6 +393,71 @@ namespace Flow.Launcher.Infrastructure
             return hwnd;
         }
 
+        internal static unsafe bool HasVisibleThreadModalWindow(nint mainHwnd, IReadOnlySet<nint> knownWpfHandles = null)
+        {
+            if (mainHwnd == nint.Zero)
+                return false;
+
+            var mainWindow = new HWND(mainHwnd);
+            if (!PInvoke.IsWindow(mainWindow))
+                return false;
+
+            var threadId = PInvoke.GetWindowThreadProcessId(mainWindow, null);
+            if (threadId == 0)
+                return false;
+
+            var mainEnabled = PInvoke.IsWindowEnabled(mainWindow);
+            var found = false;
+
+            PInvoke.EnumThreadWindows(threadId, (hwnd, _) =>
+            {
+                if (hwnd == mainWindow)
+                    return true;
+
+                if (knownWpfHandles != null && knownWpfHandles.Contains((nint)hwnd.Value))
+                    return true;
+
+                if (!PInvoke.IsWindowVisible(hwnd))
+                    return true;
+
+                Span<char> buffer = stackalloc char[256];
+                int length;
+                fixed (char* pBuffer = buffer)
+                {
+                    length = PInvoke.GetClassName(hwnd, pBuffer, buffer.Length);
+                }
+
+                var windowClass = length > 0 ? buffer[..length].ToString() : string.Empty;
+                var hasOwner = PInvoke.GetWindow(hwnd, GET_WINDOW_CMD.GW_OWNER) != HWND.Null;
+
+                if (IsModalNativeWindowCandidate(isKnownWpfWindow: false, isVisible: true, windowClass, hasOwner, mainEnabled))
+                {
+                    found = true;
+                    return false;
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            return found;
+        }
+
+        internal static bool IsModalNativeWindowCandidate(
+            bool isKnownWpfWindow,
+            bool isVisible,
+            string windowClass,
+            bool hasOwner,
+            bool isMainWindowEnabled)
+        {
+            if (isKnownWpfWindow || !isVisible)
+                return false;
+
+            if (string.Equals(windowClass, "#32770", StringComparison.Ordinal))
+                return true;
+
+            return !isMainWindowEnabled && hasOwner;
+        }
+
         #endregion
 
         #region STA Thread

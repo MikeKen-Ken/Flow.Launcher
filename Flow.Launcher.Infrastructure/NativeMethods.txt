@@ -98,3 +98,7 @@ PowerUnregisterSuspendResumeNotification
 DeviceNotifyCallbackRoutine
 
 MonitorFromWindow
+EnumThreadWindows
+IsWindowVisible
+IsWindowEnabled
+GetWindow

@@ -43,6 +43,11 @@ namespace Flow.Launcher
         // Window Event: Close Event
         public bool CanClose { get; set; } = false;
 
+        internal bool IsTrayContextMenuOpen => _contextMenu.IsOpen;
+
+        internal bool IsHideOnLostFocusSuspended => _hideOnLostFocusSuspension > 0;
+
+
         #endregion
 
         #region Private Fields
@@ -163,21 +168,20 @@ namespace Flow.Launcher
 
             if (Constant.Version != "1.0.0" && _settings.ReleaseNotesVersion != Constant.Version) // Skip release notes notification for developer builds (version 1.0.0)
             {
-                // Update release notes version and persist so the post-update toast shows only once.
-                _settings.ReleaseNotesVersion = Constant.Version;
-                _settings.Save();
-                // Show release note popup with button
-                App.API.ShowMsgWithButton(
-                    Localize.appUpdateTitle(Constant.Version),
-                    Localize.appUpdateButtonContent(),
-                    () =>
-                    {
-                        Application.Current.Dispatcher.Invoke(() =>
+                TryHandlePostUpdateNotification(_settings, Constant.Version, App.StartHidden, () =>
+                {
+                    App.API.ShowMsgWithButton(
+                        Localize.appUpdateTitle(Constant.Version),
+                        Localize.appUpdateButtonContent(),
+                        () =>
                         {
-                            var releaseNotesWindow = new ReleaseNotesWindow();
-                            releaseNotesWindow.Show();
+                            Application.Current.Dispatcher.Invoke(() =>
+                            {
+                                var releaseNotesWindow = new ReleaseNotesWindow();
+                                releaseNotesWindow.Show();
+                            });
                         });
-                    });
+                });
             }
 
             // Initialize place holder
@@ -452,6 +456,35 @@ namespace Flow.Launcher
         private void ProgressBar_Loaded(object sender, RoutedEventArgs e)
         {
             InitProgressbarAnimation();
+        }
+
+        internal static bool TryHandlePostUpdateNotification(
+            Settings settings,
+            string currentVersion,
+            bool startHidden,
+            Action showToast)
+        {
+            if (settings == null || currentVersion == "1.0.0" || settings.ReleaseNotesVersion == currentVersion)
+                return false;
+
+            // Update release notes version and persist so the post-update toast shows only once.
+            settings.ReleaseNotesVersion = currentVersion;
+            settings.Save();
+
+            if (startHidden)
+                return false;
+
+            showToast?.Invoke();
+            return true;
+        }
+
+        internal void PrepareForRestart()
+        {
+            CanClose = true;
+            if (_notifyIcon != null)
+            {
+                _notifyIcon.Visible = false;
+            }
         }
 
         private async void OnClosing(object sender, CancelEventArgs e)

@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -20,6 +22,12 @@ namespace Flow.Launcher.Core
     {
         public const string StartHiddenArgument = "--start-hidden";
 
+        private static readonly Regex FourPartVersionRegex = new(
+            @"^(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)\.(?<rev>\d+)$",
+            RegexOptions.Compiled);
+
+        private static readonly TimeSpan DefaultRestartWaitTimeout = TimeSpan.FromSeconds(10);
+
         public string GitHubRepository { get; init; }
 
         private static readonly string ClassName = nameof(Updater);
@@ -34,11 +42,30 @@ namespace Flow.Launcher.Core
         private readonly Action<string, string, Func<string, MessageBoxResult>> _copyPortableData;
         private readonly Func<string, string, Func<string, MessageBoxResult>, bool> _verifyPortableData;
         private readonly Action<string, Func<string, MessageBoxResult>> _removeDirectory;
+        private readonly Func<string, bool> _directoryExists;
+        private readonly Action<string, string> _moveDirectory;
+        private readonly Func<Task> _shutdownForRestartAsync;
+        private readonly Func<string, string, Task> _restartAppWhenExitedAsync;
+        private readonly TimeSpan _restartWaitTimeout;
+        private readonly object _portableSyncLock = new();
 
         private SemanticVersioning.Version _appliedVersion;
+        private int _appliedFourthNumericPart;
+        private string _appliedRootAppDirectory;
+        private string _portableDataSyncedVersion;
         private int _activeChecks;
 
         public string PendingRestartVersion => Volatile.Read(ref _appliedVersion)?.ToString();
+
+        public bool IsPortableDataSyncedForPendingRestart
+        {
+            get
+            {
+                var pending = PendingRestartVersion;
+                return !string.IsNullOrEmpty(pending) &&
+                       string.Equals(Volatile.Read(ref _portableDataSyncedVersion), pending, StringComparison.Ordinal);
+            }
+        }
 
         public bool IsUpdateInProgress => Volatile.Read(ref _activeChecks) > 0;
 
@@ -48,10 +75,22 @@ namespace Flow.Launcher.Core
             : this(
                 publicAPI,
                 gitHubRepository,
+                shutdownForRestartAsync: null)
+        {
+        }
+
+        public Updater(
+            IPublicAPI publicAPI,
+            string gitHubRepository,
+            Func<Task> shutdownForRestartAsync)
+            : this(
+                publicAPI,
+                gitHubRepository,
                 sessionFactory: null,
                 restartApp: null,
                 currentVersionProvider: null,
-                canSquirrelRestart: null)
+                canSquirrelRestart: null,
+                shutdownForRestartAsync: shutdownForRestartAsync)
         {
         }
 
@@ -66,7 +105,12 @@ namespace Flow.Launcher.Core
             Func<string> portableDataPath = null,
             Action<string, string, Func<string, MessageBoxResult>> copyPortableData = null,
             Func<string, string, Func<string, MessageBoxResult>, bool> verifyPortableData = null,
-            Action<string, Func<string, MessageBoxResult>> removeDirectory = null)
+            Action<string, Func<string, MessageBoxResult>> removeDirectory = null,
+            Func<string, bool> directoryExists = null,
+            Action<string, string> moveDirectory = null,
+            Func<Task> shutdownForRestartAsync = null,
+            Func<string, string, Task> restartAppWhenExitedAsync = null,
+            TimeSpan? restartWaitTimeout = null)
         {
             _api = publicAPI;
             GitHubRepository = gitHubRepository;
@@ -79,6 +123,11 @@ namespace Flow.Launcher.Core
             _copyPortableData = copyPortableData ?? FilesFolders.CopyAll;
             _verifyPortableData = verifyPortableData ?? FilesFolders.VerifyBothFolderFilesEqual;
             _removeDirectory = removeDirectory ?? DefaultRemoveDirectory;
+            _directoryExists = directoryExists ?? Directory.Exists;
+            _moveDirectory = moveDirectory ?? Directory.Move;
+            _shutdownForRestartAsync = shutdownForRestartAsync;
+            _restartAppWhenExitedAsync = restartAppWhenExitedAsync ?? DefaultRestartAppWhenExitedAsync;
+            _restartWaitTimeout = restartWaitTimeout ?? DefaultRestartWaitTimeout;
         }
 
         private SemaphoreSlim UpdateLock { get; } = new SemaphoreSlim(1);
@@ -187,11 +236,193 @@ namespace Flow.Launcher.Core
             }
 
             _api.SaveAppAllSettings();
+            if (!SyncPortableDataForPendingRestart(silentMode: true))
+            {
+                _api.LogError(ClassName, $"Aborting silent restart for update {pendingVersion}: portable user data sync failed.");
+                return false;
+            }
+
             _restartApp(true);
             return true;
         }
 
+        public bool SyncPortableDataForPendingRestart(bool silentMode = true)
+        {
+            lock (_portableSyncLock)
+            {
+                var pendingVersion = PendingRestartVersion;
+                if (string.IsNullOrEmpty(pendingVersion) || !_portableDataInUse())
+                    return true;
+
+                if (string.Equals(Volatile.Read(ref _portableDataSyncedVersion), pendingVersion, StringComparison.Ordinal))
+                    return true;
+
+                var rootAppDirectory = Volatile.Read(ref _appliedRootAppDirectory);
+                if (string.IsNullOrWhiteSpace(rootAppDirectory))
+                {
+                    _api?.LogError(ClassName, $"Cannot sync portable user data for update {pendingVersion}: applied root app directory is missing.");
+                    if (!silentMode)
+                    {
+                        _api?.ShowMsgBox(Localize.update_flowlauncher_fail_moving_portable_user_profile_data(
+                            _portableDataPath(), string.Empty));
+                    }
+                    return false;
+                }
+
+                var sourcePath = _portableDataPath();
+                var targetDestination = Path.Combine(rootAppDirectory, $"app-{pendingVersion}", DataLocation.PortableFolderName);
+                var stagingPath = $"{targetDestination}.staging-{Guid.NewGuid():N}";
+                var backupPath = $"{targetDestination}.backup-{Guid.NewGuid():N}";
+
+                var copyErrors = new List<string>();
+                Func<string, MessageBoxResult> errorHandler = silentMode
+                    ? msg =>
+                    {
+                        copyErrors.Add(msg);
+                        _api?.LogError(ClassName, $"Portable data copy error: {msg}");
+                        return MessageBoxResult.OK;
+                    }
+                    : msg =>
+                    {
+                        copyErrors.Add(msg);
+                        _api?.LogError(ClassName, $"Portable data copy error: {msg}");
+                        return _api?.ShowMsgBox(msg) ?? MessageBoxResult.OK;
+                    };
+
+                Func<string, MessageBoxResult> cleanupErrorHandler = msg =>
+                {
+                    _api?.LogError(ClassName, $"Portable data cleanup error: {msg}");
+                    return MessageBoxResult.OK;
+                };
+
+                bool verified;
+                try
+                {
+                    _copyPortableData(sourcePath, stagingPath, errorHandler);
+                    verified = _verifyPortableData(sourcePath, stagingPath, errorHandler);
+                }
+                catch (Exception ex)
+                {
+                    _api?.LogException(ClassName, $"Failed to stage portable user data from '{sourcePath}' to '{stagingPath}'", ex);
+                    TryRemoveDirectory(stagingPath, cleanupErrorHandler);
+                    if (!silentMode)
+                    {
+                        _api?.ShowMsgBox(Localize.update_flowlauncher_fail_moving_portable_user_profile_data(
+                            sourcePath, targetDestination));
+                    }
+                    return false;
+                }
+
+                if (copyErrors.Count > 0 || !verified)
+                {
+                    TryRemoveDirectory(stagingPath, cleanupErrorHandler);
+                    if (!silentMode)
+                    {
+                        _api?.ShowMsgBox(Localize.update_flowlauncher_fail_moving_portable_user_profile_data(
+                            sourcePath, targetDestination));
+                    }
+                    return false;
+                }
+
+                var hadExistingTarget = _directoryExists(targetDestination);
+                var movedTargetToBackup = false;
+                try
+                {
+                    if (hadExistingTarget)
+                    {
+                        _moveDirectory(targetDestination, backupPath);
+                        movedTargetToBackup = true;
+                    }
+
+                    _moveDirectory(stagingPath, targetDestination);
+                }
+                catch (Exception ex)
+                {
+                    _api?.LogException(ClassName, $"Failed to swap portable user data into '{targetDestination}'", ex);
+
+                    if (movedTargetToBackup && !_directoryExists(targetDestination) && _directoryExists(backupPath))
+                    {
+                        try
+                        {
+                            _moveDirectory(backupPath, targetDestination);
+                        }
+                        catch (Exception rollbackEx)
+                        {
+                            _api?.LogException(ClassName, $"Failed to roll back portable user data from '{backupPath}' to '{targetDestination}'", rollbackEx);
+                        }
+                    }
+
+                    TryRemoveDirectory(stagingPath, cleanupErrorHandler);
+                    if (!silentMode)
+                    {
+                        _api?.ShowMsgBox(Localize.update_flowlauncher_fail_moving_portable_user_profile_data(
+                            sourcePath, targetDestination));
+                    }
+                    return false;
+                }
+
+                if (movedTargetToBackup)
+                {
+                    TryRemoveDirectory(backupPath, cleanupErrorHandler);
+                }
+
+                Volatile.Write(ref _portableDataSyncedVersion, pendingVersion);
+                return true;
+            }
+        }
+
         public bool CanSquirrelRestart() => _canSquirrelRestart();
+
+        internal static bool TryNormalizeVersion(string raw, out SemanticVersioning.Version semver, out int fourthNumericPart)
+        {
+            semver = null;
+            fourthNumericPart = 0;
+
+            if (string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            var trimmed = raw.Trim();
+            if (SemanticVersioning.Version.TryParse(trimmed, out semver))
+                return true;
+
+            var match = FourPartVersionRegex.Match(trimmed);
+            if (!match.Success)
+                return false;
+
+            if (!int.TryParse(match.Groups["major"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var major) ||
+                !int.TryParse(match.Groups["minor"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var minor) ||
+                !int.TryParse(match.Groups["patch"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var patch) ||
+                !int.TryParse(match.Groups["rev"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out fourthNumericPart))
+            {
+                semver = null;
+                fourthNumericPart = 0;
+                return false;
+            }
+
+            if (!SemanticVersioning.Version.TryParse($"{major}.{minor}.{patch}", out semver))
+            {
+                fourthNumericPart = 0;
+                return false;
+            }
+
+            return true;
+        }
+
+        internal static int CompareVersions(
+            SemanticVersioning.Version leftSemver,
+            int leftFourthPart,
+            SemanticVersioning.Version rightSemver,
+            int rightFourthPart)
+        {
+            var comparison = leftSemver.CompareTo(rightSemver);
+            if (comparison != 0)
+                return comparison;
+
+            if (string.IsNullOrEmpty(leftSemver.PreRelease) && string.IsNullOrEmpty(rightSemver.PreRelease))
+                return leftFourthPart.CompareTo(rightFourthPart);
+
+            return 0;
+        }
 
         private async Task<UpdateAttemptResult> ExecuteUpdateAsync(
             Action<double> reportProgress,
@@ -214,16 +445,21 @@ namespace Flow.Launcher.Core
                 return UpdateAttemptResult.NotAvailable();
             }
 
-            var newReleaseVersion = SemanticVersioning.Version.Parse(candidate.Version);
-            var currentVersion = SemanticVersioning.Version.Parse(_currentVersionProvider());
+            if (!TryNormalizeVersion(candidate.Version, out var newReleaseVersion, out var newFourthPart))
+                throw new FormatException($"Invalid candidate release version: '{candidate.Version}'.");
+
+            var rawCurrentVersion = _currentVersionProvider();
+            if (!TryNormalizeVersion(rawCurrentVersion, out var currentVersion, out var currentFourthPart))
+                throw new FormatException($"Invalid current application version: '{rawCurrentVersion}'.");
 
             _api.LogInfo(ClassName, $"Future Release <{candidate.FormattedDetails ?? candidate.Version}>");
 
-            if (newReleaseVersion <= currentVersion)
+            if (CompareVersions(newReleaseVersion, newFourthPart, currentVersion, currentFourthPart) <= 0)
                 return UpdateAttemptResult.AlreadyLatest();
 
             var alreadyApplied = Volatile.Read(ref _appliedVersion);
-            if (alreadyApplied != null && newReleaseVersion <= alreadyApplied)
+            var alreadyAppliedFourthPart = Volatile.Read(ref _appliedFourthNumericPart);
+            if (alreadyApplied != null && CompareVersions(newReleaseVersion, newFourthPart, alreadyApplied, alreadyAppliedFourthPart) <= 0)
             {
                 var appliedVersionText = alreadyApplied.ToString();
                 _api.LogInfo(ClassName, $"Update {appliedVersionText} is already downloaded and applied; skipping duplicate download.");
@@ -243,66 +479,14 @@ namespace Flow.Launcher.Core
 
             await updateSession.ApplyReleasesAsync(candidate).ConfigureAwait(false);
 
-            if (_portableDataInUse())
-            {
-                _api.SaveAppAllSettings();
-
-                var sourcePath = _portableDataPath();
-                var targetDestination = updateSession.RootAppDirectory +
-                                        $"\\app-{newReleaseVersion}\\{DataLocation.PortableFolderName}";
-                var copyErrors = silentUpdate ? new List<string>() : null;
-                Func<string, MessageBoxResult> errorHandler = silentUpdate
-                    ? msg =>
-                    {
-                        copyErrors.Add(msg);
-                        _api.LogError(ClassName, $"Portable data copy error: {msg}");
-                        return MessageBoxResult.OK;
-                    }
-                    : s => _api.ShowMsgBox(s);
-
-                if (silentUpdate)
-                {
-                    TryRemoveDirectory(targetDestination, errorHandler);
-                }
-
-                bool verified;
-                try
-                {
-                    _copyPortableData(sourcePath, targetDestination, errorHandler);
-                    verified = _verifyPortableData(sourcePath, targetDestination, errorHandler);
-                }
-                catch when (silentUpdate)
-                {
-                    TryRemoveDirectory(targetDestination, msg =>
-                    {
-                        _api.LogError(ClassName, $"Portable data cleanup error: {msg}");
-                        return MessageBoxResult.OK;
-                    });
-                    throw;
-                }
-
-                if (silentUpdate && ((copyErrors != null && copyErrors.Count > 0) || !verified))
-                {
-                    TryRemoveDirectory(targetDestination, msg =>
-                    {
-                        _api.LogError(ClassName, $"Portable data cleanup error: {msg}");
-                        return MessageBoxResult.OK;
-                    });
-                    throw new IOException(
-                        $"Failed to copy or verify portable user data from '{sourcePath}' to '{targetDestination}'.");
-                }
-
-                if (!silentUpdate && !verified)
-                {
-                    _api.ShowMsgBox(Localize.update_flowlauncher_fail_moving_portable_user_profile_data(
-                        sourcePath, targetDestination));
-                }
-            }
-            else
+            if (!_portableDataInUse())
             {
                 await updateSession.CreateUninstallerRegistryEntryAsync().ConfigureAwait(false);
             }
 
+            Volatile.Write(ref _appliedRootAppDirectory, updateSession.RootAppDirectory);
+            Volatile.Write(ref _portableDataSyncedVersion, null);
+            Volatile.Write(ref _appliedFourthNumericPart, newFourthPart);
             Volatile.Write(ref _appliedVersion, newReleaseVersion);
 
             var versionText = newReleaseVersion.ToString();
@@ -366,7 +550,10 @@ namespace Flow.Launcher.Core
                         if (_canSquirrelRestart())
                         {
                             _api.SaveAppAllSettings();
-                            _restartApp(false);
+                            if (SyncPortableDataForPendingRestart(silentMode: false))
+                            {
+                                _restartApp(false);
+                            }
                         }
                         else
                         {
@@ -456,15 +643,58 @@ namespace Flow.Launcher.Core
             }
         }
 
-        private static void DefaultRestartApp(bool startHidden)
+        private static Task DefaultRestartAppWhenExitedAsync(string exeToStart, string arguments) =>
+            UpdateManager.RestartAppWhenExited(exeToStart, arguments);
+
+        private void DefaultRestartApp(bool startHidden)
         {
-            if (startHidden)
+            _ = RestartAppGracefullyAsync(startHidden);
+        }
+
+        internal async Task RestartAppGracefullyAsync(bool startHidden)
+        {
+            try
             {
-                UpdateManager.RestartApp(Constant.ApplicationFileName, StartHiddenArgument);
+                await Task.Run(async () =>
+                {
+                    var args = startHidden ? StartHiddenArgument : null;
+                    await _restartAppWhenExitedAsync(Constant.ApplicationFileName, args)
+                        .WaitAsync(_restartWaitTimeout)
+                        .ConfigureAwait(false);
+                }).ConfigureAwait(false);
             }
-            else
+            catch (Exception ex)
             {
-                UpdateManager.RestartApp(Constant.ApplicationFileName);
+                _api?.LogException(ClassName, "Failed to schedule Squirrel RestartAppWhenExited", ex);
+                return;
+            }
+
+            try
+            {
+                var dispatcher = Application.Current?.Dispatcher;
+                if (_shutdownForRestartAsync != null)
+                {
+                    if (dispatcher != null && !dispatcher.CheckAccess() && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                    {
+                        await dispatcher.InvokeAsync(_shutdownForRestartAsync).Task.Unwrap().ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        await _shutdownForRestartAsync().ConfigureAwait(false);
+                    }
+                }
+                else if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    await dispatcher.InvokeAsync(() => Application.Current?.Shutdown());
+                }
+                else
+                {
+                    Application.Current?.Shutdown();
+                }
+            }
+            catch (Exception ex)
+            {
+                _api?.LogException(ClassName, "Failed to execute graceful shutdown for restart", ex);
             }
         }
 

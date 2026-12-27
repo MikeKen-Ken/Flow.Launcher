@@ -8,6 +8,10 @@ public sealed class ImportExportService
 {
     private static readonly string ClassName = nameof(ImportExportService);
 
+    private static int _activeOperations;
+
+    public static bool HasActiveOperations => Volatile.Read(ref _activeOperations) > 0;
+
     private readonly ImportExportPaths _paths;
 
     public ImportExportService() : this(ImportExportPaths.FromDataLocation())
@@ -134,6 +138,7 @@ public sealed class ImportExportService
 
     private ImportExportResult Run(Func<ImportExportResult> operation)
     {
+        Interlocked.Increment(ref _activeOperations);
         try
         {
             return operation();
@@ -146,6 +151,10 @@ public sealed class ImportExportService
         {
             Log.Info(ClassName, $"Import/export failed: {e.Message}");
             return ImportExportResult.Failed(e.Message);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _activeOperations);
         }
     }
 
