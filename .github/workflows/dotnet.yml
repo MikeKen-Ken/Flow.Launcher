@@ -15,7 +15,7 @@ on:
       - dev
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -120,8 +120,20 @@ jobs:
           path: |
             Output\Packages\RELEASES
           compression-level: 0
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Release Artifacts
+        uses: actions/download-artifact@v7
+        with:
+          path: Output\Packages
+          merge-multiple: true
       - name: Publish GitHub Release
-        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
           name: Flow Launcher ${{ github.ref_name }}
