@@ -144,13 +144,13 @@
                         Margin="5 0 0 0"
                         Padding="5 0"
                         VerticalAlignment="Center"
-                        Background="#28000000"
+                        Background="{Binding Data.BadgeFill, Source={StaticResource FilterBrushes}}"
                         CornerRadius="8"
                         Visibility="{Binding HasActiveCount, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock
                             FontSize="10"
                             FontWeight="Bold"
-                            Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                            Foreground="{Binding Data.BadgeText, Source={StaticResource FilterBrushes}}"
                             Text="{Binding ActiveCountText}" />
                     </Border>
                     <ui:FontIcon

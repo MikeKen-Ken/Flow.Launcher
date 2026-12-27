@@ -3446,7 +3446,7 @@
                     <Trigger Property="Tag" Value="CodeBlock">
                         <Setter Property="FontFamily" Value="Courier New" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#E0E7DFDA" />
+                        <Setter Property="Background" Value="#1E1E1E" />
                         <Setter Property="Padding" Value="20 10" />
                     </Trigger>
 
@@ -3466,7 +3466,7 @@
                     <Trigger Property="Tag" Value="CodeSpan">
                         <Setter Property="FontFamily" Value="Courier New" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#E0E7DFDA" />
+                        <Setter Property="Background" Value="#2B2B2B" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
@@ -3476,7 +3476,7 @@
                     <Trigger Property="Tag" Value="CodeSpan">
                         <Setter Property="FontFamily" Value="Courier New" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#E0E7DFDA" />
+                        <Setter Property="Background" Value="#2B2B2B" />
                     </Trigger>
                 </Style.Triggers>
             </Style>

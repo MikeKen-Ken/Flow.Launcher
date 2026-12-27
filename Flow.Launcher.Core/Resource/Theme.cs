@@ -37,6 +37,8 @@ namespace Flow.Launcher.Core.Resource
 
         private readonly IPublicAPI _api;
         private readonly Settings _settings;
+
+        public event EventHandler ThemeChanged;
         private readonly List<string> _themeDirectories = new();
         private ResourceDictionary _oldResource;
         private string _oldTheme;
@@ -839,6 +841,7 @@ namespace Flow.Launcher.Core.Resource
             }
 
             UpdateResourceDictionary(dict);
+            ThemeChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void AutoDropShadow(bool useDropShadowEffect, ResourceDictionary preloadedDict = null)

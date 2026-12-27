@@ -1,12 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using CommunityToolkit.Mvvm.DependencyInjection;
+using Flow.Launcher.Core.Resource;
+using Flow.Launcher.Infrastructure.UserSettings;
 using iNKORE.UI.WPF.Modern;
 using Microsoft.Win32;
 
@@ -52,6 +56,12 @@ public partial class QueryFilterBar : UserControl
 
     public static readonly DependencyProperty PanelStrokeProperty = DependencyProperty.Register(
         nameof(PanelStroke), typeof(Brush), typeof(QueryFilterBar));
+
+    public static readonly DependencyProperty BadgeFillProperty = DependencyProperty.Register(
+        nameof(BadgeFill), typeof(Brush), typeof(QueryFilterBar));
+
+    public static readonly DependencyProperty BadgeTextProperty = DependencyProperty.Register(
+        nameof(BadgeText), typeof(Brush), typeof(QueryFilterBar));
 
     public QueryFilterBar()
     {
@@ -122,20 +132,56 @@ public partial class QueryFilterBar : UserControl
         set => SetValue(PanelStrokeProperty, value);
     }
 
+    public Brush BadgeFill
+    {
+        get => (Brush)GetValue(BadgeFillProperty);
+        set => SetValue(BadgeFillProperty, value);
+    }
+
+    public Brush BadgeText
+    {
+        get => (Brush)GetValue(BadgeTextProperty);
+        set => SetValue(BadgeTextProperty, value);
+    }
+
     private QueryFilterChipBrushes _palette;
     private Button _filtersButton;
+    private Theme _subscribedTheme;
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ThemeManager.Current.ActualApplicationThemeChanged -= OnThemeChanged;
         ThemeManager.Current.ActualApplicationThemeChanged += OnThemeChanged;
+
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeChanged -= OnFlowThemeChanged;
+        }
+
+        _subscribedTheme = TryGetService<Theme>();
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeChanged += OnFlowThemeChanged;
+        }
+
         RefreshPalette();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         ThemeManager.Current.ActualApplicationThemeChanged -= OnThemeChanged;
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeChanged -= OnFlowThemeChanged;
+            _subscribedTheme = null;
+        }
+
         HookPickerOutsideClick(false);
+    }
+
+    private void OnFlowThemeChanged(object sender, EventArgs e)
+    {
+        OnThemeChanged(ThemeManager.Current, e);
     }
 
     private void OnThemeChanged(ThemeManager sender, object args)
@@ -146,7 +192,7 @@ public partial class QueryFilterBar : UserControl
         }
         catch (Exception e)
         {
-            App.API.LogError(nameof(QueryFilterBar), $"Failed to refresh filter chip palette: {e.Message}");
+            App.API?.LogError(nameof(QueryFilterBar), $"Failed to refresh filter chip palette: {e.Message}");
         }
     }
 
@@ -158,7 +204,7 @@ public partial class QueryFilterBar : UserControl
         }
     }
 
-    private void RefreshPalette()
+    internal void RefreshPalette()
     {
         var text = BrushColor(ChipForeground, Color.FromRgb(245, 245, 245));
         var surface = FindSurfaceColor();
@@ -176,17 +222,27 @@ public partial class QueryFilterBar : UserControl
         ChipSelectedText = _palette.SelectedText;
         PanelFill = _palette.PanelFill;
         PanelStroke = _palette.PanelStroke;
+        BadgeFill = _palette.BadgeFill;
+        BadgeText = _palette.BadgeText;
         SizePickerControl?.ApplyPalette(_palette);
         ExtensionPickerControl?.ApplyPalette(_palette);
         ContentPickerControl?.ApplyPalette(_palette);
     }
 
-    private Color FindSurfaceColor()
+    internal Color FindSurfaceColor()
     {
         DependencyObject current = this;
         while (current is not null)
         {
-            if (current is Border { Background: SolidColorBrush { Color.A: > 24 } solid })
+            var background = current switch
+            {
+                Border border => border.Background,
+                Panel panel => panel.Background,
+                Control control => control.Background,
+                _ => null
+            };
+
+            if (background is SolidColorBrush { Color.A: > 24 } solid)
             {
                 return solid.Color;
             }
@@ -194,12 +250,102 @@ public partial class QueryFilterBar : UserControl
             current = VisualTreeHelper.GetParent(current);
         }
 
-        if (TryFindResource("Color01B") is SolidColorBrush chrome)
+        if (TryResolveStyleBackground("PreviewWindowBorderStyle") is { A: > 24 } previewSurface)
+        {
+            return previewSurface;
+        }
+
+        var lightBg = TryFindResource("LightBG") as Color?;
+        var darkBg = TryFindResource("DarkBG") as Color?;
+        if (lightBg.HasValue || darkBg.HasValue)
+        {
+            var systemBg = TryFindResource("SystemBG") as string;
+            var useDark = ResolveUseDarkMode(systemBg);
+            var bg = useDark ? (darkBg ?? lightBg.Value) : (lightBg ?? darkBg.Value);
+            if (bg.A > 24)
+            {
+                return bg;
+            }
+        }
+
+        if (TryFindResource("Color01B") is SolidColorBrush chrome && chrome.Color.A > 24)
         {
             return chrome.Color;
         }
 
         return QueryFilterChipPalette.FallbackSurface;
+    }
+
+    private Color? TryResolveStyleBackground(string resourceKey)
+    {
+        if (TryFindResource(resourceKey) is not Style style)
+        {
+            return null;
+        }
+
+        for (var s = style; s is not null; s = s.BasedOn)
+        {
+            for (var i = s.Setters.Count - 1; i >= 0; i--)
+            {
+                if (s.Setters[i] is Setter setter && setter.Property == Border.BackgroundProperty)
+                {
+                    if (setter.Value is SolidColorBrush { Color.A: > 24 } solid)
+                    {
+                        return solid.Color;
+                    }
+
+                    if (setter.Value is Color color && color.A > 24)
+                    {
+                        return color;
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private bool ResolveUseDarkMode(string systemBg)
+    {
+        if (string.Equals(systemBg, "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(systemBg, "Light", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var colorScheme = TryGetService<Settings>()?.ColorScheme;
+        if (string.Equals(colorScheme, "Dark", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (string.Equals(colorScheme, "Light", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (TryFindResource("Color01B") is SolidColorBrush chrome)
+        {
+            return QueryFilterChipPalette.IsDarkSurface(chrome.Color);
+        }
+
+        return ThemeManager.Current.ActualApplicationTheme == ApplicationTheme.Dark;
+    }
+
+    private static T TryGetService<T>() where T : class
+    {
+        try
+        {
+            return Ioc.Default.GetService<T>();
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
     }
 
     private static Color BrushColor(Brush brush, Color fallback) =>

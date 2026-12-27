@@ -7,17 +7,17 @@
     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <SolidColorBrush x:Key="SystemThemeBorder" Color="#3f3f3f" />
-    <SolidColorBrush x:Key="QuerySuggestionBoxForeground" Color="#33FFFFFF" />
+    <SolidColorBrush x:Key="QuerySuggestionBoxForeground" Color="#A8FFFFFF" />
     <SolidColorBrush x:Key="QuerySelectionBrush" Color="#4a5459" />
-    <SolidColorBrush x:Key="SubTitleForeground" Color="#33FFFFFF" />
-    <SolidColorBrush x:Key="SubTitleSelectedForeground" Color="#33FFFFFF" />
-    <SolidColorBrush x:Key="SearchIconForeground" Color="#33FFFFFF" />
+    <SolidColorBrush x:Key="SubTitleForeground" Color="#A8FFFFFF" />
+    <SolidColorBrush x:Key="SubTitleSelectedForeground" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="SearchIconForeground" Color="#A8FFFFFF" />
     <SolidColorBrush x:Key="SeparatorForeground" Color="#24FFFFFF" />
     <SolidColorBrush x:Key="ThumbColor" Color="#28F7F3FF" />
     <SolidColorBrush x:Key="InlineHighlight" Color="#0078d7" />
-    <SolidColorBrush x:Key="HotkeyForeground" Color="#33FFFFFF" />
-    <SolidColorBrush x:Key="HotkeySelectedForeground" Color="#33FFFFFF" />
-    <SolidColorBrush x:Key="ClockDateForeground" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="HotkeyForeground" Color="#A8FFFFFF" />
+    <SolidColorBrush x:Key="HotkeySelectedForeground" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="ClockDateForeground" Color="#A8FFFFFF" />
     <SolidColorBrush x:Key="HistoryDestructiveBackground" Color="#433519" />
     <SolidColorBrush x:Key="HistoryDestructiveForeground" Color="#FFD166" />
     <SolidColorBrush x:Key="HistoryExecuteBackground" Color="#123B5D" />
@@ -60,7 +60,7 @@
     <SolidColorBrush x:Key="CustomNumberBoxBG" Color="#292929" />
     <SolidColorBrush x:Key="PluginInfoColor" Color="#878787" />
 
-    <SolidColorBrush x:Key="NewHotkeyForeground" Color="#44FFFFFF" />
+    <SolidColorBrush x:Key="NewHotkeyForeground" Color="#A8FFFFFF" />
     <SolidColorBrush x:Key="BasicHotkeyBGColor" Color="#13FFFFFF" />
 
     <SolidColorBrush x:Key="ThemeHoverButton" Color="#3c3c3c" />
