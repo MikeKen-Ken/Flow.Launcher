@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using iNKORE.UI.WPF.Modern;
 using Microsoft.Win32;
 
@@ -292,6 +293,55 @@ public partial class QueryFilterBar : UserControl
         ContentPickerPopup.IsOpen = false;
         FiltersPopup.IsOpen = true;
         HookPickerOutsideClick(true);
+        FocusFiltersPanelAsync();
+    }
+
+    private void OnFilterBarKeyDown(object sender, KeyEventArgs e)
+    {
+        HandlePopupKeyDownGuard(e);
+    }
+
+    internal bool HandlePopupKeyDownGuard(KeyEventArgs e, ModifierKeys? overrideModifiers = null)
+    {
+        if (!AnyPopupOpen)
+        {
+            return false;
+        }
+
+        var effectiveKey = e.Key == Key.System ? e.SystemKey : e.Key;
+        var modifiers = overrideModifiers ?? e.KeyboardDevice?.Modifiers ?? Keyboard.Modifiers;
+        if (ShouldBlockPopupKeyDown(effectiveKey, modifiers))
+        {
+            e.Handled = true;
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool ShouldBlockPopupKeyDown(Key key, ModifierKeys modifiers)
+    {
+        var ctrl = (modifiers & ModifierKeys.Control) != 0;
+        var alt = (modifiers & ModifierKeys.Alt) != 0;
+        var shift = (modifiers & ModifierKeys.Shift) != 0;
+
+        return key switch
+        {
+            Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Delete or Key.Enter or Key.Tab => true,
+            Key.Back when ctrl => true,
+            Key.Home or Key.End when alt => true,
+            Key.H or Key.X when ctrl && shift => true,
+            >= Key.D0 and <= Key.D9 when alt || ctrl => true,
+            _ => false
+        };
+    }
+
+    private void OnFiltersPanelPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && HandleEscapeKey())
+        {
+            e.Handled = true;
+        }
     }
 
     private void OnFilterBarPreviewKeyDown(object sender, KeyEventArgs e)
@@ -382,6 +432,7 @@ public partial class QueryFilterBar : UserControl
         SizePickerPopup.PlacementTarget = button;
         SizePickerPopup.IsOpen = true;
         HookPickerOutsideClick(true);
+        FocusElementAsync(SizePickerControl);
     }
 
     private void OpenExtensionPicker(Button button, QueryFilterItemViewModel item)
@@ -397,6 +448,7 @@ public partial class QueryFilterBar : UserControl
         ExtensionPickerPopup.PlacementTarget = button;
         ExtensionPickerPopup.IsOpen = true;
         HookPickerOutsideClick(true);
+        FocusElementAsync(ExtensionPickerControl);
     }
 
     private void OpenContentPicker(Button button, QueryFilterItemViewModel item)
@@ -435,9 +487,8 @@ public partial class QueryFilterBar : UserControl
     // Esc binding hides the whole launcher and drops the query.
     private void OnWindowPreviewKeyDownForPicker(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && AnyPopupOpen)
+        if (e.Key == Key.Escape && HandleEscapeKey())
         {
-            CloseAllPopups();
             e.Handled = true;
         }
     }
@@ -452,12 +503,86 @@ public partial class QueryFilterBar : UserControl
         }
     }
 
-    private void CloseAllPopups()
+    private void CloseSubPickers()
     {
-        FiltersPopup.IsOpen = false;
         SizePickerPopup.IsOpen = false;
         ExtensionPickerPopup.IsOpen = false;
         ContentPickerPopup.IsOpen = false;
+    }
+
+    private void CloseAllPopups()
+    {
+        FiltersPopup.IsOpen = false;
+        CloseSubPickers();
+    }
+
+    internal bool HandleEscapeKey()
+    {
+        if (!AnyPopupOpen)
+        {
+            return false;
+        }
+
+        if (AnySubPickerOpen)
+        {
+            CloseSubPickers();
+            if (FiltersPopup.IsOpen)
+            {
+                HookPickerOutsideClick(true);
+                FocusFiltersPanelAsync();
+            }
+            else
+            {
+                RestoreQueryBoxFocus();
+            }
+
+            return true;
+        }
+
+        if (FiltersPopup.IsOpen)
+        {
+            FiltersPopup.IsOpen = false;
+            RestoreQueryBoxFocus();
+            return true;
+        }
+
+        return false;
+    }
+
+    private void FocusFiltersPanelAsync()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!FiltersPopup.IsOpen)
+            {
+                return;
+            }
+
+            var buttons = new List<Button>();
+            CollectFocusableButtons(FiltersPanel, buttons);
+            if (buttons.FirstOrDefault() is { } firstButton)
+            {
+                firstButton.Focus();
+                Keyboard.Focus(firstButton);
+            }
+            else
+            {
+                FiltersPanel.Focus();
+                Keyboard.Focus(FiltersPanel);
+            }
+        }, DispatcherPriority.Input);
+    }
+
+    private void FocusElementAsync(UIElement element)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (element.IsVisible)
+            {
+                element.Focus();
+                Keyboard.Focus(element);
+            }
+        }, DispatcherPriority.Input);
     }
 
     private void OnWindowPreviewMouseDownForPicker(object sender, MouseButtonEventArgs e)
@@ -490,17 +615,21 @@ public partial class QueryFilterBar : UserControl
         CloseAllPopups();
     }
 
+    internal bool IsPopupOpen => AnyPopupOpen;
+
+    internal bool AnySubPickerOpen =>
+        SizePickerPopup.IsOpen || ExtensionPickerPopup.IsOpen || ContentPickerPopup.IsOpen;
+
     private bool AnyPopupOpen =>
-        FiltersPopup.IsOpen || SizePickerPopup.IsOpen || ExtensionPickerPopup.IsOpen || ContentPickerPopup.IsOpen;
+        FiltersPopup.IsOpen || AnySubPickerOpen;
 
     private void OnPickerClosed()
     {
         if (!AnyPopupOpen)
         {
             HookPickerOutsideClick(false);
+            RestoreQueryBoxFocus();
         }
-
-        RestoreQueryBoxFocus();
     }
 
     private static bool IsInside(DependencyObject root, DependencyObject source)
@@ -601,10 +730,16 @@ public partial class QueryFilterBar : UserControl
 
     private void OnPickerCloseRequested(object sender, EventArgs e)
     {
-        SizePickerPopup.IsOpen = false;
-        ExtensionPickerPopup.IsOpen = false;
-        ContentPickerPopup.IsOpen = false;
-        RestoreQueryBoxFocus();
+        CloseSubPickers();
+        if (FiltersPopup.IsOpen)
+        {
+            HookPickerOutsideClick(true);
+            FocusFiltersPanelAsync();
+        }
+        else
+        {
+            RestoreQueryBoxFocus();
+        }
     }
 
     private void RestoreQueryBoxFocus()

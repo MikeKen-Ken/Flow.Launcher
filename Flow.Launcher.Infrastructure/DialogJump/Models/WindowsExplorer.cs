@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using Flow.Launcher.Plugin;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -33,6 +34,10 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                         if (explorer.HWND != hwnd) return true;
 
                         explorerWindow = new WindowsExplorerWindow(hwnd);
+                        if (Marshal.IsComObject(shellWindow))
+                        {
+                            Marshal.ReleaseComObject(shellWindow);
+                        }
                         return false;
                     }
                     catch
@@ -69,9 +74,25 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 var count = shellWindows.Count;
                 for (var i = 0; i < count; i++)
                 {
-                    if (!action(shellWindows.Item(i)))
+                    object item = null;
+                    var releaseItem = true;
+                    try
                     {
-                        return;
+                        item = shellWindows.Item(i);
+                        if (item is null) continue;
+
+                        releaseItem = action(item);
+                        if (!releaseItem)
+                        {
+                            return;
+                        }
+                    }
+                    finally
+                    {
+                        if (releaseItem && item is not null && Marshal.IsComObject(item))
+                        {
+                            Marshal.ReleaseComObject(item);
+                        }
                     }
                 }
             }
@@ -111,8 +132,18 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             var window = GetExplorerByTabHandle(activeTabHandle);
             if (window == null) return null;
 
-            var path = GetLocation(window);
-            return path;
+            try
+            {
+                var path = GetLocation(window);
+                return path;
+            }
+            finally
+            {
+                if (Marshal.IsComObject(window))
+                {
+                    Marshal.ReleaseComObject(window);
+                }
+            }
         }
 
         public void Dispose()
@@ -165,7 +196,10 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                         }
                         finally
                         {
-                            Marshal.ReleaseComObject(shellBrowser);
+                            if (Marshal.IsComObject(shellBrowser))
+                            {
+                                Marshal.ReleaseComObject(shellBrowser);
+                            }
                         }
 
                         return true;
@@ -188,27 +222,56 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             if (!string.IsNullOrWhiteSpace(path)) return NormalizeLocation(path);
 
             // Recycle Bin, This PC, etc
-            if (window.Document is not IShellFolderViewDual folderView) return null;
+            var document = window.Document;
+            if (document is not IShellFolderViewDual folderView)
+            {
+                if (document != null && Marshal.IsComObject(document))
+                {
+                    Marshal.ReleaseComObject(document);
+                }
+                return null;
+            }
+
+            object folder = null;
+            object folderItem = null;
 
             // Attempt to get the path from the folder view
             try
             {
                 // CSWin32 Folder does not have Self, so we need to use dynamic type here
                 // Use dynamic to bypass static typing
-                dynamic folder = folderView.Folder;
+                dynamic dynFolderView = folderView;
+                folder = dynFolderView.Folder;
 
                 // Access the Self property via dynamic binding
-                dynamic folderItem = folder.Self;
+                dynamic dynFolder = folder;
+                folderItem = dynFolder.Self;
 
                 // Get path from the folder item
-                path = folderItem.Path;
+                dynamic dynFolderItem = folderItem;
+                path = dynFolderItem.Path;
             }
             catch
             {
                 return null;
             }
+            finally
+            {
+                if (folderItem != null && Marshal.IsComObject(folderItem))
+                {
+                    Marshal.ReleaseComObject(folderItem);
+                }
+                if (folder != null && Marshal.IsComObject(folder))
+                {
+                    Marshal.ReleaseComObject(folder);
+                }
+                if (Marshal.IsComObject(folderView))
+                {
+                    Marshal.ReleaseComObject(folderView);
+                }
+            }
 
-            return NormalizeLocation(path);
+            return path == null ? null : NormalizeLocation(path);
         }
 
         private static string NormalizeLocation(string location)
@@ -237,7 +300,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
         private readonly BlockingCollection<Action> _queue = new();
         private readonly int _staThreadId;
 
-        private DedicatedStaWorker()
+        internal DedicatedStaWorker()
         {
             using var ready = new ManualResetEventSlim();
             var threadId = 0;
@@ -247,7 +310,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 ready.Set();
                 foreach (var work in _queue.GetConsumingEnumerable())
                 {
-                    work();
+                    try
+                    {
+                        work();
+                    }
+                    catch
+                    {
+                        // Isolate unexpected work wrapper failures so the STA thread never terminates.
+                    }
                 }
             })
             {
@@ -260,6 +330,8 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             _staThreadId = threadId;
         }
 
+        internal int StaThreadId => _staThreadId;
+
         internal T Invoke<T>(Func<T> action, TimeSpan? timeout = null)
         {
             ArgumentNullException.ThrowIfNull(action);
@@ -269,39 +341,40 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 return action();
             }
 
-            T result = default;
-            ExceptionDispatchInfo error = null;
-            using var done = new ManualResetEventSlim();
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
             _queue.Add(() =>
             {
                 try
                 {
-                    result = action();
+                    tcs.TrySetResult(action());
                 }
                 catch (System.Exception ex)
                 {
-                    error = ExceptionDispatchInfo.Capture(ex);
-                }
-                finally
-                {
-                    done.Set();
+                    tcs.TrySetException(ex);
                 }
             });
 
-            if (timeout is { } limit)
+            try
             {
-                if (!done.Wait(limit))
+                if (timeout is { } limit)
                 {
-                    throw new TimeoutException($"STA worker did not complete within {limit.TotalMilliseconds:0}ms.");
+                    if (!tcs.Task.Wait(limit))
+                    {
+                        throw new TimeoutException($"STA worker did not complete within {limit.TotalMilliseconds:0}ms.");
+                    }
                 }
-            }
-            else
-            {
-                done.Wait();
-            }
+                else
+                {
+                    tcs.Task.Wait();
+                }
 
-            error?.Throw();
-            return result;
+                return tcs.Task.GetAwaiter().GetResult();
+            }
+            catch (AggregateException ex) when (ex.InnerExceptions.Count == 1)
+            {
+                ExceptionDispatchInfo.Capture(ex.InnerException!).Throw();
+                throw;
+            }
         }
     }
 

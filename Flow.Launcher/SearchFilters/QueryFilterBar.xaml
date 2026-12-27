@@ -10,6 +10,7 @@
     xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
     d:DataContext="{d:DesignInstance Type=filters:QueryFilterBarViewModel}"
     Focusable="False"
+    KeyDown="OnFilterBarKeyDown"
     PreviewKeyDown="OnFilterBarPreviewKeyDown"
     mc:Ignorable="d">
     <UserControl.Resources>
@@ -204,6 +205,8 @@
                 MaxWidth="520"
                 Margin="8 4 10 10"
                 Padding="14 12 6 4"
+                Focusable="True"
+                PreviewKeyDown="OnFiltersPanelPreviewKeyDown"
                 DataContext="{Binding DataContext, ElementName=FilterBar}"
                 Background="{Binding Data.PanelFill, Source={StaticResource FilterBrushes}}"
                 BorderBrush="{Binding Data.PanelStroke, Source={StaticResource FilterBrushes}}"

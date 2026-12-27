@@ -47,6 +47,7 @@ namespace Flow.Launcher
 
         internal bool IsHideOnLostFocusSuspended => _hideOnLostFocusSuspension > 0;
 
+        internal bool IsFilterPopupOpen => SearchFilterBar?.IsPopupOpen == true;
 
         #endregion
 
@@ -597,6 +598,12 @@ namespace Flow.Launcher
                 return;
             }
 
+            var specialKeyState = GlobalHotkey.CheckModifiers();
+            if (HandleFilterPopupKeyGuard(e, IsFilterPopupOpen, specialKeyState))
+            {
+                return;
+            }
+
             // When a code-block in the markdown preview is focused
             // Let it capture input of text navigation keys (arrows, page, home/end) instead
             // Non-navigation keys pass through normally.
@@ -607,7 +614,6 @@ namespace Flow.Launcher
             }
 
             var inQueryTextBox = IsInQueryTextBox(e.OriginalSource as DependencyObject);
-            var specialKeyState = GlobalHotkey.CheckModifiers();
             switch (e.Key)
             {
                 case Key.Down:
@@ -703,6 +709,54 @@ namespace Flow.Launcher
             }
 
             return false;
+        }
+
+        internal static bool ShouldBlockKeyForFilterPopup(
+            Key key,
+            ModifierKeys modifiers,
+            SpecialKeyState specialKeyState = null)
+        {
+            var ctrl = (modifiers & ModifierKeys.Control) != 0 || (specialKeyState?.CtrlPressed ?? false);
+            var alt = (modifiers & ModifierKeys.Alt) != 0 || (specialKeyState?.AltPressed ?? false);
+            var shift = (modifiers & ModifierKeys.Shift) != 0 || (specialKeyState?.ShiftPressed ?? false);
+
+            return key switch
+            {
+                Key.Up or Key.Down or Key.PageUp or Key.PageDown
+                    or Key.Enter or Key.Tab or Key.Delete
+                    or Key.Right or Key.Left => true,
+                Key.Back when ctrl => true,
+                Key.Home or Key.End when alt => true,
+                Key.H or Key.X when ctrl && shift => true,
+                >= Key.D0 and <= Key.D9 when alt || ctrl => true,
+                _ => false
+            };
+        }
+
+        internal static bool HandleFilterPopupKeyGuard(
+            KeyEventArgs e,
+            bool isFilterPopupOpen,
+            SpecialKeyState specialKeyState = null)
+        {
+            if (!isFilterPopupOpen)
+            {
+                return false;
+            }
+
+            var effectiveKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (effectiveKey == Key.Escape)
+            {
+                return false;
+            }
+
+            specialKeyState ??= GlobalHotkey.CheckModifiers();
+            var modifiers = e.KeyboardDevice?.Modifiers ?? Keyboard.Modifiers;
+            if (ShouldBlockKeyForFilterPopup(effectiveKey, modifiers, specialKeyState))
+            {
+                e.Handled = true;
+            }
+
+            return true;
         }
 
         private void OnKeyUp(object sender, KeyEventArgs e)

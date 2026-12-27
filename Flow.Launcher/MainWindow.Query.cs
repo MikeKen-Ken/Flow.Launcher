@@ -15,7 +15,7 @@ namespace Flow.Launcher
         {
             // Handled keeps WPF from also calling the clipboard on the UI thread.
             e.Handled = true;
-            var result = _viewModel.Results.SelectedItem?.Result;
+            var result = ResolveCopyResult(_viewModel);
             if (QueryTextBox.SelectionLength == 0 && result != null)
             {
                 string copyText = result.CopyText;
@@ -26,6 +26,9 @@ namespace Flow.Launcher
                 App.API.CopyToClipboard(QueryTextBox.SelectedText, showDefaultNotification: false);
             }
         }
+
+        internal static Flow.Launcher.Plugin.Result ResolveCopyResult(MainViewModel viewModel) =>
+            viewModel?.SelectedResults?.SelectedItem?.Result;
 
         private void QueryTextBox_OnCut(object sender, ExecutedRoutedEventArgs e)
         {

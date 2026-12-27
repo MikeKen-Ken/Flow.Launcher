@@ -603,9 +603,19 @@ namespace Flow.Launcher.ViewModel
             // Must check query results selected before executing the action
             var queryResultsSelected = QueryResultsSelected();
             var results = SelectedResults;
+            if (results == null)
+            {
+                return;
+            }
+
             if (index is not null)
             {
-                results.SelectedIndex = int.Parse(index);
+                if (!int.TryParse(index, out var targetIndex) || targetIndex < 0 || targetIndex >= results.Results.Count)
+                {
+                    return;
+                }
+
+                results.SelectedIndex = targetIndex;
             }
 
             var result = results.SelectedItem?.Result;
@@ -801,7 +811,7 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         public void CopyAlternative()
         {
-            var result = Results.SelectedItem?.Result?.CopyText;
+            var result = SelectedResults?.SelectedItem?.Result?.CopyText;
 
             if (result != null)
             {
@@ -966,7 +976,7 @@ namespace Flow.Launcher.ViewModel
 
         private ResultsViewModel _selectedResults;
 
-        private ResultsViewModel SelectedResults
+        internal ResultsViewModel SelectedResults
         {
             get => _selectedResults;
             set => SelectResults(value);

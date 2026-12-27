@@ -79,26 +79,79 @@ namespace Flow.Launcher
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "VSTHRD100:Avoid async void methods", Justification = "<Pending>")]
         private async void RefreshMarkdownViewer()
         {
-            var output = await GetReleaseNotesMarkdownAsync().ConfigureAwait(false);
-
-            Application.Current.Dispatcher.Invoke(() =>
+            try
             {
-                RefreshProgressRing.Visibility = Visibility.Collapsed;
-                if (string.IsNullOrEmpty(output))
+                await RefreshMarkdownViewerCoreAsync();
+            }
+            catch
+            {
+                // Guard against any unhandled exception escaping async void handler.
+            }
+        }
+
+        internal async Task RefreshMarkdownViewerCoreAsync(Func<Task<string>> fetchMarkdownAsync = null)
+        {
+            var output = string.Empty;
+            try
+            {
+                var fetcher = fetchMarkdownAsync ?? GetReleaseNotesMarkdownAsync;
+                output = await fetcher().ConfigureAwait(false) ?? string.Empty;
+            }
+            catch
+            {
+                output = string.Empty;
+            }
+
+            var dispatcher = Dispatcher ?? Application.Current?.Dispatcher;
+            if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            try
+            {
+                if (dispatcher.CheckAccess())
                 {
-                    RefreshButton.Visibility = Visibility.Visible;
-                    MarkdownViewer.Visibility = Visibility.Collapsed;
-                    App.API.ShowMsgError(
-                        Localize.checkNetworkConnectionTitle(),
-                        Localize.checkNetworkConnectionSubTitle());
+                    ApplyMarkdownViewerState(output);
                 }
                 else
                 {
-                    RefreshButton.Visibility = Visibility.Collapsed;
-                    MarkdownViewer.Markdown = output;
-                    MarkdownViewer.Visibility = Visibility.Visible;
+                    await dispatcher.InvokeAsync(() =>
+                    {
+                        if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                        {
+                            ApplyMarkdownViewerState(output);
+                        }
+                    });
                 }
-            });
+            }
+            catch (TaskCanceledException)
+            {
+                // Dispatcher shut down before UI update could complete.
+            }
+            catch
+            {
+                // Guard against UI update exceptions during teardown.
+            }
+        }
+
+        private void ApplyMarkdownViewerState(string output)
+        {
+            RefreshProgressRing.Visibility = Visibility.Collapsed;
+            if (string.IsNullOrEmpty(output))
+            {
+                RefreshButton.Visibility = Visibility.Visible;
+                MarkdownViewer.Visibility = Visibility.Collapsed;
+                App.API?.ShowMsgError(
+                    Localize.checkNetworkConnectionTitle(),
+                    Localize.checkNetworkConnectionSubTitle());
+            }
+            else
+            {
+                RefreshButton.Visibility = Visibility.Collapsed;
+                MarkdownViewer.Markdown = output;
+                MarkdownViewer.Visibility = Visibility.Visible;
+            }
         }
 
         private void Grid_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -138,16 +191,49 @@ namespace Flow.Launcher
         {
             var repositoryUri = new Uri(Properties.Settings.Default.GithubRepo);
             var releaseNotesApi = $"https://api.github.com/repos{repositoryUri.AbsolutePath}/releases";
-            var releaseNotesJSON = await Http.GetStringAsync(releaseNotesApi);
+            var releaseNotesJSON = await Http.GetStringAsync(releaseNotesApi).ConfigureAwait(false);
+            return ParseReleaseNotesMarkdown(releaseNotesJSON);
+        }
 
-            if (string.IsNullOrEmpty(releaseNotesJSON))
+        internal static string ParseReleaseNotesMarkdown(string releaseNotesJson)
+        {
+            if (string.IsNullOrWhiteSpace(releaseNotesJson))
             {
                 return string.Empty;
             }
-            var releases = JsonSerializer.Deserialize<List<GitHubReleaseInfo>>(releaseNotesJSON);
+
+            List<GitHubReleaseInfo> releases;
+            try
+            {
+                using var document = JsonDocument.Parse(releaseNotesJson);
+                if (document.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    return string.Empty;
+                }
+
+                releases = document.RootElement.Deserialize<List<GitHubReleaseInfo>>();
+            }
+            catch (JsonException)
+            {
+                return string.Empty;
+            }
+
+            if (releases == null || releases.Count == 0)
+            {
+                return string.Empty;
+            }
 
             // Get the latest releases
-            var latestReleases = releases.OrderByDescending(release => release.PublishedDate).Take(3).ToList();
+            var latestReleases = releases
+                .Where(release => release != null)
+                .OrderByDescending(release => release.PublishedDate)
+                .Take(3)
+                .ToList();
+
+            if (latestReleases.Count == 0)
+            {
+                return string.Empty;
+            }
 
             // Build the release notes in Markdown format
             var releaseNotesHtmlBuilder = new StringBuilder(string.Empty);
@@ -155,12 +241,16 @@ namespace Flow.Launcher
             for (int i = 0; i < latestReleases.Count; i++)
             {
                 var release = latestReleases[i];
-                releaseNotesHtmlBuilder.AppendLine("# " + release.Name);
+                var title = !string.IsNullOrEmpty(release.Name)
+                    ? release.Name
+                    : release.TagName ?? string.Empty;
+                releaseNotesHtmlBuilder.AppendLine("# " + title);
 
                 // Because MdXaml.Html package cannot correctly render images without units,
                 // We need to manually add unit for images
                 // E.g. Replace <img src="..." width="500"> with <img src="..." width="500px">
-                var notes = ImageUnitRegex().Replace(release.ReleaseNotes, m =>
+                var body = release.ReleaseNotes ?? string.Empty;
+                var notes = ImageUnitRegex().Replace(body, m =>
                 {
                     var prefix = m.Groups[1].Value;
                     var widthValue = m.Groups[2].Value;
@@ -178,14 +268,14 @@ namespace Flow.Launcher
                 // Add separator if it is not last release note
                 if (i < latestReleases.Count - 1)
                 {
-                    releaseNotesHtmlBuilder.Append("<br />"); 
-                    releaseNotesHtmlBuilder.Append("\n\n"); 
+                    releaseNotesHtmlBuilder.Append("<br />");
+                    releaseNotesHtmlBuilder.Append("\n\n");
 
                     releaseNotesHtmlBuilder.AppendLine("---");
 
-                    releaseNotesHtmlBuilder.Append("\n\n"); 
-                    releaseNotesHtmlBuilder.Append("<br />"); 
-                    releaseNotesHtmlBuilder.Append("\n\n"); 
+                    releaseNotesHtmlBuilder.Append("\n\n");
+                    releaseNotesHtmlBuilder.Append("<br />");
+                    releaseNotesHtmlBuilder.Append("\n\n");
                 }
             }
 
