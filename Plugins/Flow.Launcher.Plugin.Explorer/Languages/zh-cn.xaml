@@ -9,6 +9,8 @@
     <system:String x:Key="plugin_explorer_delete_index_search_excluded_path">您确定要删除此索引搜索排除路径吗？</system:String>
     <system:String x:Key="plugin_explorer_select_folder_link_warning">请选择一个文件夹链接</system:String>
     <system:String x:Key="plugin_explorer_delete_folder_link">您确定要删除 {0} 吗?</system:String>
+    <system:String x:Key="plugin_explorer_delete_to_recyclebin_confirm">您确定要将 {0} 移至回收站吗？</system:String>
+    <system:String x:Key="plugin_explorer_permanent_delete_confirm">您确定要永久删除 {0} 吗？此操作不可恢复。</system:String>
     <system:String x:Key="plugin_explorer_deletefileconfirm">您确定要永久删除此文件吗？</system:String>
     <system:String x:Key="plugin_explorer_deletefilefolderconfirm">您确定要永久删除此文件/文件夹吗？</system:String>
     <system:String x:Key="plugin_explorer_deletefilefoldersuccess">删除成功</system:String>
@@ -102,8 +104,11 @@
     <system:String x:Key="plugin_explorer_copyfile_subtitle">复制当前文件到剪贴板</system:String>
     <system:String x:Key="plugin_explorer_copyfolder_subtitle">复制当前文件夹到剪贴板</system:String>
     <system:String x:Key="plugin_explorer_deletefilefolder">删除</system:String>
-    <system:String x:Key="plugin_explorer_deletefile_subtitle">永久删除当前文件</system:String>
-    <system:String x:Key="plugin_explorer_deletefolder_subtitle">永久删除当前文件夹</system:String>
+    <system:String x:Key="plugin_explorer_deletefile_subtitle">将当前文件移至回收站</system:String>
+    <system:String x:Key="plugin_explorer_deletefolder_subtitle">将当前文件夹移至回收站</system:String>
+    <system:String x:Key="plugin_explorer_permanent_deletefilefolder">永久删除（不可恢复）</system:String>
+    <system:String x:Key="plugin_explorer_permanent_deletefile_subtitle">直接永久删除当前文件，不经过回收站（不可恢复）</system:String>
+    <system:String x:Key="plugin_explorer_permanent_deletefolder_subtitle">直接永久删除当前文件夹，不经过回收站（不可恢复）</system:String>
     <system:String x:Key="plugin_explorer_name">名称</system:String>
     <system:String x:Key="plugin_explorer_type">类型</system:String>
     <system:String x:Key="plugin_explorer_path">路径</system:String>

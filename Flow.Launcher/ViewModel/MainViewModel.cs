@@ -41,6 +41,7 @@ namespace Flow.Launcher.ViewModel
         #region Private Fields
 
         private static readonly string ClassName = nameof(MainViewModel);
+        private const string ShellPluginId = "D409510CD0D2481F853690A07E6DC426";
 
         private Query _lastQuery;
         private string _lastRouteKey;
@@ -2824,10 +2825,30 @@ namespace Flow.Launcher.ViewModel
             _topMostRecord.Save();
         }
 
-        internal static bool ShouldBlockDirectHistoryReplay(LastOpenedHistoryResult item) =>
-            item?.Provenance != null
-            && (item.Provenance.ReplayMode != HistoryReplayMode.Execute
-                || item.Provenance.ActionKind == HistoryActionKind.Destructive);
+        internal static bool ShouldBlockDirectHistoryReplay(LastOpenedHistoryResult item)
+        {
+            if (item?.Provenance != null
+                && (item.Provenance.ReplayMode != HistoryReplayMode.Execute
+                    || item.Provenance.ActionKind == HistoryActionKind.Destructive))
+            {
+                return true;
+            }
+
+            if (string.Equals(item?.PluginID, ShellPluginId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(item?.Provenance?.ActionId, "shell.copy", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            if (item?.Provenance?.FromContextMenu == true
+                && (item.Provenance.ActionId?.StartsWith("explorer.native-context-menu:", StringComparison.Ordinal) == true
+                    || item.Provenance.ActionId?.StartsWith(ContextMenuHistory.ActionIdPrefix, StringComparison.Ordinal) == true))
+            {
+                return true;
+            }
+
+            return false;
+        }
 
         internal static (ICollection<ResultsForUpdate> ActiveUpdates, CancellationToken Token) PrepareResultBatch(
             ICollection<ResultsForUpdate> resultsForUpdates)

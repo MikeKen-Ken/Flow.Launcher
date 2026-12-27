@@ -536,7 +536,7 @@ namespace Flow.Launcher
 
         public MessageBoxResult ShowMsgBox(string messageBoxText, string caption = "",
             MessageBoxButton button = MessageBoxButton.OK, MessageBoxImage icon = MessageBoxImage.None,
-            MessageBoxResult defaultResult = MessageBoxResult.OK) =>
+            MessageBoxResult defaultResult = MessageBoxResult.None) =>
             MessageBoxEx.Show(messageBoxText, caption, button, icon, defaultResult);
 
         public Task ShowProgressBoxAsync(string caption, Func<Action<double>, Task> reportProgressAsync,

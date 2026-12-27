@@ -484,6 +484,200 @@ public class AdminHistoryReplayTest
         });
     }
 
+    [Test]
+    public void ShellPlugin_CommandAndElevatedMenus_DowngradeToShowQuery()
+    {
+        var contextProp = typeof(Flow.Launcher.Plugin.Shell.Main).GetProperty(
+            "Context",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        var previousContext = contextProp?.GetValue(null);
+        var api = new Mock<IPublicAPI>();
+        api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+        contextProp?.SetValue(null, new PluginInitContext(new PluginMetadata(), api.Object));
+
+        try
+        {
+            var shellPlugin = new Flow.Launcher.Plugin.Shell.Main();
+            var contextMenus = shellPlugin.LoadContextMenus(new Result
+            {
+                Title = "ipconfig /flushdns",
+                PluginID = ShellPluginId
+            });
+
+            var runAsDiffUser = contextMenus.Find(r => r.HistoryAction?.Id == "shell.run-as-different-user");
+            var runAsAdmin = contextMenus.Find(r => r.HistoryAction?.Id == "shell.run-as-administrator");
+            var copy = contextMenus.Find(r => r.HistoryAction?.Id == "shell.copy");
+
+            var createHistoryAction = typeof(Flow.Launcher.Plugin.Shell.Main).GetMethod(
+                "CreateHistoryAction",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            var executeDescriptor = (HistoryActionDescriptor?)createHistoryAction?.Invoke(null, null);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(executeDescriptor, Is.Not.Null);
+                Assert.That(executeDescriptor!.Id, Is.EqualTo("shell.execute"));
+                Assert.That(executeDescriptor.ReplayMode, Is.EqualTo(HistoryReplayMode.ShowQuery));
+
+                Assert.That(runAsDiffUser?.HistoryAction?.ReplayMode, Is.EqualTo(HistoryReplayMode.ShowQuery));
+                Assert.That(runAsAdmin?.HistoryAction?.ReplayMode, Is.EqualTo(HistoryReplayMode.ShowQuery));
+                Assert.That(copy?.HistoryAction?.ReplayMode, Is.EqualTo(HistoryReplayMode.Execute));
+            });
+        }
+        finally
+        {
+            contextProp?.SetValue(null, previousContext);
+        }
+    }
+
+    [Test]
+    public void ShouldBlockDirectHistoryReplay_BlocksShellCommandsIncludingCtrlShiftAndLegacyEntries()
+    {
+        var legacyNoProvenance = new LastOpenedHistoryResult
+        {
+            Title = "whoami",
+            PluginID = ShellPluginId,
+            Query = "> whoami",
+            Provenance = null
+        };
+
+        var legacyExecuteProvenance = new LastOpenedHistoryResult
+        {
+            Title = "ipconfig /flushdns",
+            PluginID = ShellPluginId,
+            Query = "> ipconfig /flushdns",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "shell.execute",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                RunAsAdministrator = true
+            }
+        };
+
+        var ctrlShiftElevatedShell = new LastOpenedHistoryResult
+        {
+            Title = "netsh winsock reset",
+            PluginID = ShellPluginId,
+            Query = "> netsh winsock reset",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "shell.run-as-administrator",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.ShowQuery,
+                RunAsAdministrator = true,
+                FromContextMenu = true
+            }
+        };
+
+        var shellCopy = new LastOpenedHistoryResult
+        {
+            Title = "whoami",
+            PluginID = ShellPluginId,
+            Query = "> whoami",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "shell.copy",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                FromContextMenu = true
+            }
+        };
+
+        string? changedQuery = null;
+        var apiMock = new Mock<IPublicAPI>();
+        apiMock.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+        apiMock.Setup(a => a.ChangeQuery(It.IsAny<string>(), It.IsAny<bool>()))
+            .Callback<string, bool>((q, _) => changedQuery = q);
+        SetApi(apiMock.Object);
+        ResultHelper.NavigateToHistoryQuery(ctrlShiftElevatedShell);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(legacyNoProvenance), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(legacyExecuteProvenance), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(ctrlShiftElevatedShell), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(shellCopy), Is.False);
+            Assert.That(changedQuery, Is.EqualTo("> netsh winsock reset"));
+        });
+    }
+
+    [Test]
+    public void ShouldBlockDirectHistoryReplay_BlocksExplorerNativeContextMenuAndAllowsExplicitExplorerAdmin()
+    {
+        var nativeContextMenuShowQuery = new LastOpenedHistoryResult
+        {
+            Title = "secret.exe",
+            SubTitle = @"C:\Tools",
+            PluginID = ExplorerPluginId,
+            Query = "secret",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "explorer.native-context-menu:open",
+                ActionLabel = "Open",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.ShowQuery,
+                FromContextMenu = true
+            }
+        };
+
+        var legacyNativeContextMenuExecute = new LastOpenedHistoryResult
+        {
+            Title = "secret.exe",
+            SubTitle = @"C:\Tools",
+            PluginID = ExplorerPluginId,
+            Query = "secret",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "explorer.native-context-menu:delete",
+                ActionLabel = "Delete",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                FromContextMenu = true
+            }
+        };
+
+        var legacyUnannotatedContextMenu = new LastOpenedHistoryResult
+        {
+            Title = "secret.exe",
+            SubTitle = @"C:\Tools",
+            PluginID = ExplorerPluginId,
+            Query = "secret",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = ContextMenuHistory.ActionIdPrefix + "Custom Shell Verb",
+                ActionLabel = "Custom Shell Verb",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                FromContextMenu = true
+            }
+        };
+
+        var explicitExplorerAdmin = new LastOpenedHistoryResult
+        {
+            Title = "rocketx.exe",
+            SubTitle = @"C:\Program Files\RocketX",
+            PluginID = ExplorerPluginId,
+            Query = "rocket",
+            Provenance = new HistoryProvenance
+            {
+                ActionId = "explorer.run-as-administrator",
+                ActionLabel = "Run as administrator",
+                ActionKind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute,
+                FromContextMenu = true
+            }
+        };
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(nativeContextMenuShowQuery), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(legacyNativeContextMenuExecute), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(legacyUnannotatedContextMenu), Is.True);
+            Assert.That(Flow.Launcher.ViewModel.MainViewModel.ShouldBlockDirectHistoryReplay(explicitExplorerAdmin), Is.False);
+        });
+    }
+
     private static PluginMetadata CreateExplorerMetadata() => new()
     {
         ID = ExplorerPluginId,

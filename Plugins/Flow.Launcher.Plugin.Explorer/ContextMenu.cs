@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using Microsoft.VisualBasic.FileIO;
 using Flow.Launcher.Plugin.SharedCommands;
 using Flow.Launcher.Plugin.Explorer.Search;
 using Flow.Launcher.Plugin.Explorer.Search.QuickAccessLinks;
@@ -26,10 +27,27 @@ namespace Flow.Launcher.Plugin.Explorer
 
         private Settings Settings { get; set; }
 
+        private readonly Func<string, bool, bool> _deleteToRecycleBin;
+        private readonly Func<string, bool, bool> _deletePermanently;
+        private readonly Func<ProcessStartInfo, bool> _startProcess;
+
         public ContextMenu(PluginInitContext context, Settings settings)
+            : this(context, settings, null, null, null)
+        {
+        }
+
+        internal ContextMenu(
+            PluginInitContext context,
+            Settings settings,
+            Func<string, bool, bool> deleteToRecycleBin = null,
+            Func<string, bool, bool> deletePermanently = null,
+            Func<ProcessStartInfo, bool> startProcess = null)
         {
             Context = context;
             Settings = settings;
+            _deleteToRecycleBin = deleteToRecycleBin ?? DefaultDeleteToRecycleBin;
+            _deletePermanently = deletePermanently ?? DefaultDeletePermanently;
+            _startProcess = startProcess ?? StartAndDisposeProcess;
         }
 
         public List<Result> LoadContextMenus(Result selectedResult)
@@ -223,10 +241,11 @@ namespace Flow.Launcher.Plugin.Explorer
                 });
 
                 if (record.Type is ResultType.File or ResultType.Folder)
+                {
                     contextMenus.Add(new Result
                     {
                         Title = Localize.plugin_explorer_deletefilefolder(),
-                        SubTitle = isFile ? Localize.plugin_explorer_deletefile_subtitle(): Localize.plugin_explorer_deletefolder_subtitle(),
+                        SubTitle = isFile ? Localize.plugin_explorer_deletefile_subtitle() : Localize.plugin_explorer_deletefolder_subtitle(),
                         HistoryAction = new HistoryActionDescriptor
                         {
                             Id = "explorer.delete",
@@ -239,17 +258,16 @@ namespace Flow.Launcher.Plugin.Explorer
                             try
                             {
                                 if (Context.API.ShowMsgBox(
-                                        Localize.plugin_explorer_delete_folder_link(record.FullPath),
+                                        Localize.plugin_explorer_delete_to_recyclebin_confirm(record.FullPath),
                                         Localize.plugin_explorer_deletefilefolder(),
                                         MessageBoxButton.OKCancel,
-                                        MessageBoxImage.Warning)
-                                    == MessageBoxResult.Cancel)
+                                        MessageBoxImage.Warning,
+                                        MessageBoxResult.Cancel)
+                                    != MessageBoxResult.OK)
                                     return false;
 
-                                if (isFile)
-                                    File.Delete(record.FullPath);
-                                else
-                                    Directory.Delete(record.FullPath, true);
+                                if (!_deleteToRecycleBin(record.FullPath, isFile))
+                                    return false;
 
                                 _ = Task.Run(() =>
                                 {
@@ -270,6 +288,54 @@ namespace Flow.Launcher.Plugin.Explorer
                         IcoPath = Constants.DeleteFileFolderImagePath,
                         Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue74d")
                     });
+
+                    contextMenus.Add(new Result
+                    {
+                        Title = Localize.plugin_explorer_permanent_deletefilefolder(),
+                        SubTitle = isFile ? Localize.plugin_explorer_permanent_deletefile_subtitle() : Localize.plugin_explorer_permanent_deletefolder_subtitle(),
+                        HistoryAction = new HistoryActionDescriptor
+                        {
+                            Id = "explorer.permanent-delete",
+                            Label = Localize.plugin_explorer_permanent_deletefilefolder(),
+                            Kind = HistoryActionKind.Destructive,
+                            ReplayMode = HistoryReplayMode.ShowQuery
+                        },
+                        Action = (context) =>
+                        {
+                            try
+                            {
+                                if (Context.API.ShowMsgBox(
+                                        Localize.plugin_explorer_permanent_delete_confirm(record.FullPath),
+                                        Localize.plugin_explorer_permanent_deletefilefolder(),
+                                        MessageBoxButton.OKCancel,
+                                        MessageBoxImage.Warning,
+                                        MessageBoxResult.Cancel)
+                                    != MessageBoxResult.OK)
+                                    return false;
+
+                                if (!_deletePermanently(record.FullPath, isFile))
+                                    return false;
+
+                                _ = Task.Run(() =>
+                                {
+                                    Context.API.ShowMsg(Localize.plugin_explorer_deletefilefoldersuccess(),
+                                        Localize.plugin_explorer_deletefilefoldersuccess_detail(record.FullPath),
+                                        Constants.ExplorerIconImageFullPath);
+                                });
+                            }
+                            catch (Exception e)
+                            {
+                                LogException($"Fail to permanently delete {record.FullPath}", e);
+                                Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_delete(record.FullPath));
+                                return false;
+                            }
+
+                            return true;
+                        },
+                        IcoPath = Constants.DeleteFileFolderImagePath,
+                        Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue74d")
+                    });
+                }
 
                 if (record.Type is not ResultType.Volume)
                 {
@@ -370,6 +436,13 @@ namespace Flow.Launcher.Plugin.Explorer
                                 Title = menuItem.Label,
                                 Icon = () => menuItem.Icon,
                                 Score = InlinedNativeContextMenuScore,
+                                HistoryAction = new HistoryActionDescriptor
+                                {
+                                    Id = $"explorer.native-context-menu:{(string.IsNullOrWhiteSpace(menuItem.Verb) ? menuItem.Label : menuItem.Verb)}",
+                                    Label = menuItem.Label,
+                                    Kind = HistoryActionKind.Execute,
+                                    ReplayMode = HistoryReplayMode.ShowQuery
+                                },
                                 Action = _ =>
                                 {
                                     try
@@ -428,7 +501,7 @@ namespace Flow.Launcher.Plugin.Explorer
                     {
                         try
                         {
-                            Process.Start(info);
+                            _startProcess(info);
                         }
                         catch (Win32Exception e) when (e.NativeErrorCode == 1223)
                         {
@@ -498,7 +571,7 @@ namespace Flow.Launcher.Plugin.Explorer
                 {
                     try
                     {
-                        Process.Start(new ProcessStartInfo()
+                        _startProcess(new ProcessStartInfo()
                         {
                             FileName = editorPath,
                             ArgumentList = { record.FullPath }
@@ -538,7 +611,7 @@ namespace Flow.Launcher.Plugin.Explorer
                 {
                     try
                     {
-                        Process.Start(new ProcessStartInfo()
+                        _startProcess(new ProcessStartInfo()
                         {
                             FileName = shellPath, WorkingDirectory = record.FullPath
                         });
@@ -619,7 +692,7 @@ namespace Flow.Launcher.Plugin.Explorer
                             Arguments = "srchadmin.dll"
                         };
 
-                        Process.Start(psi);
+                        _startProcess(psi);
                         return true;
                     }
                     catch (Exception e)
@@ -698,6 +771,38 @@ namespace Flow.Launcher.Plugin.Explorer
                 IcoPath = Constants.ShowContextMenuImagePath,
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue7ac"),
             };
+        }
+
+        internal static bool DefaultDeleteToRecycleBin(string path, bool isFile)
+        {
+            if (isFile)
+                FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            else
+                FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+            return true;
+        }
+
+        internal static bool DefaultDeletePermanently(string path, bool isFile)
+        {
+            if (isFile)
+                File.Delete(path);
+            else
+                Directory.Delete(path, true);
+            return true;
+        }
+
+        internal static bool StartAndDisposeProcess(ProcessStartInfo startInfo)
+        {
+            return StartAndDisposeProcess(startInfo, static psi => Process.Start(psi));
+        }
+
+        internal static bool StartAndDisposeProcess(ProcessStartInfo startInfo, Func<ProcessStartInfo, Process> processStarter)
+        {
+            ArgumentNullException.ThrowIfNull(startInfo);
+            ArgumentNullException.ThrowIfNull(processStarter);
+
+            using var process = processStarter(startInfo);
+            return process != null;
         }
 
         private void LogException(string message, Exception e)

@@ -30,6 +30,35 @@ public class ContextMenuHistoryTest
             Assert.That(recorded.RecordKey, Is.EqualTo(@"C:\apps\notes.exe"));
             Assert.That(recorded.HistoryAction.Label, Is.EqualTo("Run as administrator"));
             Assert.That(recorded.HistoryAction.Id, Is.EqualTo(ContextMenuHistory.ActionIdPrefix + "Run as administrator"));
+            Assert.That(recorded.HistoryAction.ReplayMode, Is.EqualTo(HistoryReplayMode.ShowQuery));
+        });
+    }
+
+    [Test]
+    public void TryCreate_PreservesExplicitExecuteReplayMode()
+    {
+        var source = FileResult();
+        var menu = new Result
+        {
+            Title = "Run as administrator",
+            PluginID = "explorer",
+            OriginQuery = source.OriginQuery,
+            HistoryAction = new HistoryActionDescriptor
+            {
+                Id = "explorer.run-as-administrator",
+                Label = "Run as administrator",
+                Kind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.Execute
+            }
+        };
+
+        var recorded = ContextMenuHistory.TryCreate(source, menu);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(recorded, Is.Not.Null);
+            Assert.That(recorded.HistoryAction.Id, Is.EqualTo("explorer.run-as-administrator"));
+            Assert.That(recorded.HistoryAction.Kind, Is.EqualTo(HistoryActionKind.Execute));
             Assert.That(recorded.HistoryAction.ReplayMode, Is.EqualTo(HistoryReplayMode.Execute));
         });
     }

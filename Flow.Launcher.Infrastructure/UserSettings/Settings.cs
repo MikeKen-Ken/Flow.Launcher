@@ -101,8 +101,8 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         public string SelectNextItemHotkey2 { get; set; } = $"";
         public string SelectPrevItemHotkey { get; set; } = $"Shift + Tab";
         public string SelectPrevItemHotkey2 { get; set; } = $"";
-        public string SelectNextPageHotkey { get; set; } = $"PageUp";
-        public string SelectPrevPageHotkey { get; set; } = $"PageDown";
+        public string SelectNextPageHotkey { get; set; } = $"PageDown";
+        public string SelectPrevPageHotkey { get; set; } = $"PageUp";
         public string OpenContextMenuHotkey { get; set; } = $"Ctrl+O";
         public string SettingWindowHotkey { get; set; } = $"Ctrl+I";
         public string OpenHistoryHotkey { get; set; } = $"Ctrl+H";
@@ -750,10 +750,10 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         {
             return new List<RegisteredHotkeyData>
             {
-                new("Up", "HotkeyLeftRightDesc"),
-                new("Down", "HotkeyLeftRightDesc"),
-                new("Left", "HotkeyUpDownDesc"),
-                new("Right", "HotkeyUpDownDesc"),
+                new("Up", "HotkeyUpDownDesc"),
+                new("Down", "HotkeyUpDownDesc"),
+                new("Left", "HotkeyLeftRightDesc"),
+                new("Right", "HotkeyLeftRightDesc"),
                 new("Escape", "HotkeyESCDesc"),
                 new("F5", "ReloadPluginHotkey"),
                 new("Alt+Home", "HotkeySelectFirstResult"),
@@ -764,6 +764,10 @@ namespace Flow.Launcher.Infrastructure.UserSettings
                 new("Ctrl+OemPlus", "QuickHeightHotkey"),
                 new("Ctrl+OemMinus", "QuickHeightHotkey"),
                 new("Ctrl+Shift+Enter", "HotkeyCtrlShiftEnterDesc"),
+                new("Ctrl+Shift+H", "HotkeyToggleHistorySearchDesc"),
+                new("Ctrl+Shift+X", "HotkeyClearSearchFiltersDesc"),
+                new("Delete", "HotkeyRemoveHistoryItemDesc"),
+                new("Ctrl+Back", "HotkeyNavigateUpDirectoryDesc"),
                 new("Shift+Enter", "OpenContextMenuHotkey"),
                 new("Enter", "HotkeyRunDesc"),
                 new("Ctrl+Enter", "OpenContainFolderHotkey"),

@@ -732,7 +732,7 @@
     <system:String x:Key="commonCancel">取消</system:String>
     <system:String x:Key="commonReset">重置</system:String>
     <system:String x:Key="commonDelete">删除</system:String>
-    <system:String x:Key="commonOK">更新</system:String>
+    <system:String x:Key="commonOK">确定</system:String>
     <system:String x:Key="commonYes">是</system:String>
     <system:String x:Key="commonNo">否</system:String>
     <system:String x:Key="commonBackground">后台</system:String>
@@ -813,8 +813,8 @@
 
     <!--  General Guide & Hotkey  -->
 
-    <system:String x:Key="HotkeyUpDownDesc">返回/上下文菜单</system:String>
-    <system:String x:Key="HotkeyLeftRightDesc">选项导航</system:String>
+    <system:String x:Key="HotkeyUpDownDesc">选项导航</system:String>
+    <system:String x:Key="HotkeyLeftRightDesc">返回/上下文菜单</system:String>
     <system:String x:Key="HotkeyShiftEnterDesc">打开上下文菜单</system:String>
     <system:String x:Key="HotkeyCtrlEnterDesc">打开所在目录</system:String>
     <system:String x:Key="HotkeyCtrlShiftEnterDesc">以管理员身份运行/在默认文件管理器中打开文件夹</system:String>
@@ -830,6 +830,10 @@
     <system:String x:Key="HotkeyRequery">再次运行当前查询</system:String>
     <system:String x:Key="HotkeyOpenResult">打开结果</system:String>
     <system:String x:Key="HotkeyOpenResultN">打开结果 #{0}</system:String>
+    <system:String x:Key="HotkeyToggleHistorySearchDesc">切换历史搜索</system:String>
+    <system:String x:Key="HotkeyClearSearchFiltersDesc">清除搜索筛选</system:String>
+    <system:String x:Key="HotkeyRemoveHistoryItemDesc">删除选中历史记录</system:String>
+    <system:String x:Key="HotkeyNavigateUpDirectoryDesc">返回上级目录</system:String>
 
     <system:String x:Key="RecommendWeather">天气</system:String>
     <system:String x:Key="RecommendWeatherDesc">谷歌天气结果</system:String>

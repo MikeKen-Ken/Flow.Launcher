@@ -140,7 +140,7 @@ public static class ContextMenuHistory
             Id = ActionIdPrefix + menuItem.Title,
             Label = string.IsNullOrEmpty(described?.Label) ? menuItem.Title : described.Label,
             Kind = described?.Kind ?? HistoryActionKind.Execute,
-            ReplayMode = described?.ReplayMode ?? HistoryReplayMode.Execute
+            ReplayMode = described?.ReplayMode ?? HistoryReplayMode.ShowQuery
         };
     }
 }

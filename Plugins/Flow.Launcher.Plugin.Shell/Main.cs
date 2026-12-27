@@ -376,7 +376,8 @@ namespace Flow.Launcher.Plugin.Shell
             {
                 Id = "shell.execute",
                 Label = Localize.flowlauncher_plugin_cmd_execute_through_shell(),
-                Kind = HistoryActionKind.Execute
+                Kind = HistoryActionKind.Execute,
+                ReplayMode = HistoryReplayMode.ShowQuery
             };
         }
 
@@ -817,7 +818,7 @@ namespace Flow.Launcher.Plugin.Shell
                         Id = "shell.run-as-different-user",
                         Label = Localize.flowlauncher_plugin_cmd_run_as_different_user(),
                         Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
+                        ReplayMode = HistoryReplayMode.ShowQuery
                     },
                     Action = c =>
                     {
@@ -836,7 +837,7 @@ namespace Flow.Launcher.Plugin.Shell
                         Id = "shell.run-as-administrator",
                         Label = Localize.flowlauncher_plugin_cmd_run_as_administrator(),
                         Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
+                        ReplayMode = HistoryReplayMode.ShowQuery
                     },
                     Action = c =>
                     {
