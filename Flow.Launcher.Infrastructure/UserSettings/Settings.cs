@@ -766,6 +766,7 @@ namespace Flow.Launcher.Infrastructure.UserSettings
                 new("Ctrl+Shift+Enter", "HotkeyCtrlShiftEnterDesc"),
                 new("Ctrl+Shift+H", "HotkeyToggleHistorySearchDesc"),
                 new("Ctrl+Shift+X", "HotkeyClearSearchFiltersDesc"),
+                new("Ctrl+Shift+F", "HotkeyFocusSearchFiltersDesc"),
                 new("Delete", "HotkeyRemoveHistoryItemDesc"),
                 new("Ctrl+Back", "HotkeyNavigateUpDirectoryDesc"),
                 new("Shift+Enter", "OpenContextMenuHotkey"),

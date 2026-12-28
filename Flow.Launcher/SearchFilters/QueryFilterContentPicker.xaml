@@ -6,11 +6,13 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     Width="340"
     Focusable="True"
+    KeyboardNavigation.TabNavigation="Cycle"
     PreviewKeyDown="OnPreviewKeyDown"
     mc:Ignorable="d">
     <UserControl.Resources>
         <Style x:Key="ContentPickerButtonStyle" TargetType="Button">
-            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Focusable" Value="True" />
+            <Setter Property="IsTabStop" Value="True" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Padding" Value="10 6" />
@@ -97,6 +99,7 @@
                 Text="{DynamicResource searchFilter_content_hint}"
                 TextWrapping="Wrap" />
             <Button
+                x:Name="ClearButton"
                 HorizontalAlignment="Left"
                 Click="OnClearClick"
                 Content="{DynamicResource searchFilter_any}"

@@ -121,6 +121,15 @@ namespace Flow.Launcher
             SyncSoundEffectsState();
             RegisterSoundEffectsEvent();
             _viewModel.ActualApplicationThemeChanged += ViewModel_ActualApplicationThemeChanged;
+            _viewModel.FocusFilterBarRequested += OnFocusFilterBarRequested;
+        }
+
+        private void OnFocusFilterBarRequested()
+        {
+            if (SearchFilterBar.IsVisible && !IsFilterPopupOpen)
+            {
+                SearchFilterBar.FocusFirstChip();
+            }
         }
 
         #endregion
@@ -255,6 +264,7 @@ namespace Flow.Launcher
                     if (!_viewModel.MainWindowVisibilityStatus) return;
                     Activate();
                     QueryTextBox.Focus();
+                    _ = Dispatcher.BeginInvoke(() => _viewModel.ConsumeEnglishImeActivation(), DispatcherPriority.Input);
                 }), DispatcherPriority.Loaded);
             }
 
@@ -327,6 +337,7 @@ namespace Flow.Launcher
 
                                 // Focus query box
                                 QueryTextBox.Focus();
+                                _ = Dispatcher.BeginInvoke(() => _viewModel.ConsumeEnglishImeActivation(), DispatcherPriority.Input);
 
                                 // Play window animation
                                 if (_settings.UseAnimation && !_viewModel.IsDialogJumpWindowUnderDialog())
@@ -554,6 +565,7 @@ namespace Flow.Launcher
         private async void OnDeactivated(object sender, EventArgs e)
         {
             _imeTracker.Reset();
+            SyncImeComposingState();
 
             if (_viewModel.IsDialogJumpWindowUnderDialog() || _hideOnLostFocusSuspension > 0)
             {
@@ -593,7 +605,9 @@ namespace Flow.Launcher
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
             // Never hijack keystrokes while an IME candidate list or composition is active.
-            if (_imeTracker.ShouldIgnoreKeyDown(e.Key, QueryTextBox.Text))
+            var ignoreForIme = _imeTracker.ShouldIgnoreKeyDown(e.Key, QueryTextBox.Text);
+            SyncImeComposingState();
+            if (ignoreForIme)
             {
                 return;
             }
@@ -601,6 +615,14 @@ namespace Flow.Launcher
             var specialKeyState = GlobalHotkey.CheckModifiers();
             if (HandleFilterPopupKeyGuard(e, IsFilterPopupOpen, specialKeyState))
             {
+                return;
+            }
+
+            if (e.Key == Key.Escape && PreviewMarkdownScrollViewer.IsCodeBlockFocused(e.OriginalSource))
+            {
+                QueryTextBox.Focus();
+                Keyboard.Focus(QueryTextBox);
+                e.Handled = true;
                 return;
             }
 
@@ -613,7 +635,24 @@ namespace Flow.Launcher
                 return;
             }
 
-            var inQueryTextBox = IsInQueryTextBox(e.OriginalSource as DependencyObject);
+            var originalSource = e.OriginalSource as DependencyObject;
+            if (IsInFilterBar(originalSource))
+            {
+                if (e.Key == Key.Tab && !specialKeyState.CtrlPressed && !specialKeyState.AltPressed && originalSource is UIElement focusedElement)
+                {
+                    focusedElement.MoveFocus(new TraversalRequest(
+                        specialKeyState.ShiftPressed ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
+                    e.Handled = true;
+                    return;
+                }
+
+                if (e.Key is Key.Left or Key.Right or Key.Space or Key.Enter or Key.Delete)
+                {
+                    return;
+                }
+            }
+
+            var inQueryTextBox = IsInQueryTextBox(originalSource);
             switch (e.Key)
             {
                 case Key.Down:
@@ -635,19 +674,29 @@ namespace Flow.Launcher
                     e.Handled = true;
                     break;
                 case Key.Right:
-                    // Bound only on the query list while focus is in the query box.
-                    // The history page and filter bar chips keep Right for themselves.
+                    // Bound while focus is in the query box at the end of the text with no selection.
+                    // Filter bar chips keep Right for themselves.
                     if (inQueryTextBox
-                        && _viewModel.QueryResultsSelected()
+                        && QueryTextBox.SelectionLength == 0
                         && QueryTextBox.CaretIndex == QueryTextBox.Text.Length)
                     {
-                        if (!_viewModel.RestoreSelectedHistorySearch())
-                            _viewModel.LoadContextMenuCommand.Execute(null);
-                        e.Handled = true;
+                        if (_viewModel.QueryResultsSelected())
+                        {
+                            if (!_viewModel.RestoreSelectedHistorySearch())
+                                _viewModel.LoadContextMenuCommand.Execute(null);
+                            e.Handled = true;
+                        }
+                        else if (_viewModel.HistorySelected() && _viewModel.RestoreSelectedHistorySearch())
+                        {
+                            e.Handled = true;
+                        }
                     }
                     break;
                 case Key.Left:
-                    if (inQueryTextBox && !_viewModel.QueryResultsSelected() && QueryTextBox.CaretIndex == 0)
+                    if (inQueryTextBox
+                        && !_viewModel.QueryResultsSelected()
+                        && QueryTextBox.SelectionLength == 0
+                        && QueryTextBox.CaretIndex == 0)
                     {
                         _viewModel.EscCommand.Execute(null);
                         e.Handled = true;
@@ -685,7 +734,9 @@ namespace Flow.Launcher
                     }
                     break;
                 case Key.Delete:
-                    if (_viewModel.CanRemoveSelectedHistoryItem())
+                    var isCaretAtEnd = !inQueryTextBox
+                        || (QueryTextBox.SelectionLength == 0 && QueryTextBox.CaretIndex == QueryTextBox.Text.Length);
+                    if (_viewModel.CanRemoveSelectedHistoryItem(isCaretAtEnd))
                     {
                         _viewModel.RemoveSelectedHistoryItemCommand.Execute(null);
                         e.Handled = true;
@@ -694,6 +745,21 @@ namespace Flow.Launcher
                 default:
                     break;
             }
+        }
+
+        private bool IsInFilterBar(DependencyObject source)
+        {
+            while (source != null)
+            {
+                if (ReferenceEquals(source, SearchFilterBar))
+                    return true;
+
+                source = source is Visual
+                    ? VisualTreeHelper.GetParent(source)
+                    : LogicalTreeHelper.GetParent(source);
+            }
+
+            return false;
         }
 
         private bool IsInQueryTextBox(DependencyObject source)
@@ -727,7 +793,7 @@ namespace Flow.Launcher
                     or Key.Right or Key.Left => true,
                 Key.Back when ctrl => true,
                 Key.Home or Key.End when alt => true,
-                Key.H or Key.X when ctrl && shift => true,
+                Key.H or Key.X or Key.F when ctrl && shift => true,
                 >= Key.D0 and <= Key.D9 when alt || ctrl => true,
                 _ => false
             };
@@ -880,14 +946,22 @@ namespace Flow.Launcher
 
         internal static bool ShouldDeferQueryForIme(bool isImeComposing) => isImeComposing;
 
+        private void SyncImeComposingState()
+        {
+            _viewModel.IsImeComposing = _imeTracker.IsComposing || _imeTracker.PendingSyncAfterCommit;
+        }
+
         private void QueryTextBox_PreviewTextInputStart(object sender, TextCompositionEventArgs e)
         {
             _imeTracker.OnPreviewTextInputStart(e.TextComposition?.CompositionText);
+            SyncImeComposingState();
         }
 
         private void QueryTextBox_PreviewTextInputUpdate(object sender, TextCompositionEventArgs e)
         {
-            if (_imeTracker.OnPreviewTextInputUpdate(e.TextComposition?.CompositionText))
+            var compositionEnded = _imeTracker.OnPreviewTextInputUpdate(e.TextComposition?.CompositionText);
+            SyncImeComposingState();
+            if (compositionEnded)
             {
                 var generation = _imeTracker.Generation;
                 _ = Dispatcher.BeginInvoke(() => SyncQueryAfterImeEndIfNeeded(generation), DispatcherPriority.Input);
@@ -899,11 +973,14 @@ namespace Flow.Launcher
             // PreviewTextInput fires before TextBox updates Text with committed characters.
             // Only transition state here so we never query uncommitted pinyin text.
             _imeTracker.OnPreviewTextInput();
+            SyncImeComposingState();
         }
 
         private void QueryTextBox_TextInput(object sender, TextCompositionEventArgs e)
         {
-            if (_imeTracker.OnTextInput(QueryTextBox.Text, _viewModel.QueryText))
+            var shouldSync = _imeTracker.OnTextInput(QueryTextBox.Text, _viewModel.QueryText);
+            SyncImeComposingState();
+            if (shouldSync)
             {
                 _viewModel.QueryText = QueryTextBox.Text;
                 _viewModel.Query(_settings.SearchQueryResultsWithDelay);
@@ -912,7 +989,9 @@ namespace Flow.Launcher
 
         private void SyncQueryAfterImeEndIfNeeded(long expectedGeneration)
         {
-            if (_imeTracker.OnCompositionEndedExternally(QueryTextBox.Text, _viewModel.QueryText, expectedGeneration))
+            var shouldSync = _imeTracker.OnCompositionEndedExternally(QueryTextBox.Text, _viewModel.QueryText, expectedGeneration);
+            SyncImeComposingState();
+            if (shouldSync)
             {
                 _viewModel.QueryText = QueryTextBox.Text;
                 _viewModel.Query(_settings.SearchQueryResultsWithDelay);
@@ -931,11 +1010,14 @@ namespace Flow.Launcher
         private void QueryTextBox_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             _imeTracker.Reset();
+            SyncImeComposingState();
         }
 
         private void QueryTextBox_TextChanged1(object sender, TextChangedEventArgs e)
         {
-            if (!_imeTracker.OnTextChanged())
+            var shouldProcess = _imeTracker.OnTextChanged();
+            SyncImeComposingState();
+            if (!shouldProcess)
             {
                 return;
             }
@@ -1000,6 +1082,7 @@ namespace Flow.Launcher
                     UnregisterSoundEffectsEvent();
                     DisposeSoundEffects();
                     _viewModel.ActualApplicationThemeChanged -= ViewModel_ActualApplicationThemeChanged;
+                    _viewModel.FocusFilterBarRequested -= OnFocusFilterBarRequested;
                     _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
                     _settings.PropertyChanged -= Settings_PropertyChanged;
                     QueryTextBox.TextChanged -= QueryTextBox_ClockPanelTextChanged;

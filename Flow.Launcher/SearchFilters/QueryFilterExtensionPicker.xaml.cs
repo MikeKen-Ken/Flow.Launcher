@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Flow.Launcher.SearchFilters;
 
@@ -132,6 +133,28 @@ public partial class QueryFilterExtensionPicker : UserControl
         RefreshTiles();
     }
 
+    internal void FocusFirstControl()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible)
+            {
+                return;
+            }
+
+            if (AnyButton is { IsVisible: true, IsEnabled: true, Focusable: true })
+            {
+                AnyButton.Focus();
+                Keyboard.Focus(AnyButton);
+            }
+            else
+            {
+                Focus();
+                Keyboard.Focus(this);
+            }
+        }, DispatcherPriority.Input);
+    }
+
     private void BuildGroups()
     {
         GroupsHost.Children.Clear();
@@ -215,6 +238,40 @@ public partial class QueryFilterExtensionPicker : UserControl
         {
             CloseRequested?.Invoke(this, EventArgs.Empty);
             e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Left or Key.Right && !CustomExtensionInput.IsKeyboardFocusWithin)
+        {
+            var buttons = new List<Button>();
+            CollectFocusableButtons(this, buttons);
+            if (buttons.Count > 0)
+            {
+                var current = (e.OriginalSource as Button) ?? (Keyboard.FocusedElement as Button);
+                var index = current is not null ? buttons.IndexOf(current) : -1;
+                var step = e.Key == Key.Right ? 1 : -1;
+                var nextIndex = index >= 0
+                    ? (index + step + buttons.Count) % buttons.Count
+                    : (e.Key == Key.Right ? 0 : buttons.Count - 1);
+                buttons[nextIndex].Focus();
+                Keyboard.Focus(buttons[nextIndex]);
+                e.Handled = true;
+            }
+        }
+    }
+
+    private static void CollectFocusableButtons(DependencyObject root, List<Button> buttons)
+    {
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is Button { IsVisible: true, IsEnabled: true, Focusable: true, IsTabStop: true } button)
+            {
+                buttons.Add(button);
+            }
+
+            CollectFocusableButtons(child, buttons);
         }
     }
 
@@ -233,7 +290,17 @@ public partial class QueryFilterExtensionPicker : UserControl
             ApplyTile(tile, QueryFilterExtensionValue.Contains(current, extension));
         }
 
+        var hadCustomFocus = CustomSelections.IsKeyboardFocusWithin;
+        string focusedExtension = null;
+        var focusedRemoveButton = false;
+        if (hadCustomFocus && Keyboard.FocusedElement is Button focusedBtn && IsDescendantOf(CustomSelections, focusedBtn))
+        {
+            focusedExtension = focusedBtn.Tag as string;
+            focusedRemoveButton = Equals(focusedBtn.Content, "×");
+        }
+
         CustomSelections.Children.Clear();
+        Button focusRestoreTarget = null;
         foreach (var extension in QueryFilterExtensionValue.Union(
                      (_customExtensions?.Values ?? []).Concat(QueryFilterExtensionValue.Parse(current)))
                      .Except(QueryFilterCatalog.ExtensionPresets, StringComparer.OrdinalIgnoreCase))
@@ -261,7 +328,40 @@ public partial class QueryFilterExtensionPicker : UserControl
             pair.Children.Add(tile);
             pair.Children.Add(remove);
             CustomSelections.Children.Add(pair);
+
+            if (hadCustomFocus
+                && focusedExtension is not null
+                && string.Equals(extension, focusedExtension, StringComparison.OrdinalIgnoreCase))
+            {
+                focusRestoreTarget = focusedRemoveButton ? remove : tile;
+            }
         }
+
+        if (hadCustomFocus)
+        {
+            UIElement fallback = focusRestoreTarget;
+            fallback ??= CustomExtensionInput is { IsVisible: true, IsEnabled: true, Focusable: true }
+                ? CustomExtensionInput
+                : AnyButton;
+            fallback.Focus();
+            Keyboard.Focus(fallback);
+        }
+    }
+
+    private static bool IsDescendantOf(DependencyObject root, DependencyObject target)
+    {
+        var current = target;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, root))
+            {
+                return true;
+            }
+
+            current = VisualTreeHelper.GetParent(current) ?? LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private void OnRemoveCustomClick(object sender, RoutedEventArgs e)

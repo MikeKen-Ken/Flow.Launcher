@@ -476,7 +476,7 @@ public partial class QueryFilterBar : UserControl
             Key.Up or Key.Down or Key.PageUp or Key.PageDown or Key.Delete or Key.Enter or Key.Tab => true,
             Key.Back when ctrl => true,
             Key.Home or Key.End when alt => true,
-            Key.H or Key.X when ctrl && shift => true,
+            Key.H or Key.X or Key.F when ctrl && shift => true,
             >= Key.D0 and <= Key.D9 when alt || ctrl => true,
             _ => false
         };
@@ -487,7 +487,45 @@ public partial class QueryFilterBar : UserControl
         if (e.Key == Key.Escape && HandleEscapeKey())
         {
             e.Handled = true;
+            return;
         }
+
+        if (e.Key is Key.Left or Key.Right && !AnySubPickerOpen)
+        {
+            var focusableButtons = new List<Button>();
+            CollectFocusableButtons(FiltersPanel, focusableButtons);
+            if (focusableButtons.Count > 0)
+            {
+                var focusedButton = (e.OriginalSource as Button) ?? (Keyboard.FocusedElement as Button);
+                var index = focusedButton is not null ? focusableButtons.IndexOf(focusedButton) : -1;
+                var step = e.Key == Key.Right ? 1 : -1;
+                var nextIndex = index >= 0
+                    ? (index + step + focusableButtons.Count) % focusableButtons.Count
+                    : (e.Key == Key.Right ? 0 : focusableButtons.Count - 1);
+                focusableButtons[nextIndex].Focus();
+                Keyboard.Focus(focusableButtons[nextIndex]);
+                e.Handled = true;
+            }
+        }
+    }
+
+    internal bool FocusFirstChip()
+    {
+        var focusableButtons = new List<Button>();
+        CollectFocusableButtons(BarItemsControl, focusableButtons);
+        if (focusableButtons.Count == 0)
+        {
+            CollectFocusableButtons(this, focusableButtons);
+        }
+
+        if (focusableButtons.FirstOrDefault() is { } firstButton)
+        {
+            firstButton.Focus();
+            Keyboard.Focus(firstButton);
+            return true;
+        }
+
+        return false;
     }
 
     private void OnFilterBarPreviewKeyDown(object sender, KeyEventArgs e)
@@ -514,6 +552,7 @@ public partial class QueryFilterBar : UserControl
                 var step = e.Key == Key.Right ? 1 : -1;
                 var nextIndex = (index + step + focusableButtons.Count) % focusableButtons.Count;
                 focusableButtons[nextIndex].Focus();
+                Keyboard.Focus(focusableButtons[nextIndex]);
                 e.Handled = true;
             }
         }
@@ -578,7 +617,7 @@ public partial class QueryFilterBar : UserControl
         SizePickerPopup.PlacementTarget = button;
         SizePickerPopup.IsOpen = true;
         HookPickerOutsideClick(true);
-        FocusElementAsync(SizePickerControl);
+        SizePickerControl.FocusFirstControl();
     }
 
     private void OpenExtensionPicker(Button button, QueryFilterItemViewModel item)
@@ -594,7 +633,7 @@ public partial class QueryFilterBar : UserControl
         ExtensionPickerPopup.PlacementTarget = button;
         ExtensionPickerPopup.IsOpen = true;
         HookPickerOutsideClick(true);
-        FocusElementAsync(ExtensionPickerControl);
+        ExtensionPickerControl.FocusFirstControl();
     }
 
     private void OpenContentPicker(Button button, QueryFilterItemViewModel item)
@@ -715,18 +754,6 @@ public partial class QueryFilterBar : UserControl
             {
                 FiltersPanel.Focus();
                 Keyboard.Focus(FiltersPanel);
-            }
-        }, DispatcherPriority.Input);
-    }
-
-    private void FocusElementAsync(UIElement element)
-    {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (element.IsVisible)
-            {
-                element.Focus();
-                Keyboard.Focus(element);
             }
         }, DispatcherPriority.Input);
     }

@@ -299,6 +299,25 @@ namespace Flow.Launcher.ViewModel
             }
         }
 
+        internal event Action FocusFilterBarRequested;
+
+        [RelayCommand]
+        private void FocusFilterBar()
+        {
+            if (FocusFilterBarRequested is not null)
+            {
+                FocusFilterBarRequested.Invoke();
+                return;
+            }
+
+            if (Application.Current?.MainWindow is MainWindow window
+                && window.SearchFilterBar.IsVisible
+                && !window.IsFilterPopupOpen)
+            {
+                window.SearchFilterBar.FocusFirstChip();
+            }
+        }
+
         [RelayCommand]
         private async Task ReloadPluginDataAsync()
         {
@@ -1081,6 +1100,7 @@ namespace Flow.Launcher.ViewModel
             }
 
             QueryFilters?.SyncHistorySearch(HistorySelected());
+            OnPropertyChanged(nameof(IsQueryResultsActive));
             NotifyUiStatusChanged();
         }
 
@@ -1297,6 +1317,16 @@ namespace Flow.Launcher.ViewModel
         public string CycleHistoryDownHotkey => VerifyOrSetDefaultHotkey(Settings.CycleHistoryDownHotkey, "Alt+Down");
 
         public bool StartWithEnglishMode => Settings.AlwaysStartEn;
+
+        private bool _isWindowVisibleForIme;
+        public bool ApplyEnglishImeOnActivation { get; private set; }
+        public bool IsImeComposing { get; internal set; }
+        public bool IsQueryResultsActive => QueryResultsSelected();
+
+        internal void ConsumeEnglishImeActivation()
+        {
+            ApplyEnglishImeOnActivation = false;
+        }
 
         #endregion
 
@@ -1725,16 +1755,97 @@ namespace Flow.Launcher.ViewModel
 
             if (!string.IsNullOrEmpty(query))
             {
-                var filtered = results.Where
-                (
-                    r => App.API.FuzzySearch(query, r.Title).IsSearchPrecisionScoreMet() ||
-                         App.API.FuzzySearch(query, r.SubTitle).IsSearchPrecisionScoreMet()
-                ).ToList();
-                History.AddResults(filtered, id);
+                var filtered = new List<Result>(results.Count);
+                foreach (var r in results)
+                {
+                    var bestScore = int.MinValue;
+                    var matched = false;
+
+                    if (!string.IsNullOrEmpty(r.Title))
+                    {
+                        var titleMatch = App.API.FuzzySearch(query, r.Title);
+                        if (titleMatch.IsSearchPrecisionScoreMet())
+                        {
+                            matched = true;
+                            bestScore = Math.Max(bestScore, titleMatch.Score);
+                            r.TitleHighlightData = titleMatch.MatchData;
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(r.SubTitle))
+                    {
+                        var subTitleMatch = App.API.FuzzySearch(query, r.SubTitle);
+                        if (subTitleMatch.IsSearchPrecisionScoreMet())
+                        {
+                            matched = true;
+                            bestScore = Math.Max(bestScore, subTitleMatch.Score);
+                        }
+                    }
+
+                    if (r is LastOpenedHistoryResult historyResult)
+                    {
+                        if (!string.IsNullOrEmpty(historyResult.Query))
+                        {
+                            var queryMatch = App.API.FuzzySearch(query, historyResult.Query);
+                            if (queryMatch.IsSearchPrecisionScoreMet())
+                            {
+                                matched = true;
+                                bestScore = Math.Max(bestScore, queryMatch.Score);
+                            }
+                        }
+
+                        var pluginName = historyResult.Provenance?.PluginName;
+                        if (!string.IsNullOrEmpty(pluginName))
+                        {
+                            var pluginMatch = App.API.FuzzySearch(query, pluginName);
+                            if (pluginMatch.IsSearchPrecisionScoreMet())
+                            {
+                                matched = true;
+                                bestScore = Math.Max(bestScore, pluginMatch.Score);
+                            }
+                        }
+
+                        var actionLabel = HistoryPresentation.From(historyResult)?.ActionLabel
+                            ?? historyResult.Provenance?.ActionLabel;
+                        if (!string.IsNullOrEmpty(actionLabel))
+                        {
+                            var actionMatch = App.API.FuzzySearch(query, actionLabel);
+                            if (actionMatch.IsSearchPrecisionScoreMet())
+                            {
+                                matched = true;
+                                bestScore = Math.Max(bestScore, actionMatch.Score);
+                            }
+                        }
+                    }
+
+                    if (matched)
+                    {
+                        r.Score = bestScore;
+                        filtered.Add(r);
+                    }
+                }
+
+                if (filtered.Count == 0)
+                {
+                    History.SelectedIndex = -1;
+                    History.SelectedItem = null;
+                }
+                else
+                {
+                    History.AddResults(filtered, id);
+                }
             }
             else
             {
-                History.AddResults(results, id);
+                if (results.Count == 0)
+                {
+                    History.SelectedIndex = -1;
+                    History.SelectedItem = null;
+                }
+                else
+                {
+                    History.AddResults(results, id);
+                }
             }
 
             NotifyUiStatusChanged();
@@ -2418,11 +2529,18 @@ namespace Flow.Launcher.ViewModel
             return selected;
         }
 
-        internal bool CanRemoveSelectedHistoryItem()
+        internal bool CanRemoveSelectedHistoryItem(bool isCaretAtEnd = true)
         {
-            return (HistorySelected() || QueryResultsSelected())
-                   && string.IsNullOrEmpty(QueryText)
-                   && SelectedResults.SelectedItem?.Result is LastOpenedHistoryResult;
+            if (SelectedResults?.SelectedItem?.Result is not LastOpenedHistoryResult)
+                return false;
+
+            if (QueryResultsSelected())
+                return string.IsNullOrEmpty(QueryText);
+
+            if (HistorySelected())
+                return string.IsNullOrEmpty(QueryText) || isCaretAtEnd;
+
+            return false;
         }
 
         internal bool ResultsSelected(ResultsViewModel results)
@@ -2671,6 +2789,9 @@ namespace Flow.Launcher.ViewModel
             // When application is exiting, we should not show the main window
             if (!BypassLoadingOrExitingCheck && App.LoadingOrExiting) return;
 
+            var transitioningFromHidden = !_isWindowVisibleForIme;
+            _isWindowVisibleForIme = true;
+
             Interlocked.Increment(ref _visibilityVersion);
 
             // When application is exiting, the Application.Current will be null
@@ -2700,16 +2821,18 @@ namespace Flow.Launcher.ViewModel
                 }
             }, DispatcherPriority.Render);
 
+            // Switch keyboard layout only when transitioning from hidden to shown,
+            // before MainWindowVisibilityStatus triggers Focus() and schedules consumption.
+            if (transitioningFromHidden && StartWithEnglishMode)
+            {
+                ApplyEnglishImeOnActivation = true;
+                Win32Helper.SwitchToEnglishKeyboardLayout(true);
+            }
+
             // Update WPF properties
             MainWindowVisibility = Visibility.Visible;
             MainWindowVisibilityStatus = true;
             VisibilityChanged?.Invoke(this, new VisibilityChangedEventArgs { IsVisible = true });
-
-            // Switch keyboard layout
-            if (StartWithEnglishMode)
-            {
-                Win32Helper.SwitchToEnglishKeyboardLayout(true);
-            }
 
             // Show the taskbar if the setting is enabled
             if (Settings.ShowTaskbarWhenInvoked && !_taskbarShownByFlow)
@@ -2768,6 +2891,8 @@ namespace Flow.Launcher.ViewModel
 
             // Flip logical visibility status immediately once cloaked so ToggleFlowLauncher()
             // never requires two presses while async reset/delay completes.
+            _isWindowVisibleForIme = false;
+            ApplyEnglishImeOnActivation = false;
             MainWindowVisibilityStatus = false;
             VisibilityChanged?.Invoke(this, new VisibilityChangedEventArgs { IsVisible = false });
             if (Volatile.Read(ref _visibilityVersion) != hideVersion)

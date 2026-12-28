@@ -186,7 +186,7 @@
                         Text="{DynamicResource searchFilter_clearAll}" />
                 </StackPanel>
             </Button>
-            <ItemsControl Margin="12 6 4 2" ItemsSource="{Binding BarItems}">
+            <ItemsControl x:Name="BarItemsControl" Margin="12 6 4 2" ItemsSource="{Binding BarItems}">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
                         <WrapPanel />
@@ -206,6 +206,7 @@
                 Margin="8 4 10 10"
                 Padding="14 12 6 4"
                 Focusable="True"
+                KeyboardNavigation.TabNavigation="Cycle"
                 PreviewKeyDown="OnFiltersPanelPreviewKeyDown"
                 DataContext="{Binding DataContext, ElementName=FilterBar}"
                 Background="{Binding Data.PanelFill, Source={StaticResource FilterBrushes}}"

@@ -832,6 +832,7 @@
     <system:String x:Key="HotkeyOpenResultN">打开结果 #{0}</system:String>
     <system:String x:Key="HotkeyToggleHistorySearchDesc">切换历史搜索</system:String>
     <system:String x:Key="HotkeyClearSearchFiltersDesc">清除搜索筛选</system:String>
+    <system:String x:Key="HotkeyFocusSearchFiltersDesc">聚焦搜索筛选栏</system:String>
     <system:String x:Key="HotkeyRemoveHistoryItemDesc">删除选中历史记录</system:String>
     <system:String x:Key="HotkeyNavigateUpDirectoryDesc">返回上级目录</system:String>
 

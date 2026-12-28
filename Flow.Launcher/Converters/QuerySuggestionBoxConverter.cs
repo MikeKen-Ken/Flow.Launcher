@@ -17,13 +17,21 @@ public class QuerySuggestionBoxConverter : IMultiValueConverter
         // values[0] is TextBox: The textbox displaying the autocomplete suggestion
         // values[1] is ResultViewModel: Currently selected item in the list
         // values[2] is string: Query text
+        // values[3] is bool (optional): IsQueryResultsActive
+        // values[4] is bool (optional): IsImeComposing
         if (
-            values.Length != 3 ||
+            values.Length is not (3 or 5) ||
             values[0] is not TextBox queryTextBox ||
             values[1] is null ||
             values[2] is not string queryText ||
             string.IsNullOrEmpty(queryText)
         )
+            return string.Empty;
+
+        if (values.Length >= 4 && values[3] is bool isQueryResultsActive && !isQueryResultsActive)
+            return string.Empty;
+
+        if (values.Length >= 5 && values[4] is bool isImeComposing && isImeComposing)
             return string.Empty;
 
         if (values[1] is not ResultViewModel selectedItem)

@@ -115,14 +115,26 @@ public partial class QueryFilterContentPicker : UserControl
     {
         Dispatcher.BeginInvoke(() =>
         {
+            if (!IsVisible)
+            {
+                return;
+            }
+
             if (ContentBox.IsEnabled)
             {
+                ContentBox.Focus();
                 Keyboard.Focus(ContentBox);
                 ContentBox.SelectAll();
+            }
+            else if (ClearButton is { IsVisible: true, IsEnabled: true, Focusable: true })
+            {
+                ClearButton.Focus();
+                Keyboard.Focus(ClearButton);
             }
             else
             {
                 Focus();
+                Keyboard.Focus(this);
             }
         }, System.Windows.Threading.DispatcherPriority.Input);
     }

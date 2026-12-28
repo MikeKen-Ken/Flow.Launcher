@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Flow.Launcher.SearchFilters;
 
@@ -126,6 +127,28 @@ public partial class QueryFilterSizePicker : UserControl
         {
             _suppress = false;
         }
+    }
+
+    internal void FocusFirstControl()
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (!IsVisible)
+            {
+                return;
+            }
+
+            if (MinSlider is { IsVisible: true, IsEnabled: true, Focusable: true })
+            {
+                MinSlider.Focus();
+                Keyboard.Focus(MinSlider);
+            }
+            else
+            {
+                Focus();
+                Keyboard.Focus(this);
+            }
+        }, DispatcherPriority.Input);
     }
 
     private void OnPreviewKeyDown(object sender, KeyEventArgs e)

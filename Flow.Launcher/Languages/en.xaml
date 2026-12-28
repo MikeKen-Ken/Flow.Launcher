@@ -825,6 +825,7 @@
     <system:String x:Key="HotkeyOpenResultN">Open result #{0}</system:String>
     <system:String x:Key="HotkeyToggleHistorySearchDesc">Toggle History Search</system:String>
     <system:String x:Key="HotkeyClearSearchFiltersDesc">Clear Search Filters</system:String>
+    <system:String x:Key="HotkeyFocusSearchFiltersDesc">Focus Search Filters</system:String>
     <system:String x:Key="HotkeyRemoveHistoryItemDesc">Remove Selected History Item</system:String>
     <system:String x:Key="HotkeyNavigateUpDirectoryDesc">Navigate to Parent Directory</system:String>
 
