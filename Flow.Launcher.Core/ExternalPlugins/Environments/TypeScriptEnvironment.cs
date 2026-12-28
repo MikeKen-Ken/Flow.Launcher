@@ -1,11 +1,8 @@
 ﻿using System.Collections.Generic;
 using System.IO;
-using Droplex;
 using Flow.Launcher.Core.Plugin;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin;
-using Flow.Launcher.Plugin.SharedCommands;
-using Microsoft.VisualStudio.Threading;
 
 namespace Flow.Launcher.Core.ExternalPlugins.Environments
 {
@@ -19,8 +16,11 @@ namespace Flow.Launcher.Core.ExternalPlugins.Environments
 
         internal override string EnvPath => Path.Combine(DataLocation.PluginEnvironmentsPath, EnvName);
 
-        internal override string InstallPath => Path.Combine(EnvPath, "Node-v16.18.0");
-        internal override string ExecutablePath => Path.Combine(InstallPath, "node-v16.18.0-win-x64\\node.exe");
+        internal override string InstallPath => EnvPath;
+
+        internal override string ExecutablePath => Path.Combine(InstallPath, "node.exe");
+
+        internal override string FileDialogFilter => "Node.js|node.exe";
 
         internal override string PluginsSettingsFilePath
         {
@@ -30,26 +30,10 @@ namespace Flow.Launcher.Core.ExternalPlugins.Environments
 
         internal TypeScriptEnvironment(List<PluginMetadata> pluginMetadataList, PluginsSettings pluginSettings) : base(pluginMetadataList, pluginSettings) { }
 
-        private JoinableTaskFactory JTF { get; } = new JoinableTaskFactory(new JoinableTaskContext());
-
         internal override void InstallEnvironment()
         {
-            FilesFolders.RemoveFolderIfExists(InstallPath, (s) => API.ShowMsgBox(s));
-
-            JTF.Run(async () =>
-            {
-                try
-                {
-                    await DroplexPackage.Drop(App.nodejs_16_18_0, InstallPath);
-
-                    PluginsSettingsFilePath = ExecutablePath;
-                }
-                catch (System.Exception e)
-                {
-                    API.ShowMsgError(Localize.failToInstallTypeScriptEnv());
-                    API.LogException(ClassName, "Failed to install TypeScript environment", e);
-                }
-            });
+            // Automatic download of EOL Node.js 16.18.0 via Droplex is disabled; users configure a modern Node.js installation explicitly.
+            API.LogWarn(ClassName, "Automatic Node.js runtime download is disabled. Please configure a local Node.js executable path.");
         }
 
         internal override PluginPair CreatePluginPair(string filePath, PluginMetadata metadata)

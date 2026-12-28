@@ -82,8 +82,52 @@ namespace Flow.Launcher.Core.Plugin
             return results;
         }
 
+        private static readonly HashSet<string> AllowedPublicApiMethods = new(StringComparer.Ordinal)
+        {
+            nameof(IPublicAPI.ChangeQuery),
+            nameof(IPublicAPI.ReQuery),
+            nameof(IPublicAPI.BackToQueryResults),
+            nameof(IPublicAPI.ShowMainWindow),
+            nameof(IPublicAPI.HideMainWindow),
+            nameof(IPublicAPI.FocusQueryTextBox),
+            nameof(IPublicAPI.IsMainWindowVisible),
+            nameof(IPublicAPI.IsApplicationDarkTheme),
+            nameof(IPublicAPI.IsGameModeOn),
+            nameof(IPublicAPI.SetGameMode),
+            nameof(IPublicAPI.ToggleGameMode),
+            nameof(IPublicAPI.CopyToClipboard),
+            nameof(IPublicAPI.ShowMsg),
+            nameof(IPublicAPI.ShowMsgError),
+            nameof(IPublicAPI.ShowMsgBox),
+            nameof(IPublicAPI.StartLoadingBar),
+            nameof(IPublicAPI.StopLoadingBar),
+            nameof(IPublicAPI.SavePluginSettings),
+            nameof(IPublicAPI.GetTranslation),
+            nameof(IPublicAPI.FuzzySearch),
+            nameof(IPublicAPI.LogDebug),
+            nameof(IPublicAPI.LogInfo),
+            nameof(IPublicAPI.LogWarn),
+            nameof(IPublicAPI.LogError),
+            nameof(IPublicAPI.CheckForNewUpdate),
+            nameof(IPublicAPI.OpenSettingDialog),
+        };
+
         protected void ExecuteFlowLauncherAPI(string method, object[] parameters)
         {
+            if (string.IsNullOrWhiteSpace(method) || !AllowedPublicApiMethods.Contains(method))
+            {
+                Context?.API?.LogWarn(
+                    nameof(JsonRPCPluginBase),
+                    $"Blocked disallowed IPublicAPI method call '{method ?? "<null>"}' from JsonRPC plugin '{Context?.CurrentPluginMetadata?.Name ?? Context?.CurrentPluginMetadata?.ID ?? "unknown"}'");
+                return;
+            }
+
+            parameters ??= Array.Empty<object>();
+            if (parameters.Any(param => param == null))
+            {
+                return;
+            }
+
             var parametersTypeArray = parameters.Select(param => param.GetType()).ToArray();
             var methodInfo = typeof(IPublicAPI).GetMethod(method, parametersTypeArray);
 

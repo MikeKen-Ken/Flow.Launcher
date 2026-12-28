@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Windows;
 using System.Windows.Forms;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin;
@@ -57,62 +56,23 @@ namespace Flow.Launcher.Core.ExternalPlugins.Environments
             var resolvedPath = ResolvedPluginsSettingsFilePath;
             if (!string.IsNullOrEmpty(resolvedPath) && FilesFolders.FileExists(resolvedPath))
             {
-                // Ensure latest only if user is using Flow's environment setup.
+                // Preserve existing user-installed or legacy PluginEnvironments runtime without wiping it.
                 if (resolvedPath.StartsWith(EnvPath, StringComparison.OrdinalIgnoreCase))
                     EnsureLatestInstalled(ExecutablePath, resolvedPath, EnvPath);
 
-                // Ensure the path is updated in settings in case environment was updated
+                // Ensure the path is updated in settings
                 resolvedPath = ResolvedPluginsSettingsFilePath;
                 return SetPathForPluginPairs(resolvedPath, Language);
             }
 
-            var noRuntimeMessage = Localize.runtimePluginInstalledChooseRuntimePrompt(Language, EnvName, Environment.NewLine);
-            if (API.ShowMsgBox(noRuntimeMessage, string.Empty, MessageBoxButton.YesNo) == MessageBoxResult.No)
+            var msg = Localize.runtimePluginChooseRuntimeExecutable(EnvName);
+            var selectedFile = GetFileFromDialog(msg, FileDialogFilter);
+            if (!string.IsNullOrEmpty(selectedFile))
             {
-                var msg = Localize.runtimePluginChooseRuntimeExecutable(EnvName);
-
-                var selectedFile = GetFileFromDialog(msg, FileDialogFilter);
-
-                if (!string.IsNullOrEmpty(selectedFile))
-                {
-                    PluginsSettingsFilePath = selectedFile;
-                }
-                // Nothing selected because user pressed cancel from the file dialog window
-                else
-                {
-                    var forceDownloadMessage = Localize.runtimeExecutableInvalidChooseDownload(Language, EnvName, Environment.NewLine);
-
-                    // Let users select valid path or choose to download
-                    while (string.IsNullOrEmpty(selectedFile))
-                    {
-                        if (API.ShowMsgBox(forceDownloadMessage, string.Empty, MessageBoxButton.YesNo) == MessageBoxResult.Yes)
-                        {
-                            // Continue select file
-                            selectedFile = GetFileFromDialog(msg, FileDialogFilter);
-                        }
-                        else
-                        {
-                            // User selected no, break the loop
-                            break;
-                        }
-                    }
-
-                    if (!string.IsNullOrEmpty(selectedFile))
-                    {
-                        PluginsSettingsFilePath = selectedFile;
-                    }
-                    else
-                    {
-                        InstallEnvironment();
-                    }
-                }
-            }
-            else
-            {
-                InstallEnvironment();
+                PluginsSettingsFilePath = selectedFile;
             }
 
-            // Ensure the path is updated when user has chosen to install or select environment executable
+            // Ensure the path is updated when user has selected an environment executable
             resolvedPath = ResolvedPluginsSettingsFilePath;
             if (FilesFolders.FileExists(resolvedPath))
             {
@@ -133,11 +93,12 @@ namespace Flow.Launcher.Core.ExternalPlugins.Environments
 
         private void EnsureLatestInstalled(string expectedPath, string currentPath, string installedDirPath)
         {
-            if (expectedPath == currentPath) return;
-
-            FilesFolders.RemoveFolderIfExists(installedDirPath, (s) => API.ShowMsgBox(s));
-
-            InstallEnvironment();
+            // Never wipe existing user-installed or legacy PluginEnvironments runtime directories on mismatch.
+            if (!string.Equals(expectedPath, currentPath, StringComparison.OrdinalIgnoreCase))
+            {
+                API.LogInfo(ClassName,
+                    $"Keeping existing {EnvName} runtime at '{currentPath}' (managed auto-install disabled).");
+            }
         }
 
         internal abstract PluginPair CreatePluginPair(string filePath, PluginMetadata metadata);
