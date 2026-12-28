@@ -563,6 +563,28 @@ namespace Flow.Launcher
             }
         }
 
+        internal static bool ShouldHideAfterDeactivated(
+            bool isDialogJumpWindowUnderDialog,
+            int hideOnLostFocusSuspension,
+            bool mainWindowVisibilityStatus,
+            bool hideWhenDeactivated,
+            bool externalPreviewVisible,
+            bool isActive,
+            bool isKeyboardFocusWithin,
+            bool waitedForAnimationDelay)
+        {
+            if (isDialogJumpWindowUnderDialog
+                || hideOnLostFocusSuspension > 0
+                || !mainWindowVisibilityStatus
+                || isActive
+                || (waitedForAnimationDelay && isKeyboardFocusWithin))
+            {
+                return false;
+            }
+
+            return hideWhenDeactivated && !externalPreviewVisible;
+        }
+
         private async void OnDeactivated(object sender, EventArgs e)
         {
             _imeTracker.Reset();
@@ -583,23 +605,33 @@ namespace Flow.Launcher
                 // Need time to initialize the main query window animation.
                 // This also stops the mainwindow from flickering occasionally after Settings window is opened
                 // and always after Settings window is closed.
+                var waitedForAnimationDelay = false;
                 if (_settings.UseAnimation)
                 {
+                    waitedForAnimationDelay = true;
                     await Task.Delay(100);
                 }
 
                 // Skip hide if the user re-activated the launcher or focused back inside during the delay.
-                if (_hideOnLostFocusSuspension > 0 || IsActive || IsKeyboardFocusWithin)
+                // When UseAnimation is false, OnDeactivated runs synchronously inside WM_ACTIVATE(WA_INACTIVE)
+                // before WM_KILLFOCUS clears WPF's Keyboard.FocusedElement, so IsKeyboardFocusWithin is still
+                // true and must only be checked after the async delay.
+                if (!ShouldHideAfterDeactivated(
+                    _viewModel.IsDialogJumpWindowUnderDialog(),
+                    _hideOnLostFocusSuspension,
+                    _viewModel.MainWindowVisibilityStatus,
+                    _settings.HideWhenDeactivated,
+                    _viewModel.ExternalPreviewVisible,
+                    IsActive,
+                    IsKeyboardFocusWithin,
+                    waitedForAnimationDelay))
                 {
                     return;
                 }
 
-                if (_settings.HideWhenDeactivated && !_viewModel.ExternalPreviewVisible)
-                {
-                    _viewModel.ClockPanelOpacity = 0.0;
-                    _viewModel.SearchIconOpacity = 0.0;
-                    _viewModel.Hide();
-                }
+                _viewModel.ClockPanelOpacity = 0.0;
+                _viewModel.SearchIconOpacity = 0.0;
+                _viewModel.Hide();
             }
         }
 

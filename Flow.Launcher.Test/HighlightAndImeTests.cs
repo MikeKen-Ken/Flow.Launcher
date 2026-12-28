@@ -3,9 +3,11 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Threading;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Flow.Launcher.Converters;
 using Flow.Launcher.Helper;
 using Flow.Launcher.Infrastructure.UserSettings;
@@ -300,6 +302,180 @@ public class HighlightAndImeTests
         {
             Assert.That(xaml, Does.Not.Contain("Text=\"{Binding Result.Title}\""));
             Assert.That(xaml, Does.Not.Contain("<Grid.Resources>"));
+        });
+    }
+
+    [Test]
+    public void MainWindow_ShouldHideAfterDeactivated_HandlesSyncAndDelayedFocusStates()
+    {
+        Assert.Multiple(() =>
+        {
+            // UseAnimation=false: WM_ACTIVATE(WA_INACTIVE) runs before WM_KILLFOCUS clears IsKeyboardFocusWithin.
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(
+                isDialogJumpWindowUnderDialog: false,
+                hideOnLostFocusSuspension: 0,
+                mainWindowVisibilityStatus: true,
+                hideWhenDeactivated: true,
+                externalPreviewVisible: false,
+                isActive: false,
+                isKeyboardFocusWithin: true,
+                waitedForAnimationDelay: false), Is.True);
+
+            // UseAnimation=true after delay with focus lost.
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(
+                isDialogJumpWindowUnderDialog: false,
+                hideOnLostFocusSuspension: 0,
+                mainWindowVisibilityStatus: true,
+                hideWhenDeactivated: true,
+                externalPreviewVisible: false,
+                isActive: false,
+                isKeyboardFocusWithin: false,
+                waitedForAnimationDelay: true), Is.True);
+
+            // UseAnimation=true after delay when focus returned inside.
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(
+                isDialogJumpWindowUnderDialog: false,
+                hideOnLostFocusSuspension: 0,
+                mainWindowVisibilityStatus: true,
+                hideWhenDeactivated: true,
+                externalPreviewVisible: false,
+                isActive: false,
+                isKeyboardFocusWithin: true,
+                waitedForAnimationDelay: true), Is.False);
+
+            // Guards that always suppress hide.
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 0, true, true, false, isActive: true, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 0, true, true, false, isActive: true, isKeyboardFocusWithin: false, waitedForAnimationDelay: true), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 1, true, true, false, isActive: false, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(true, 0, true, true, false, isActive: false, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 0, false, true, false, isActive: false, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 0, true, false, false, isActive: false, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+            Assert.That(MainWindow.ShouldHideAfterDeactivated(false, 0, true, true, true, isActive: false, isKeyboardFocusWithin: false, waitedForAnimationDelay: false), Is.False);
+        });
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void MainWindow_ShouldHideAfterDeactivated_RealWpfDeactivationWithoutAnimationDelayStillHides()
+    {
+        var launcherWindow = new Window
+        {
+            Width = 200,
+            Height = 100,
+            Left = -2000,
+            Top = -2000,
+            ShowInTaskbar = false,
+            ShowActivated = true
+        };
+        var textBox = new TextBox();
+        launcherWindow.Content = textBox;
+
+        var otherWindow = new Window
+        {
+            Width = 200,
+            Height = 100,
+            Left = -2000,
+            Top = -1800,
+            ShowInTaskbar = false,
+            ShowActivated = true
+        };
+
+        var deactivatedFired = false;
+        bool observedIsActive = true;
+        bool observedIsKeyboardFocusWithin = false;
+        bool syncShouldHide = false;
+        bool delayedCaptured = false;
+        bool delayedIsActive = true;
+        bool delayedIsKeyboardFocusWithin = true;
+        bool delayedShouldHide = false;
+
+        DispatcherTimer delayTimer = null;
+        DispatcherTimer timeoutTimer = null;
+
+        launcherWindow.Deactivated += (_, _) =>
+        {
+            if (deactivatedFired)
+                return;
+
+            deactivatedFired = true;
+            observedIsActive = launcherWindow.IsActive;
+            observedIsKeyboardFocusWithin = launcherWindow.IsKeyboardFocusWithin;
+            syncShouldHide = MainWindow.ShouldHideAfterDeactivated(
+                isDialogJumpWindowUnderDialog: false,
+                hideOnLostFocusSuspension: 0,
+                mainWindowVisibilityStatus: true,
+                hideWhenDeactivated: true,
+                externalPreviewVisible: false,
+                isActive: observedIsActive,
+                isKeyboardFocusWithin: observedIsKeyboardFocusWithin,
+                waitedForAnimationDelay: false);
+        };
+
+        launcherWindow.ContentRendered += (_, _) =>
+        {
+            launcherWindow.Activate();
+            textBox.Focus();
+            Keyboard.Focus(textBox);
+
+            otherWindow.Show();
+            otherWindow.Activate();
+
+            delayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+            delayTimer.Tick += (_, _) =>
+            {
+                delayTimer.Stop();
+                timeoutTimer?.Stop();
+                delayedCaptured = true;
+                delayedIsActive = launcherWindow.IsActive;
+                delayedIsKeyboardFocusWithin = launcherWindow.IsKeyboardFocusWithin;
+                delayedShouldHide = MainWindow.ShouldHideAfterDeactivated(
+                    isDialogJumpWindowUnderDialog: false,
+                    hideOnLostFocusSuspension: 0,
+                    mainWindowVisibilityStatus: true,
+                    hideWhenDeactivated: true,
+                    externalPreviewVisible: false,
+                    isActive: delayedIsActive,
+                    isKeyboardFocusWithin: delayedIsKeyboardFocusWithin,
+                    waitedForAnimationDelay: true);
+                otherWindow.Close();
+                launcherWindow.Close();
+            };
+            delayTimer.Start();
+        };
+
+        timeoutTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        timeoutTimer.Tick += (_, _) =>
+        {
+            timeoutTimer.Stop();
+            delayTimer?.Stop();
+            otherWindow.Close();
+            launcherWindow.Close();
+        };
+        timeoutTimer.Start();
+
+        try
+        {
+            launcherWindow.ShowDialog();
+        }
+        finally
+        {
+            timeoutTimer?.Stop();
+            delayTimer?.Stop();
+            if (otherWindow.IsLoaded)
+                otherWindow.Close();
+            if (launcherWindow.IsLoaded)
+                launcherWindow.Close();
+        }
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(deactivatedFired, Is.True, "Expected real WPF Deactivated event to fire.");
+            Assert.That(delayedCaptured, Is.True, "Expected delayed deactivation check to complete before timeout.");
+            Assert.That(observedIsActive, Is.False);
+            Assert.That(syncShouldHide, Is.True,
+                $"Expected sync hide when UseAnimation is false (IsActive={observedIsActive}, IsKeyboardFocusWithin={observedIsKeyboardFocusWithin}).");
+            Assert.That(delayedShouldHide, Is.True,
+                $"Expected delayed hide after focus leaves window (IsActive={delayedIsActive}, IsKeyboardFocusWithin={delayedIsKeyboardFocusWithin}).");
         });
     }
 }
