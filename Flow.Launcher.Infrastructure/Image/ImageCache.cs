@@ -9,9 +9,19 @@ namespace Flow.Launcher.Infrastructure.Image
 {
     public class ImageCache
     {
-        private const int MaxCached = 150;
+        public const int DefaultMaxCached = 150;
 
-        private ConcurrentLfu<(string, bool), ImageSource> CacheManager { get; set; } = new(MaxCached);
+        private ConcurrentLfu<(string, bool), ImageSource> CacheManager { get; }
+
+        public ImageCache() : this(DefaultMaxCached)
+        {
+        }
+
+        public ImageCache(int maxCached)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxCached);
+            CacheManager = new ConcurrentLfu<(string, bool), ImageSource>(maxCached);
+        }
 
         public void Initialize(IEnumerable<(string, bool)> usage)
         {

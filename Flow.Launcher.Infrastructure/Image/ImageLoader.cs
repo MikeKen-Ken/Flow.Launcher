@@ -20,12 +20,26 @@ namespace Flow.Launcher.Infrastructure.Image
     {
         private static readonly string ClassName = nameof(ImageLoader);
 
-        private static readonly ImageCache ImageCache = new();
+        internal const int ListIconCacheCapacity = 150;
+        internal const int PreviewImageCacheCapacity = 24;
+        private static readonly TimeSpan PreloadDelay = TimeSpan.FromSeconds(2);
+        private const int PreloadMaxConcurrency = 2;
+
+        private static readonly ImageCache ImageCache = new(ListIconCacheCapacity);
+        private static readonly ImageCache PreviewImageCache = new(PreviewImageCacheCapacity);
         private static Lock storageLock { get; } = new();
         private static BinaryStorage<List<(string, bool)>> _storage;
         private static readonly ConcurrentDictionary<string, string> GuidToKey = new();
         private static int _pruningGuidMap;
-        private static ImageHashGenerator _hashGenerator;
+        private static readonly Lock _preloadLock = new();
+        private static CancellationTokenSource _preloadCts;
+        private static Task _preloadTask = Task.CompletedTask;
+        private static IImageHashGenerator _hashGenerator = new ImageHashGenerator();
+        internal static IImageHashGenerator HashGenerator
+        {
+            get => _hashGenerator ??= new ImageHashGenerator();
+            set => _hashGenerator = value ?? new ImageHashGenerator();
+        }
         private static readonly bool EnableImageHash = true;
         private static ImageSource _defaultImage;
         private static ImageSource _missingImage;
@@ -49,37 +63,156 @@ namespace Flow.Launcher.Infrastructure.Image
                     size,
                     option);
 
+        private static ImageCache GetCache(bool loadFullImage) => loadFullImage ? PreviewImageCache : ImageCache;
+
         public static async Task InitializeAsync()
         {
             var usage = await Task.Run(() =>
             {
                 _storage = new BinaryStorage<List<(string, bool)>>("Image");
-                _hashGenerator = new ImageHashGenerator();
+                _hashGenerator ??= new ImageHashGenerator();
 
-                var usage = LoadStorageToConcurrentDictionary();
+                var loadedUsage = LoadStorageToConcurrentDictionary();
                 _storage.ClearData();
 
-                ImageCache.Initialize(usage);
+                ImageCache.Initialize(loadedUsage.Where(static x => !x.Item2));
+                PreviewImageCache.Initialize(loadedUsage.Where(static x => x.Item2).Take(PreviewImageCacheCapacity));
 
                 _defaultImage = LoadPinnedBuiltinIcon(Constant.DefaultIcon);
                 _missingImage = LoadPinnedBuiltinIcon(Constant.MissingImgIcon);
                 _loadingImage = LoadPinnedBuiltinIcon(Constant.LoadingImgIcon);
                 _folderImage = LoadPinnedBuiltinIcon(Constant.FolderIcon);
 
-                return usage;
-            });
+                return loadedUsage;
+            }).ConfigureAwait(false);
 
-            _ = Task.Run(async () =>
+            CancellationTokenSource previousCts;
+            Task previousTask;
+            lock (_preloadLock)
             {
-                await Stopwatch.InfoAsync(ClassName, "Preload images cost", async () =>
+                var preloadCts = new CancellationTokenSource();
+                previousCts = _preloadCts;
+                previousTask = _preloadTask;
+                _preloadCts = preloadCts;
+
+                var preloadToken = preloadCts.Token;
+                _preloadTask = Task.Run(async () =>
                 {
-                    foreach (var (path, isFullImage) in usage)
+                    try
                     {
-                        await LoadAsync(path, isFullImage);
+                        await Task.Delay(PreloadDelay, preloadToken).ConfigureAwait(false);
+                        await Stopwatch.InfoAsync(ClassName, "Preload images cost", async () =>
+                        {
+                            using var semaphore = new SemaphoreSlim(PreloadMaxConcurrency, PreloadMaxConcurrency);
+                            var tasks = new List<Task>(usage.Count);
+                            try
+                            {
+                                foreach (var (path, isFullImage) in usage)
+                                {
+                                    if (preloadToken.IsCancellationRequested)
+                                    {
+                                        break;
+                                    }
+
+                                    await semaphore.WaitAsync(preloadToken).ConfigureAwait(false);
+                                    tasks.Add(Task.Run(async () =>
+                                    {
+                                        try
+                                        {
+                                            await LoadAsync(path, isFullImage, cacheImage: true, preloadToken).ConfigureAwait(false);
+                                        }
+                                        catch (OperationCanceledException)
+                                        {
+                                        }
+                                        finally
+                                        {
+                                            semaphore.Release();
+                                        }
+                                    }, CancellationToken.None));
+                                }
+                            }
+                            catch (OperationCanceledException)
+                            {
+                            }
+                            finally
+                            {
+                                if (tasks.Count > 0)
+                                {
+                                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                                }
+                            }
+                        }).ConfigureAwait(false);
+                        if (!preloadToken.IsCancellationRequested)
+                        {
+                            Log.Info(ClassName, $"Number of preload images is <{ImageCache.CacheSize()}>, Images Number: {ImageCache.CacheSize()}, Unique Items {ImageCache.UniqueImagesInCache()}");
+                        }
                     }
-                });
-                Log.Info(ClassName, $"Number of preload images is <{ImageCache.CacheSize()}>, Images Number: {ImageCache.CacheSize()}, Unique Items {ImageCache.UniqueImagesInCache()}");
-            });
+                    catch (OperationCanceledException)
+                    {
+                    }
+                }, CancellationToken.None);
+            }
+
+            if (previousCts != null)
+            {
+                try
+                {
+                    previousCts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+
+                if (previousTask != null)
+                {
+                    _ = previousTask.ContinueWith(
+                        static (_, state) => ((CancellationTokenSource)state)?.Dispose(),
+                        previousCts,
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+                else
+                {
+                    previousCts.Dispose();
+                }
+            }
+        }
+
+        internal static async Task WaitForPreloadIdleForTestsAsync()
+        {
+            CancellationTokenSource cts;
+            Task task;
+            lock (_preloadLock)
+            {
+                cts = Interlocked.Exchange(ref _preloadCts, null);
+                task = _preloadTask;
+                _preloadTask = Task.CompletedTask;
+            }
+
+            if (cts != null)
+            {
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
+
+            if (task != null)
+            {
+                try
+                {
+                    await task.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                }
+            }
+
+            cts?.Dispose();
         }
 
         private static ImageSource LoadPinnedBuiltinIcon(string iconPath)
@@ -141,12 +274,18 @@ namespace Flow.Launcher.Infrastructure.Image
             Cache
         }
 
-        private static async ValueTask<ImageResult> LoadInternalAsync(string path, bool loadFullImage = false)
+        private static async ValueTask<ImageResult> LoadInternalAsync(
+            string path,
+            bool loadFullImage = false,
+            bool cacheImage = true,
+            CancellationToken cancellationToken = default)
         {
             ImageResult imageResult;
 
             try
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 if (string.IsNullOrEmpty(path))
                 {
                     return new ImageResult(MissingImage, ImageType.Error);
@@ -154,7 +293,7 @@ namespace Flow.Launcher.Infrastructure.Image
 
                 // extra scope for use of same variable name
                 {
-                    if (ImageCache.TryGetValue(path, loadFullImage, out var imageSource))
+                    if (GetCache(loadFullImage).TryGetValue(path, loadFullImage, out var imageSource))
                     {
                         return new ImageResult(imageSource, ImageType.Cache);
                     }
@@ -163,8 +302,11 @@ namespace Flow.Launcher.Infrastructure.Image
                 if (Uri.TryCreate(path, UriKind.RelativeOrAbsolute, out var uriResult)
                     && (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps))
                 {
-                    var image = await LoadRemoteImageAsync(loadFullImage, uriResult);
-                    ImageCache[path, loadFullImage] = image;
+                    var image = await LoadRemoteImageAsync(loadFullImage, uriResult, cancellationToken).ConfigureAwait(false);
+                    if (cacheImage)
+                    {
+                        GetCache(loadFullImage)[path, loadFullImage] = image;
+                    }
                     return new ImageResult(image, ImageType.ImageFile);
                 }
 
@@ -175,14 +317,32 @@ namespace Flow.Launcher.Infrastructure.Image
                     return new ImageResult(imageSource, ImageType.Data);
                 }
 
-                imageResult = await Task.Run(() => GetThumbnailResult(path, loadFullImage));
+                imageResult = await Task.Run(() =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    return GetThumbnailResult(path, loadFullImage);
+                }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (System.Exception e)
             {
+                cancellationToken.ThrowIfCancellationRequested();
+
                 try
                 {
                     // Get thumbnail may fail for certain images on the first try, retry again has proven to work
-                    imageResult = GetThumbnailResult(path, loadFullImage);
+                    imageResult = await Task.Run(() =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        return GetThumbnailResult(path, loadFullImage);
+                    }, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (System.Exception e2)
                 {
@@ -190,7 +350,10 @@ namespace Flow.Launcher.Infrastructure.Image
                     Log.Warn(ClassName, $"Failed to get thumbnail for {path} on second try: {e2.Message}");
 
                     ImageSource image = MissingImage;
-                    ImageCache[path, loadFullImage] = image;
+                    if (cacheImage && !string.IsNullOrEmpty(path))
+                    {
+                        GetCache(loadFullImage)[path, loadFullImage] = image;
+                    }
                     imageResult = new ImageResult(image, ImageType.Error);
                 }
             }
@@ -198,12 +361,16 @@ namespace Flow.Launcher.Infrastructure.Image
             return imageResult;
         }
 
-        private static async Task<BitmapImage> LoadRemoteImageAsync(bool loadFullImage, Uri uriResult)
+        private static async Task<BitmapImage> LoadRemoteImageAsync(
+            bool loadFullImage,
+            Uri uriResult,
+            CancellationToken cancellationToken = default)
         {
             // Download image from url
-            await using var resp = await Http.Http.GetStreamAsync(uriResult);
+            await using var resp = await Http.Http.GetStreamAsync(uriResult, cancellationToken).ConfigureAwait(false);
             await using var buffer = new MemoryStream();
-            await resp.CopyToAsync(buffer);
+            await resp.CopyToAsync(buffer, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
             buffer.Seek(0, SeekOrigin.Begin);
             var image = new BitmapImage();
             image.BeginInit();
@@ -388,13 +555,17 @@ namespace Flow.Launcher.Infrastructure.Image
 
         public static bool CacheContainImage(string path, bool loadFullImage = false)
         {
-            return ImageCache.ContainsKey(path, loadFullImage);
+            return GetCache(loadFullImage).ContainsKey(path, loadFullImage);
         }
 
         public static bool TryGetValue(string path, bool loadFullImage, out ImageSource image)
         {
-            return ImageCache.TryGetValue(path, loadFullImage, out image);
+            return GetCache(loadFullImage).TryGetValue(path, loadFullImage, out image);
         }
+
+        internal static int ListIconCacheSize() => ImageCache.CacheSize();
+
+        internal static int PreviewCacheSize() => PreviewImageCache.CacheSize();
 
         internal static int PruneStaleGuidEntries(
             ConcurrentDictionary<string, string> guidToKey,
@@ -413,42 +584,47 @@ namespace Flow.Launcher.Infrastructure.Image
             return removed;
         }
 
-        public static async ValueTask<ImageSource> LoadAsync(string path, bool loadFullImage = false, bool cacheImage = true)
+        public static async ValueTask<ImageSource> LoadAsync(
+            string path,
+            bool loadFullImage = false,
+            bool cacheImage = true,
+            CancellationToken cancellationToken = default)
         {
-            var imageResult = await LoadInternalAsync(path, loadFullImage);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var imageResult = await LoadInternalAsync(path, loadFullImage, cacheImage, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
 
             var img = imageResult.ImageSource;
             var isBuiltinFallback = img != null && (ReferenceEquals(img, _folderImage) || ReferenceEquals(img, _missingImage));
-            if (imageResult.ImageType != ImageType.Error && imageResult.ImageType != ImageType.Cache)
+            if (imageResult.ImageType != ImageType.Error && imageResult.ImageType != ImageType.Cache && cacheImage)
             {
-                if (cacheImage)
-                {
-                    // Populate ImageCache BEFORE registering GuidToKey so concurrent pruning never evicts a newly added key.
-                    ImageCache[path, loadFullImage] = img;
-                }
+                var targetCache = GetCache(loadFullImage);
+                // Populate targetCache BEFORE registering GuidToKey so concurrent pruning never evicts a newly added key.
+                targetCache[path, loadFullImage] = img;
 
                 if (!isBuiltinFallback)
                 {
                     // we need to get image hash
-                    string hash = EnableImageHash ? _hashGenerator.GetHashFromImage(img) : null;
+                    string hash = EnableImageHash ? HashGenerator.GetHashFromImage(img) : null;
                     if (hash != null)
                     {
                         if (GuidToKey.TryGetValue(hash, out string key))
                         {
                             // image already exists
-                            img = ImageCache[key, loadFullImage] ?? img;
-                            if (cacheImage)
-                            {
-                                ImageCache[path, loadFullImage] = img;
-                            }
+                            img = targetCache[key, loadFullImage] ?? img;
+                            targetCache[path, loadFullImage] = img;
                         }
-                        else if (cacheImage)
+                        else
                         {
                             if (GuidToKey.Count > 2048 && Interlocked.CompareExchange(ref _pruningGuidMap, 1, 0) == 0)
                             {
                                 try
                                 {
-                                    PruneStaleGuidEntries(GuidToKey, ImageCache.EnumerateEntries().Select(static x => x.Key.Item1));
+                                    PruneStaleGuidEntries(
+                                        GuidToKey,
+                                        ImageCache.EnumerateEntries().Select(static x => x.Key.Item1)
+                                            .Concat(PreviewImageCache.EnumerateEntries().Select(static x => x.Key.Item1)));
                                 }
                                 finally
                                 {

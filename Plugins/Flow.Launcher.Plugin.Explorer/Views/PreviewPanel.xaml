@@ -11,20 +11,41 @@
     mc:Ignorable="d">
     <Grid x:Name="PreviewGrid" VerticalAlignment="Stretch">
         <Grid.RowDefinitions>
-            <RowDefinition />
+            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Grid Grid.Row="0" VerticalAlignment="Center">
+
+        <!-- Media / Icon / Folder Preview (hidden when text preview is active) -->
+        <Grid
+            Grid.Row="0"
+            VerticalAlignment="Center"
+            Visibility="{Binding MediaPreviewVisibility, Mode=OneWay}">
             <Grid.RowDefinitions>
                 <RowDefinition MinHeight="96" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Image
                 Grid.Row="0"
-                MaxWidth="96"
-                MaxHeight="96"
                 Margin="5 12 8 0"
-                Source="{Binding PreviewImage, IsAsync=True, Mode=OneWay}" />
+                RenderOptions.BitmapScalingMode="HighQuality"
+                Source="{Binding PreviewImage, Mode=OneWay}"
+                Stretch="Uniform"
+                StretchDirection="DownOnly">
+                <Image.Style>
+                    <Style TargetType="{x:Type Image}">
+                        <Setter Property="MaxWidth" Value="96" />
+                        <Setter Property="MaxHeight" Value="96" />
+                        <Setter Property="HorizontalAlignment" Value="Center" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsMediaPreview}" Value="True">
+                                <Setter Property="MaxWidth" Value="{x:Static sys:Double.PositiveInfinity}" />
+                                <Setter Property="MaxHeight" Value="280" />
+                                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Image.Style>
+            </Image>
             <Grid Grid.Row="1">
                 <TextBlock
                     Margin="5 6 5 16"
@@ -36,6 +57,59 @@
                     TextWrapping="Wrap" />
             </Grid>
         </Grid>
+
+        <!-- Text / Code / JSON / Markdown 64KB Read-Only Preview -->
+        <Grid
+            Grid.Row="0"
+            VerticalAlignment="Stretch"
+            Visibility="{Binding TextPreviewVisibility, Mode=OneWay}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <DockPanel Grid.Row="0" Margin="5 8 8 6" LastChildFill="True">
+                <Image
+                    Width="20"
+                    Height="20"
+                    Margin="0 0 8 0"
+                    VerticalAlignment="Center"
+                    DockPanel.Dock="Left"
+                    Source="{Binding PreviewImage, Mode=OneWay}"
+                    Stretch="Uniform" />
+                <TextBlock
+                    Margin="0"
+                    VerticalAlignment="Center"
+                    Style="{DynamicResource PreviewItemTitleStyle}"
+                    Text="{Binding FileName, Mode=OneWay}"
+                    TextAlignment="Left"
+                    TextTrimming="CharacterEllipsis"
+                    TextWrapping="NoWrap" />
+            </DockPanel>
+            <Border
+                Grid.Row="1"
+                Margin="5 0 8 8"
+                Padding="8"
+                BorderBrush="{Binding Fill, ElementName=PreviewSep}"
+                BorderThickness="1"
+                CornerRadius="4">
+                <ScrollViewer
+                    x:Name="PreviewScrollViewer"
+                    Focusable="False"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+                    <TextBlock
+                        Margin="0"
+                        FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI"
+                        FontSize="11.5"
+                        LineHeight="17"
+                        Style="{DynamicResource PreviewItemSubTitleStyle}"
+                        Text="{Binding TextPreview, Mode=OneWay}"
+                        TextAlignment="Left"
+                        TextWrapping="Wrap" />
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
         <StackPanel Grid.Row="1">
             <Rectangle
                 x:Name="PreviewSep"
@@ -44,10 +118,38 @@
                 Margin="0 0 5 0"
                 HorizontalAlignment="Stretch"
                 Style="{DynamicResource SeparatorStyle}" />
-            <TextBlock
-                Margin="5 8 8 8"
-                Style="{DynamicResource PreviewItemSubTitleStyle}"
-                Text="{Binding FilePath, Mode=OneWay}" />
+            <DockPanel Margin="5 6 8 6" LastChildFill="True">
+                <Button
+                    x:Name="CopyPathButton"
+                    Width="26"
+                    Height="26"
+                    Margin="6 0 0 0"
+                    Padding="0"
+                    VerticalAlignment="Center"
+                    AutomationProperties.Name="{DynamicResource plugin_explorer_copypath}"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Click="OnCopyPathClick"
+                    Cursor="Hand"
+                    DockPanel.Dock="Right"
+                    Focusable="False"
+                    ToolTip="{DynamicResource plugin_explorer_copypath}">
+                    <TextBlock
+                        FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                        FontSize="12"
+                        Foreground="{Binding Foreground, ElementName=FilePathTextBlock}"
+                        Opacity="0.72"
+                        Text="&#xE8C8;" />
+                </Button>
+                <TextBlock
+                    x:Name="FilePathTextBlock"
+                    Margin="0 2 0 2"
+                    VerticalAlignment="Center"
+                    Style="{DynamicResource PreviewItemSubTitleStyle}"
+                    Text="{Binding FilePath, Mode=OneWay}"
+                    TextTrimming="CharacterEllipsis"
+                    ToolTip="{Binding FilePath, Mode=OneWay}" />
+            </DockPanel>
             <Rectangle
                 Width="Auto"
                 Height="1"

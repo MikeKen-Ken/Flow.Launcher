@@ -1,8 +1,11 @@
 ﻿using System;
+using System.Buffers;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -43,6 +46,30 @@ internal sealed class ExplorerPreviewDescriptor : IHostedPreviewDescriptor
 public partial class PreviewPanel : UserControl
 {
     private static readonly string ClassName = nameof(PreviewPanel);
+    internal const int PreviewDebounceMs = 50;
+    internal const int MaxTextPreviewBytes = 64 * 1024;
+
+    private static readonly UTF8Encoding Utf8NoThrow = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+
+    private static readonly HashSet<string> MediaExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tiff", ".tif", ".ico", ".webp", ".svg"
+    };
+
+    private static readonly HashSet<string> TextPreviewExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".txt", ".md", ".markdown", ".json", ".jsonc", ".yaml", ".yml", ".xml", ".xaml",
+        ".csproj", ".sln", ".props", ".targets", ".config", ".ini", ".toml", ".csv", ".tsv", ".log",
+        ".cs", ".fs", ".vb", ".cpp", ".c", ".h", ".hpp", ".py", ".js", ".jsx", ".ts", ".tsx",
+        ".mjs", ".cjs", ".html", ".htm", ".css", ".scss", ".less", ".sql", ".sh", ".bash", ".zsh",
+        ".ps1", ".psm1", ".bat", ".cmd", ".rs", ".go", ".java", ".kt", ".kts", ".swift", ".rb",
+        ".php", ".lua", ".r", ".env", ".gitignore", ".gitattributes", ".editorconfig", ".dockerfile", ".makefile"
+    };
+
+    private static readonly HashSet<string> TextPreviewFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "README", "LICENSE", "CHANGELOG", "Dockerfile", "Makefile"
+    };
 
     [ThreadStatic]
     private static PreviewPanel? _hostPanel;
@@ -53,7 +80,7 @@ public partial class PreviewPanel : UserControl
     public string FileName { get; private set; } = string.Empty;
 
     [ObservableProperty]
-    private string _fileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+    private string _fileSize = string.Empty;
 
     [ObservableProperty]
     private string _createdAt = "";
@@ -64,10 +91,26 @@ public partial class PreviewPanel : UserControl
     [ObservableProperty]
     private ImageSource? _previewImage;
 
+    [ObservableProperty]
+    private bool _isMediaPreview;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TextPreviewVisibility))]
+    [NotifyPropertyChangedFor(nameof(MediaPreviewVisibility))]
+    private string _textPreview = string.Empty;
+
     private CancellationTokenSource? _cts;
     private ResultType _type;
     private bool _needsReload;
     private Settings Settings { get; set; }
+
+    public Visibility TextPreviewVisibility => string.IsNullOrEmpty(TextPreview)
+        ? Visibility.Collapsed
+        : Visibility.Visible;
+
+    public Visibility MediaPreviewVisibility => string.IsNullOrEmpty(TextPreview)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
 
     public Visibility FileSizeVisibility => Settings.ShowFileSizeInPreviewPanel
         ? Visibility.Visible
@@ -89,6 +132,7 @@ public partial class PreviewPanel : UserControl
     private PreviewPanel(Settings settings)
     {
         Settings = settings;
+        _fileSize = GetLoadingText();
         InitializeComponent();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -129,6 +173,7 @@ public partial class PreviewPanel : UserControl
         _type = metadata.Type;
         FilePath = metadata.FilePath;
         FileName = Path.GetFileName(metadata.FilePath);
+        IsMediaPreview = IsMediaFile(metadata.FilePath, metadata.Type);
         _needsReload = false;
 
         OnPropertyChanged(nameof(FilePath));
@@ -145,7 +190,29 @@ public partial class PreviewPanel : UserControl
     {
         DisposeCts();
         PreviewImage = null;
+        TextPreview = string.Empty;
         _needsReload = true;
+    }
+
+    internal void ScrollPreview(int pageDelta)
+    {
+        if (PreviewScrollViewer is null || PreviewScrollViewer.Visibility != Visibility.Visible || pageDelta == 0)
+            return;
+
+        var step = PreviewScrollViewer.ViewportHeight > 0
+            ? PreviewScrollViewer.ViewportHeight * 0.85
+            : 120.0;
+        var target = PreviewScrollViewer.VerticalOffset + (pageDelta * step);
+        var clamped = Math.Clamp(target, 0, PreviewScrollViewer.ScrollableHeight);
+        PreviewScrollViewer.ScrollToVerticalOffset(clamped);
+    }
+
+    private void OnCopyPathClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(FilePath))
+        {
+            Main.Context?.API?.CopyToClipboard(FilePath, directCopy: false, showDefaultNotification: true);
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -167,10 +234,12 @@ public partial class PreviewPanel : UserControl
         DisposeCts();
         if (resetMetadata)
         {
-            FileSize = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+            FileSize = GetLoadingText();
             CreatedAt = string.Empty;
             LastModifiedAt = string.Empty;
             PreviewImage = null;
+            TextPreview = string.Empty;
+            PreviewScrollViewer?.ScrollToHome();
         }
 
         _cts = new CancellationTokenSource();
@@ -187,8 +256,164 @@ public partial class PreviewPanel : UserControl
         var timeFormat = settings.PreviewPanelTimeFormat;
         var showAge = settings.ShowFileAgeInPreviewPanel;
 
-        _ = LoadMetadataAsync(settings, filePath, type, showFileSize, showCreated, showModified, dateFormat, timeFormat, showAge, token);
-        _ = LoadImageAsync(filePath, token);
+        _ = LoadDebouncedPreviewAsync(settings, filePath, type, showFileSize, showCreated, showModified, dateFormat, timeFormat, showAge, token);
+    }
+
+    private async Task LoadDebouncedPreviewAsync(
+        Settings settings,
+        string filePath,
+        ResultType type,
+        bool showFileSize,
+        bool showCreated,
+        bool showModified,
+        string dateFormat,
+        string timeFormat,
+        bool showAge,
+        CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(PreviewDebounceMs, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested)
+                return;
+
+            var metadataTask = LoadMetadataAsync(settings, filePath, type, showFileSize, showCreated, showModified, dateFormat, timeFormat, showAge, token);
+            var imageTask = LoadImageAsync(filePath, token);
+            var textTask = type == ResultType.File && IsTextPreviewFile(filePath)
+                ? LoadTextPreviewAsync(filePath, token)
+                : Task.CompletedTask;
+
+            await Task.WhenAll(metadataTask, imageTask, textTask).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation on rapid selection change or unbind
+        }
+    }
+
+    internal static string GetLoadingText()
+    {
+        if (Application.Current?.TryFindResource("plugin_explorer_preview_loading") is string resourceText
+            && !string.IsNullOrWhiteSpace(resourceText))
+        {
+            return resourceText;
+        }
+
+        return CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "读取中…"
+            : "Loading...";
+    }
+
+    internal static bool IsMediaFile(string filePath, ResultType type)
+    {
+        if (type != ResultType.File || string.IsNullOrEmpty(filePath))
+            return false;
+
+        var ext = Path.GetExtension(filePath);
+        return !string.IsNullOrEmpty(ext) && MediaExtensions.Contains(ext);
+    }
+
+    internal static bool IsTextPreviewFile(string filePath)
+    {
+        if (string.IsNullOrEmpty(filePath))
+            return false;
+
+        var ext = Path.GetExtension(filePath);
+        if (!string.IsNullOrEmpty(ext) && TextPreviewExtensions.Contains(ext))
+            return true;
+
+        var fileName = Path.GetFileName(filePath);
+        return !string.IsNullOrEmpty(fileName) && TextPreviewFileNames.Contains(fileName);
+    }
+
+    internal static async Task<string?> ReadTextPreviewSnippetAsync(string filePath, CancellationToken token)
+    {
+        if (string.IsNullOrEmpty(filePath) || !IsTextPreviewFile(filePath))
+            return null;
+
+        byte[]? buffer = null;
+        try
+        {
+            await using var stream = new FileStream(
+                filePath,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                4096,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            buffer = ArrayPool<byte>.Shared.Rent(MaxTextPreviewBytes + 1);
+            var totalRead = 0;
+            while (totalRead < MaxTextPreviewBytes + 1)
+            {
+                var read = await stream.ReadAsync(
+                    buffer.AsMemory(totalRead, MaxTextPreviewBytes + 1 - totalRead),
+                    token).ConfigureAwait(false);
+                if (read == 0)
+                    break;
+                totalRead += read;
+            }
+
+            if (totalRead == 0)
+                return null;
+
+            var isTruncated = totalRead > MaxTextPreviewBytes;
+            var contentBytes = isTruncated ? MaxTextPreviewBytes : totalRead;
+
+            // Bail on binary files containing NUL bytes
+            if (Array.IndexOf(buffer, (byte)0, 0, contentBytes) >= 0)
+                return null;
+
+            var offset = 0;
+            if (contentBytes >= 3 && buffer[0] == 0xEF && buffer[1] == 0xBB && buffer[2] == 0xBF)
+            {
+                offset = 3;
+            }
+
+            // Trim incomplete trailing UTF-8 sequence when truncated at 64KB boundary
+            if (isTruncated && contentBytes > offset)
+            {
+                var end = contentBytes;
+                var back = 0;
+                while (end > offset && back < 3 && (buffer[end - 1] & 0b1100_0000) == 0b1000_0000)
+                {
+                    end--;
+                    back++;
+                }
+
+                if (end > offset && (buffer[end - 1] & 0b1100_0000) == 0b1100_0000)
+                {
+                    var lead = buffer[end - 1];
+                    var expectedLen = (lead & 0b1110_0000) == 0b1100_0000 ? 2
+                        : (lead & 0b1111_0000) == 0b1110_0000 ? 3
+                        : (lead & 0b1111_1000) == 0b1111_0000 ? 4
+                        : 1;
+                    if (contentBytes - (end - 1) < expectedLen)
+                    {
+                        contentBytes = end - 1;
+                    }
+                }
+            }
+
+            var text = Utf8NoThrow.GetString(buffer, offset, contentBytes - offset);
+            return isTruncated ? $"{text}\n…" : text;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or PathTooLongException or IOException)
+        {
+            Main.Context?.API?.LogDebug(ClassName, $"Failed to read text preview for {filePath}: {e.Message}");
+            return null;
+        }
+        finally
+        {
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
     }
 
     private void DisposeCts()
@@ -253,31 +478,74 @@ public partial class PreviewPanel : UserControl
                 if (token.IsCancellationRequested)
                     return;
 
-                if (showFileSize)
+                if (type == ResultType.File)
                 {
-                    fileSize = type == ResultType.File
-                        ? GetFileSize(filePath)
-                        : GetFastFolderSize(settings, filePath);
+                    if (showFileSize || showCreated || showModified)
+                    {
+                        try
+                        {
+                            var fileInfo = new FileInfo(filePath);
+                            if (!fileInfo.Exists)
+                            {
+                                var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                                if (showFileSize) fileSize = unknown;
+                                if (showCreated) createdAt = unknown;
+                                if (showModified) lastModifiedAt = unknown;
+                            }
+                            else
+                            {
+                                if (showFileSize)
+                                    fileSize = ResultManager.ToReadableSize(fileInfo.Length, 2);
+                                if (showCreated)
+                                    createdAt = FormatTimestamp(fileInfo.CreationTime, dateFormat, timeFormat, showAge);
+                                if (showModified)
+                                    lastModifiedAt = FormatTimestamp(fileInfo.LastWriteTime, dateFormat, timeFormat, showAge);
+                            }
+                        }
+                        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or PathTooLongException or IOException)
+                        {
+                            Main.Context?.API?.LogDebug(ClassName, $"Failed to stat file {filePath}: {e.Message}");
+                            var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                            if (showFileSize) fileSize = unknown;
+                            if (showCreated) createdAt = unknown;
+                            if (showModified) lastModifiedAt = unknown;
+                        }
+                    }
                 }
-
-                if (token.IsCancellationRequested)
-                    return;
-
-                if (showCreated)
+                else
                 {
-                    createdAt = type == ResultType.File
-                        ? GetFileCreatedAt(filePath, dateFormat, timeFormat, showAge)
-                        : GetFolderCreatedAt(filePath, dateFormat, timeFormat, showAge);
-                }
+                    if (showFileSize)
+                    {
+                        fileSize = GetFastFolderSize(settings, filePath);
+                    }
 
-                if (token.IsCancellationRequested)
-                    return;
-
-                if (showModified)
-                {
-                    lastModifiedAt = type == ResultType.File
-                        ? GetFileLastModifiedAt(filePath, dateFormat, timeFormat, showAge)
-                        : GetFolderLastModifiedAt(filePath, dateFormat, timeFormat, showAge);
+                    if (!token.IsCancellationRequested && (showCreated || showModified))
+                    {
+                        try
+                        {
+                            var dirInfo = new DirectoryInfo(filePath);
+                            if (!dirInfo.Exists)
+                            {
+                                var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                                if (showCreated) createdAt = unknown;
+                                if (showModified) lastModifiedAt = unknown;
+                            }
+                            else
+                            {
+                                if (showCreated)
+                                    createdAt = FormatTimestamp(dirInfo.CreationTime, dateFormat, timeFormat, showAge);
+                                if (showModified)
+                                    lastModifiedAt = FormatTimestamp(dirInfo.LastWriteTime, dateFormat, timeFormat, showAge);
+                            }
+                        }
+                        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException or PathTooLongException or IOException)
+                        {
+                            Main.Context?.API?.LogDebug(ClassName, $"Failed to stat folder {filePath}: {e.Message}");
+                            var unknown = Localize.plugin_explorer_plugin_tooltip_more_info_unknown();
+                            if (showCreated) createdAt = unknown;
+                            if (showModified) lastModifiedAt = unknown;
+                        }
+                    }
                 }
             }, token).ConfigureAwait(false);
 
@@ -300,7 +568,31 @@ public partial class PreviewPanel : UserControl
         }
         catch (Exception e)
         {
-            Main.Context.API.LogException(ClassName, $"Failed to load metadata for {filePath}", e);
+            Main.Context?.API?.LogException(ClassName, $"Failed to load metadata for {filePath}", e);
+        }
+    }
+
+    private async Task LoadTextPreviewAsync(string filePath, CancellationToken token)
+    {
+        try
+        {
+            var snippet = await ReadTextPreviewSnippetAsync(filePath, token).ConfigureAwait(false);
+            if (token.IsCancellationRequested || string.IsNullOrEmpty(snippet))
+                return;
+
+            await RunOnDispatcherAsync(() =>
+            {
+                TextPreview = snippet;
+                PreviewScrollViewer?.ScrollToHome();
+            }, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation when panel unloads
+        }
+        catch (Exception e)
+        {
+            Main.Context?.API?.LogDebug(ClassName, $"Failed to load text preview for {filePath}: {e.Message}");
         }
     }
 
@@ -311,7 +603,16 @@ public partial class PreviewPanel : UserControl
             if (token.IsCancellationRequested)
                 return;
 
-            var image = await Main.Context.API.LoadImageAsync(filePath, true).ConfigureAwait(false);
+            var api = Main.Context?.API;
+            if (api is null)
+                return;
+
+            var image = await api.LoadImageAsync(filePath, true, true, token).ConfigureAwait(false);
+            if (image is null && !token.IsCancellationRequested)
+            {
+                image = await api.LoadImageAsync(filePath, true).ConfigureAwait(false);
+            }
+
             if (token.IsCancellationRequested || image is null)
                 return;
 
@@ -323,7 +624,7 @@ public partial class PreviewPanel : UserControl
         }
         catch (Exception e)
         {
-            Main.Context.API.LogDebug(ClassName, $"Failed to load preview image for {filePath}: {e.Message}");
+            Main.Context?.API?.LogDebug(ClassName, $"Failed to load preview image for {filePath}: {e.Message}");
         }
     }
 
