@@ -144,7 +144,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
                 case true or false
                     when activeActionKeywords.ContainsKey(ActionKeyword.QuickAccessActionKeyword):
-                    return QuickAccess.AccessLinkListMatched(query, Settings.QuickAccessLinks);
+                    return QuickAccess.AccessLinkListMatched(query, Settings.QuickAccessLinks, precisionQuery);
 
 
                 case false
@@ -189,7 +189,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 ? Settings.ContentIndexProvider is not EverythingSearchManager
                 : Settings.IndexProvider is not EverythingSearchManager;
             //Merge Quick Access Link results for non-path searches.
-            results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actions));
+            results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actions, precisionQuery));
             try
             {
                 await foreach (var search in searchResults.WithCancellation(token).ConfigureAwait(false))
@@ -207,7 +207,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                         excludedPath => FilesFolders.PathContains(excludedPath.Path, search.FullPath, allowEqual: true)))
                         continue;
 
-                    results.Add(ResultManager.CreateResult(query, search));
+                    results.Add(ResultManager.CreateResult(query, search, precisionQuery.MatchText));
 
                     if (results.Count >= Settings.MaxResult)
                         break;
@@ -314,7 +314,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     if (!SearchPrecisionMatcher.IsMatch(directory, precisionQuery, enforceTypeAndExtensions: true))
                         continue;
 
-                    results.Add(ResultManager.CreateResult(query, directory));
+                    results.Add(ResultManager.CreateResult(query, directory, precisionQuery.MatchText));
 
                     if (results.Count >= Settings.MaxResult + 1)
                         break;
@@ -380,9 +380,9 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             return excludedSet.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extSpan);
         }
 
-        private List<Result> GetQuickAccessResultsFilteredByActionKeyword(Query query, List<ActionKeyword> actions)
+        private List<Result> GetQuickAccessResultsFilteredByActionKeyword(Query query, List<ActionKeyword> actions, SearchPrecisionQuery precisionQuery)
         {
-            var results = QuickAccess.AccessLinkListMatched(query, Settings.QuickAccessLinks);
+            var results = QuickAccess.AccessLinkListMatched(query, Settings.QuickAccessLinks, precisionQuery);
             if (results.Count == 0)
                 return [];
 

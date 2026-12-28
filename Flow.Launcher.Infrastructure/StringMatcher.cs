@@ -21,7 +21,9 @@ namespace Flow.Launcher.Infrastructure
             cultureSnapshot: CultureInfo.InvariantCulture,
             shouldUsePinyinSnapshot: false,
             shouldTranslateTarget: false,
-            usesDynamicAlphabet: false);
+            usesDynamicAlphabet: false,
+            isMixedChineseQuery: false,
+            mixedTokenQueries: null);
 
         internal PreparedFuzzyQuery(
             string rawQuery,
@@ -34,7 +36,9 @@ namespace Flow.Launcher.Infrastructure
             CultureInfo cultureSnapshot,
             bool shouldUsePinyinSnapshot,
             bool shouldTranslateTarget,
-            bool usesDynamicAlphabet)
+            bool usesDynamicAlphabet,
+            bool isMixedChineseQuery,
+            PreparedFuzzyQuery[] mixedTokenQueries)
         {
             RawQuery = rawQuery;
             TrimmedQuery = trimmedQuery;
@@ -47,6 +51,8 @@ namespace Flow.Launcher.Infrastructure
             ShouldUsePinyinSnapshot = shouldUsePinyinSnapshot;
             ShouldTranslateTarget = shouldTranslateTarget;
             UsesDynamicAlphabet = usesDynamicAlphabet;
+            IsMixedChineseQuery = isMixedChineseQuery;
+            MixedTokenQueries = mixedTokenQueries;
         }
 
         public string RawQuery { get; }
@@ -60,11 +66,15 @@ namespace Flow.Launcher.Infrastructure
         internal bool ShouldUsePinyinSnapshot { get; }
         internal bool ShouldTranslateTarget { get; }
         internal bool UsesDynamicAlphabet { get; }
+        internal bool IsMixedChineseQuery { get; }
+        internal PreparedFuzzyQuery[] MixedTokenQueries { get; }
         public bool IsEmpty => QuerySubstrings.Length == 0;
     }
 
     public class StringMatcher
     {
+        private readonly record struct ChineseAcronymEntry(int TranslatedIndex, int OriginalIndex, char Initial);
+
         private readonly MatchOption _defaultMatchOption = new();
         private readonly Settings _settings;
         public SearchPrecisionScore UserSettingSearchPrecision { get; set; }
@@ -124,19 +134,61 @@ namespace Flow.Launcher.Infrastructure
             if (substrings.Length == 0)
                 return PreparedFuzzyQuery.Empty;
 
-            var nonWhitespaceCount = 0;
-            for (var i = 0; i < trimmed.Length; i++)
-            {
-                if (!char.IsWhiteSpace(trimmed[i]))
-                    nonWhitespaceCount++;
-            }
+            var nonWhitespaceCount = CountNonWhitespaceChars(trimmed);
 
             bool shouldTranslateTarget;
             bool usesDynamicAlphabet;
+            var isMixedChineseQuery = false;
+            PreparedFuzzyQuery[] mixedTokenQueries = null;
             if (_alphabet is PinyinAlphabet)
             {
-                shouldTranslateTarget = shouldUsePinyin && !PinyinAlphabet.ContainsChinese(trimmed);
                 usesDynamicAlphabet = false;
+                if (substrings.Length == 1)
+                {
+                    shouldTranslateTarget = shouldUsePinyin && !PinyinAlphabet.ContainsChinese(substrings[0]);
+                }
+                else
+                {
+                    var hasChineseToken = false;
+                    var hasNonChineseToken = false;
+                    for (var i = 0; i < substrings.Length; i++)
+                    {
+                        if (PinyinAlphabet.ContainsChinese(substrings[i]))
+                            hasChineseToken = true;
+                        else
+                            hasNonChineseToken = true;
+                    }
+
+                    if (hasChineseToken && hasNonChineseToken)
+                    {
+                        isMixedChineseQuery = true;
+                        shouldTranslateTarget = false;
+                        mixedTokenQueries = new PreparedFuzzyQuery[substrings.Length];
+                        for (var i = 0; i < substrings.Length; i++)
+                        {
+                            var token = substrings[i];
+                            var tokenHasChinese = PinyinAlphabet.ContainsChinese(token);
+                            mixedTokenQueries[i] = new PreparedFuzzyQuery(
+                                rawQuery: token,
+                                trimmedQuery: token,
+                                normalizedQuery: token,
+                                querySubstrings: [token],
+                                nonWhitespaceCharCount: CountNonWhitespaceChars(token),
+                                ignoreAccents: ignoreAccents,
+                                ignoreCase: ignoreCase,
+                                cultureSnapshot: culture,
+                                shouldUsePinyinSnapshot: shouldUsePinyin,
+                                shouldTranslateTarget: shouldUsePinyin && !tokenHasChinese,
+                                usesDynamicAlphabet: false,
+                                isMixedChineseQuery: false,
+                                mixedTokenQueries: null);
+                        }
+                    }
+                    else
+                    {
+                        shouldTranslateTarget = shouldUsePinyin && !hasChineseToken;
+                    }
+                }
             }
             else
             {
@@ -155,10 +207,24 @@ namespace Flow.Launcher.Infrastructure
                 cultureSnapshot: culture,
                 shouldUsePinyinSnapshot: shouldUsePinyin,
                 shouldTranslateTarget: shouldTranslateTarget,
-                usesDynamicAlphabet: usesDynamicAlphabet);
+                usesDynamicAlphabet: usesDynamicAlphabet,
+                isMixedChineseQuery: isMixedChineseQuery,
+                mixedTokenQueries: mixedTokenQueries);
 
             _lastPreparedQuery = prepared;
             return prepared;
+        }
+
+        private static int CountNonWhitespaceChars(string value)
+        {
+            var count = 0;
+            for (var i = 0; i < value.Length; i++)
+            {
+                if (!char.IsWhiteSpace(value[i]))
+                    count++;
+            }
+
+            return count;
         }
 
         /// <summary>
@@ -196,10 +262,59 @@ namespace Flow.Launcher.Infrastructure
             return FuzzyMatch(prepared, stringToCompare);
         }
 
+        private MatchResult FuzzyMatchMixedTokens(PreparedFuzzyQuery[] mixedTokens, string stringToCompare)
+        {
+            var minScore = int.MaxValue;
+            var weightedSum = 0;
+            var totalWeight = 0;
+            List<int> mergedMatchData = null;
+
+            for (var i = 0; i < mixedTokens.Length; i++)
+            {
+                var tokenQuery = mixedTokens[i];
+                var tokenResult = FuzzyMatch(tokenQuery, stringToCompare);
+                if (!tokenResult.Success)
+                    return new MatchResult(false, UserSettingSearchPrecision);
+
+                var weight = Math.Max(1, tokenQuery.NonWhitespaceCharCount);
+                if (tokenResult.RawScore < minScore)
+                    minScore = tokenResult.RawScore;
+                weightedSum += tokenResult.RawScore * weight;
+                totalWeight += weight;
+
+                if (tokenResult.MatchData is { Count: > 0 } tokenMatchData)
+                {
+                    mergedMatchData ??= new List<int>(tokenMatchData.Count * mixedTokens.Length);
+                    mergedMatchData.AddRange(tokenMatchData);
+                }
+            }
+
+            if (mergedMatchData is { Count: > 1 })
+            {
+                mergedMatchData.Sort();
+                var writeIndex = 1;
+                for (var i = 1; i < mergedMatchData.Count; i++)
+                {
+                    if (mergedMatchData[i] != mergedMatchData[writeIndex - 1])
+                        mergedMatchData[writeIndex++] = mergedMatchData[i];
+                }
+
+                if (writeIndex < mergedMatchData.Count)
+                    mergedMatchData.RemoveRange(writeIndex, mergedMatchData.Count - writeIndex);
+            }
+
+            var weightedAvg = weightedSum / totalWeight;
+            var combinedScore = (minScore + weightedAvg) / 2;
+            return new MatchResult(true, UserSettingSearchPrecision, mergedMatchData ?? [], combinedScore);
+        }
+
         public MatchResult FuzzyMatch(PreparedFuzzyQuery prepared, string stringToCompare)
         {
             if (string.IsNullOrEmpty(stringToCompare) || prepared is null || prepared.IsEmpty)
                 return new MatchResult(false, UserSettingSearchPrecision);
+
+            if (prepared.IsMixedChineseQuery && prepared.MixedTokenQueries is { Length: > 0 } mixedTokens)
+                return FuzzyMatchMixedTokens(mixedTokens, stringToCompare);
 
             TranslationMapping translationMapping = null;
             var shouldTranslate = prepared.UsesDynamicAlphabet
@@ -216,10 +331,16 @@ namespace Flow.Launcher.Infrastructure
             var querySubstrings = prepared.QuerySubstrings;
             var ignoreAccents = prepared.IgnoreAccents;
             var ignoreCase = prepared.IgnoreCase;
+            var trackChineseWindow = translationMapping != null
+                && querySubstrings.Length == 1
+                && !prepared.IsMixedChineseQuery
+                && queryToCompare.Length is >= 2 and <= 3;
 
             int[] rentedAcronym = null;
             int[] rentedIndex = null;
             int[] rentedSpace = null;
+            int[] rentedBacktrack = null;
+            ChineseAcronymEntry[] rentedZhAcronym = null;
 
             Span<int> acronymBuf = queryToCompare.Length <= 64
                 ? stackalloc int[64]
@@ -231,6 +352,10 @@ namespace Flow.Launcher.Infrastructure
                 : (rentedIndex = ArrayPool<int>.Shared.Rent(maxIndexCount));
 
             Span<int> spaceBuf = stackalloc int[64];
+            Span<int> backtrackBuf = translationMapping != null ? stackalloc int[64] : default;
+            Span<ChineseAcronymEntry> zhAcronymBuf = trackChineseWindow
+                ? stackalloc ChineseAcronymEntry[64]
+                : default;
 
             try
             {
@@ -240,6 +365,8 @@ namespace Flow.Launcher.Infrastructure
                 // Digit runs count as one group (e.g. "2019" is 1 group, not 4).
                 var acronymsTotalCount = 0;
                 var acronymsMatched = 0;
+                var zhAcronymCount = 0;
+                var lastZhOrigIndex = -1;
 
                 var currentQuerySubstringIndex = 0;
                 var currentQuerySubstring = querySubstrings[currentQuerySubstringIndex];
@@ -253,10 +380,34 @@ namespace Flow.Launcher.Infrastructure
                 var allSubstringsContainedInCompareString = true;
 
                 var indexCount = 0;
+                var spaceBufCount = 0;
                 var spaceCount = 0;
+                var currentWordBridgedSpaces = 0;
+                var totalBridgedSpaces = 0;
 
                 for (var compareStringIndex = 0; compareStringIndex < stringToCompare.Length; compareStringIndex++)
                 {
+                    if (trackChineseWindow && IsAcronym(stringToCompare, compareStringIndex))
+                    {
+                        var origIdx = translationMapping.MapToOriginalIndex(compareStringIndex);
+                        if (origIdx != lastZhOrigIndex && translationMapping.IsChineseAtOriginalIndex(origIdx))
+                        {
+                            lastZhOrigIndex = origIdx;
+                            var zhInitial = NormalizeChar(stringToCompare[compareStringIndex], ignoreAccents, ignoreCase);
+                            if (zhAcronymCount == zhAcronymBuf.Length)
+                            {
+                                var grown = ArrayPool<ChineseAcronymEntry>.Shared.Rent(zhAcronymBuf.Length * 2);
+                                zhAcronymBuf[..zhAcronymCount].CopyTo(grown);
+                                if (rentedZhAcronym != null)
+                                    ArrayPool<ChineseAcronymEntry>.Shared.Return(rentedZhAcronym);
+                                rentedZhAcronym = grown;
+                                zhAcronymBuf = grown;
+                            }
+
+                            zhAcronymBuf[zhAcronymCount++] = new ChineseAcronymEntry(compareStringIndex, origIdx, zhInitial);
+                        }
+                    }
+
                     // If acronyms matching successfully finished, this gets the remaining not matched acronyms for score calculation
                     if (currentAcronymQueryIndex >= queryToCompare.Length && acronymsMatched == queryToCompare.Length)
                     {
@@ -268,24 +419,16 @@ namespace Flow.Launcher.Infrastructure
                     if (currentAcronymQueryIndex >= queryToCompare.Length)
                         break;
 
-                    var compareChar = stringToCompare[compareStringIndex];
-                    if (ignoreAccents)
-                    {
-                        compareChar = DiacriticsNormalizer.NormalizeChar(compareChar);
-                    }
-                    else if (ignoreCase)
-                    {
-                        compareChar = char.ToLower(compareChar);
-                    }
+                    var compareChar = NormalizeChar(stringToCompare[compareStringIndex], ignoreAccents, ignoreCase);
 
                     // To maintain a list of indices which correspond to spaces in the string to compare
                     // To populate the list only for the first query substring
                     if (compareChar == ' ' && currentQuerySubstringIndex == 0)
                     {
-                        if (spaceCount == spaceBuf.Length)
+                        if (spaceBufCount == spaceBuf.Length)
                         {
                             var grown = ArrayPool<int>.Shared.Rent(spaceBuf.Length * 2);
-                            spaceBuf[..spaceCount].CopyTo(grown);
+                            spaceBuf[..spaceBufCount].CopyTo(grown);
                             if (rentedSpace != null)
                             {
                                 ArrayPool<int>.Shared.Return(rentedSpace);
@@ -295,7 +438,11 @@ namespace Flow.Launcher.Infrastructure
                             spaceBuf = grown;
                         }
 
-                        spaceBuf[spaceCount++] = compareStringIndex;
+                        spaceBuf[spaceBufCount++] = compareStringIndex;
+                        if (translationMapping is null || !translationMapping.IsPinyinInsertedSpace(compareStringIndex))
+                        {
+                            spaceCount++;
+                        }
                     }
 
                     // Acronym Match
@@ -312,7 +459,19 @@ namespace Flow.Launcher.Infrastructure
 
                     if (allQuerySubstringsMatched || compareChar != currentQuerySubstring[currentQuerySubstringCharacterIndex])
                     {
+                        if (!allQuerySubstringsMatched
+                            && translationMapping != null
+                            && compareChar == ' '
+                            && currentQuerySubstringCharacterIndex > 0
+                            && translationMapping.IsPinyinInsertedSpace(compareStringIndex))
+                        {
+                            if (matchFoundInPreviousLoop)
+                                currentWordBridgedSpaces++;
+                            continue;
+                        }
+
                         matchFoundInPreviousLoop = false;
+                        currentWordBridgedSpaces = 0;
                         continue;
                     }
 
@@ -327,29 +486,70 @@ namespace Flow.Launcher.Infrastructure
                         // first letter of current word
                         matchFoundInPreviousLoop = true;
                         firstMatchIndexInWord = compareStringIndex;
+                        currentWordBridgedSpaces = 0;
                     }
                     else if (!matchFoundInPreviousLoop)
                     {
                         // we want to verify that there is not a better match if this is not a full word
                         // in order to do so we need to verify all previous chars are part of the pattern
-                        var startIndexToVerify = compareStringIndex - currentQuerySubstringCharacterIndex;
-
-                        if (AllPreviousCharsMatched(startIndexToVerify, currentQuerySubstringCharacterIndex,
-                                stringToCompare, currentQuerySubstring, ignoreAccents, ignoreCase))
+                        if (translationMapping is null)
                         {
-                            matchFoundInPreviousLoop = true;
+                            var startIndexToVerify = compareStringIndex - currentQuerySubstringCharacterIndex;
 
-                            // if it's the beginning character of the first query substring that is matched then we need to update start index
-                            firstMatchIndex = currentQuerySubstringIndex == 0 ? startIndexToVerify : firstMatchIndex;
-
-                            while (indexCount > 0 && indexBuf[indexCount - 1] >= firstMatchIndexInWord)
+                            if (AllPreviousCharsMatched(startIndexToVerify, currentQuerySubstringCharacterIndex,
+                                    stringToCompare, currentQuerySubstring, ignoreAccents, ignoreCase))
                             {
-                                indexCount--;
+                                matchFoundInPreviousLoop = true;
+
+                                // if it's the beginning character of the first query substring that is matched then we need to update start index
+                                firstMatchIndex = currentQuerySubstringIndex == 0 ? startIndexToVerify : firstMatchIndex;
+
+                                while (indexCount > 0 && indexBuf[indexCount - 1] >= firstMatchIndexInWord)
+                                {
+                                    indexCount--;
+                                }
+
+                                for (var indexToCheck = 0; indexToCheck < currentQuerySubstringCharacterIndex; indexToCheck++)
+                                {
+                                    indexBuf[indexCount++] = startIndexToVerify + indexToCheck;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            if (currentQuerySubstringCharacterIndex > backtrackBuf.Length)
+                            {
+                                if (rentedBacktrack != null)
+                                    ArrayPool<int>.Shared.Return(rentedBacktrack);
+                                rentedBacktrack = ArrayPool<int>.Shared.Rent(currentQuerySubstringCharacterIndex);
+                                backtrackBuf = rentedBacktrack;
                             }
 
-                            for (var indexToCheck = 0; indexToCheck < currentQuerySubstringCharacterIndex; indexToCheck++)
+                            if (TryMatchPreviousCharsWithPinyinBridge(
+                                    compareStringIndex,
+                                    currentQuerySubstringCharacterIndex,
+                                    stringToCompare,
+                                    currentQuerySubstring,
+                                    ignoreAccents,
+                                    ignoreCase,
+                                    translationMapping,
+                                    backtrackBuf,
+                                    out var startIndexToVerify,
+                                    out var bridgedFromBacktrack))
                             {
-                                indexBuf[indexCount++] = startIndexToVerify + indexToCheck;
+                                matchFoundInPreviousLoop = true;
+                                currentWordBridgedSpaces = bridgedFromBacktrack;
+                                firstMatchIndex = currentQuerySubstringIndex == 0 ? startIndexToVerify : firstMatchIndex;
+
+                                while (indexCount > 0 && indexBuf[indexCount - 1] >= firstMatchIndexInWord)
+                                {
+                                    indexCount--;
+                                }
+
+                                for (var indexToCheck = 0; indexToCheck < currentQuerySubstringCharacterIndex; indexToCheck++)
+                                {
+                                    indexBuf[indexCount++] = backtrackBuf[indexToCheck];
+                                }
                             }
                         }
                     }
@@ -366,6 +566,10 @@ namespace Flow.Launcher.Infrastructure
                         allSubstringsContainedInCompareString =
                             matchFoundInPreviousLoop && allSubstringsContainedInCompareString;
 
+                        if (matchFoundInPreviousLoop)
+                            totalBridgedSpaces += currentWordBridgedSpaces;
+                        currentWordBridgedSpaces = 0;
+
                         currentQuerySubstringIndex++;
 
                         allQuerySubstringsMatched = currentQuerySubstringIndex >= querySubstrings.Length;
@@ -379,6 +583,11 @@ namespace Flow.Launcher.Infrastructure
                     }
                 }
 
+                var windowStart = -1;
+                var windowFloor = 0;
+                var hasChineseWindow = trackChineseWindow
+                    && TryFindConsecutiveChineseWindow(zhAcronymBuf[..zhAcronymCount], queryToCompare, out windowStart, out windowFloor);
+
                 // return acronym match if all query char matched
                 if (acronymsMatched > 0 && acronymsMatched == queryToCompare.Length)
                 {
@@ -389,6 +598,15 @@ namespace Flow.Launcher.Infrastructure
 
                     if (acronymScore >= (int)UserSettingSearchPrecision)
                     {
+                        if (hasChineseWindow && (acronymScore < 55 || !IsConsecutiveChineseAcronyms(matchedAcronyms, translationMapping)))
+                        {
+                            return new MatchResult(
+                                true,
+                                UserSettingSearchPrecision,
+                                BuildWindowMatchData(zhAcronymBuf.Slice(windowStart, queryToCompare.Length)),
+                                Math.Max(acronymScore, windowFloor));
+                        }
+
                         return new MatchResult(
                             true,
                             UserSettingSearchPrecision,
@@ -400,8 +618,9 @@ namespace Flow.Launcher.Infrastructure
                 // proceed to calculate score if every char or substring without whitespaces matched
                 if (allQuerySubstringsMatched)
                 {
-                    var spaces = spaceBuf[..spaceCount];
+                    var spaces = spaceBuf[..spaceBufCount];
                     var nearestSpaceIndex = CalculateClosestSpaceIndex(spaces, firstMatchIndex);
+                    var matchLen = Math.Max(1, (lastMatchIndex - firstMatchIndex) - totalBridgedSpaces);
 
                     // firstMatchIndex - nearestSpaceIndex - 1 is to set the firstIndex as the index of the first matched char
                     // preceded by a space e.g. 'world' matching 'hello world' firstIndex would be 0 not 6
@@ -412,14 +631,32 @@ namespace Flow.Launcher.Infrastructure
                         stringToCompare.Length,
                         firstMatchIndex - nearestSpaceIndex - 1,
                         spaceCount,
-                        lastMatchIndex - firstMatchIndex,
+                        matchLen,
                         allSubstringsContainedInCompareString);
+
+                    if (hasChineseWindow && score < 55)
+                    {
+                        return new MatchResult(
+                            true,
+                            UserSettingSearchPrecision,
+                            BuildWindowMatchData(zhAcronymBuf.Slice(windowStart, queryToCompare.Length)),
+                            Math.Max(score, windowFloor));
+                    }
 
                     return new MatchResult(
                         true,
                         UserSettingSearchPrecision,
                         BuildMappedMatchData(indexBuf[..indexCount], translationMapping),
                         score);
+                }
+
+                if (hasChineseWindow)
+                {
+                    return new MatchResult(
+                        true,
+                        UserSettingSearchPrecision,
+                        BuildWindowMatchData(zhAcronymBuf.Slice(windowStart, queryToCompare.Length)),
+                        windowFloor);
                 }
 
                 return new MatchResult(false, UserSettingSearchPrecision);
@@ -432,7 +669,128 @@ namespace Flow.Launcher.Infrastructure
                     ArrayPool<int>.Shared.Return(rentedIndex);
                 if (rentedSpace != null)
                     ArrayPool<int>.Shared.Return(rentedSpace);
+                if (rentedBacktrack != null)
+                    ArrayPool<int>.Shared.Return(rentedBacktrack);
+                if (rentedZhAcronym != null)
+                    ArrayPool<ChineseAcronymEntry>.Shared.Return(rentedZhAcronym);
             }
+        }
+
+        private static char NormalizeChar(char c, bool ignoreAccents, bool ignoreCase)
+        {
+            if (ignoreAccents)
+                return DiacriticsNormalizer.NormalizeChar(c);
+            return ignoreCase ? char.ToLower(c) : c;
+        }
+
+        private static bool TryFindConsecutiveChineseWindow(
+            ReadOnlySpan<ChineseAcronymEntry> zhAcronyms,
+            string query,
+            out int windowStart,
+            out int windowFloor)
+        {
+            windowStart = -1;
+            windowFloor = 0;
+            var len = query.Length;
+            for (var i = 0; i <= zhAcronyms.Length - len; i++)
+            {
+                if (zhAcronyms[i].Initial != query[0])
+                    continue;
+
+                var baseOrig = zhAcronyms[i].OriginalIndex;
+                var matched = true;
+                for (var k = 1; k < len; k++)
+                {
+                    if (zhAcronyms[i + k].OriginalIndex != baseOrig + k || zhAcronyms[i + k].Initial != query[k])
+                    {
+                        matched = false;
+                        break;
+                    }
+                }
+
+                if (matched)
+                {
+                    windowStart = i;
+                    windowFloor = baseOrig == 0 ? 60 : 55;
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static bool IsConsecutiveChineseAcronyms(ReadOnlySpan<int> rawIndices, TranslationMapping translationMapping)
+        {
+            if (rawIndices.Length <= 1)
+                return true;
+
+            var prevOrig = translationMapping.MapToOriginalIndex(rawIndices[0]);
+            if (!translationMapping.IsChineseAtOriginalIndex(prevOrig))
+                return false;
+
+            for (var i = 1; i < rawIndices.Length; i++)
+            {
+                var orig = translationMapping.MapToOriginalIndex(rawIndices[i]);
+                if (!translationMapping.IsChineseAtOriginalIndex(orig) || orig != prevOrig + 1)
+                    return false;
+                prevOrig = orig;
+            }
+
+            return true;
+        }
+
+        private static List<int> BuildWindowMatchData(ReadOnlySpan<ChineseAcronymEntry> window)
+        {
+            var result = new List<int>(window.Length);
+            for (var i = 0; i < window.Length; i++)
+            {
+                result.Add(window[i].OriginalIndex);
+            }
+
+            return result;
+        }
+
+        private static bool TryMatchPreviousCharsWithPinyinBridge(
+            int compareStringIndex,
+            int currentQuerySubstringCharacterIndex,
+            string stringToCompare,
+            string currentQuerySubstring,
+            bool ignoreAccents,
+            bool ignoreCase,
+            TranslationMapping translationMapping,
+            Span<int> matchedIndices,
+            out int startIndex,
+            out int bridgedSpaceCount)
+        {
+            startIndex = 0;
+            bridgedSpaceCount = 0;
+            var qIdx = currentQuerySubstringCharacterIndex - 1;
+            var j = compareStringIndex - 1;
+
+            while (qIdx >= 0)
+            {
+                if (j < 0)
+                    return false;
+
+                var c = stringToCompare[j];
+                if (c == ' ' && translationMapping.IsPinyinInsertedSpace(j))
+                {
+                    bridgedSpaceCount++;
+                    j--;
+                    continue;
+                }
+
+                c = NormalizeChar(c, ignoreAccents, ignoreCase);
+                if (c != currentQuerySubstring[qIdx])
+                    return false;
+
+                matchedIndices[qIdx] = j;
+                startIndex = j;
+                qIdx--;
+                j--;
+            }
+
+            return true;
         }
 
         private static List<int> BuildMappedMatchData(ReadOnlySpan<int> rawIndices, TranslationMapping translationMapping)

@@ -19,7 +19,8 @@ internal static class QueryFilterSizeValue
         }
 
         var trimmed = input.Trim();
-        if (trimmed.StartsWith("size:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("size:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("size：", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed[5..].Trim();
         }

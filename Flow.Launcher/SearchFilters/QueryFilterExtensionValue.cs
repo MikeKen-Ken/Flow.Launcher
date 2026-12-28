@@ -16,7 +16,8 @@ internal static class QueryFilterExtensionValue
         }
 
         var trimmed = input.Trim();
-        if (trimmed.StartsWith("ext:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("ext:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("ext：", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = trimmed[4..];
         }

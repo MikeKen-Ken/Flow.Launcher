@@ -292,9 +292,11 @@ namespace Flow.Launcher.Infrastructure
 
                     if (i > 0 && content[i - 1] != ' ')
                     {
+                        map.MarkPinyinInsertedSpace(resultBuilder.Length);
                         resultBuilder.Append(' ');
                     }
 
+                    map.MarkOriginalChar(i, isChinese: true);
                     map.AddNewIndex(resultBuilder.Length, translated.Length);
                     resultBuilder.Append(translated);
                     previousIsChinese = true;
@@ -307,10 +309,12 @@ namespace Flow.Launcher.Infrastructure
                         previousIsChinese = false;
                         if (content[i] != ' ')
                         {
+                            map.MarkPinyinInsertedSpace(resultBuilder.Length);
                             resultBuilder.Append(' ');
                         }
                     }
 
+                    map.MarkOriginalChar(i, isChinese: false);
                     map.AddNewIndex(resultBuilder.Length, 1);
                     resultBuilder.Append(content[i]);
                 }

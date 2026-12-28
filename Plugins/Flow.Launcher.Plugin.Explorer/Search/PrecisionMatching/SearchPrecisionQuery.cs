@@ -166,7 +166,7 @@ internal sealed record SearchPrecisionQuery(
                 continue;
             }
 
-            providerTokens.Add(token);
+            providerTokens.Add(NormalizeFilterColonIfKnown(token));
         }
 
         var providerSearch = string.Join(' ', providerTokens);
@@ -253,12 +253,23 @@ internal sealed record SearchPrecisionQuery(
         return string.IsNullOrEmpty(trailingName) ? filterSuffix : $"{trailingName} {filterSuffix}";
     }
 
+    private static string NormalizeFilterColonIfKnown(string token)
+    {
+        var colon = token.IndexOfAny([':', '：']);
+        if (colon < 1 || token[colon] != '：')
+        {
+            return token;
+        }
+
+        return IsFilterToken(token)
+            ? string.Concat(token.AsSpan(0, colon), ":", token.AsSpan(colon + 1))
+            : token;
+    }
+
     private static bool IsFilterToken(string token) =>
         token.StartsWith("ext:", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("file:", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("files:", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("folder:", StringComparison.OrdinalIgnoreCase)
-        || token.Equals("folders:", StringComparison.OrdinalIgnoreCase)
+        || token.StartsWith("ext：", StringComparison.OrdinalIgnoreCase)
+        || TryReadTypeFilter(token, out _, out _)
         || IsPropertyFilter(token);
 
     private static bool TryReadTypeFilter(string token, out bool isFile, out bool isFolder)
@@ -266,13 +277,20 @@ internal sealed record SearchPrecisionQuery(
         isFile = false;
         isFolder = false;
 
-        if (token.Equals("file:", StringComparison.OrdinalIgnoreCase) || token.Equals("files:", StringComparison.OrdinalIgnoreCase))
+        var colon = token.IndexOfAny([':', '：']);
+        if (colon < 1 || colon != token.Length - 1)
+        {
+            return false;
+        }
+
+        var prefix = token.AsSpan(0, colon);
+        if (prefix.Equals("file", StringComparison.OrdinalIgnoreCase) || prefix.Equals("files", StringComparison.OrdinalIgnoreCase))
         {
             isFile = true;
             return true;
         }
 
-        if (token.Equals("folder:", StringComparison.OrdinalIgnoreCase) || token.Equals("folders:", StringComparison.OrdinalIgnoreCase))
+        if (prefix.Equals("folder", StringComparison.OrdinalIgnoreCase) || prefix.Equals("folders", StringComparison.OrdinalIgnoreCase))
         {
             isFolder = true;
             return true;
@@ -286,32 +304,63 @@ internal sealed record SearchPrecisionQuery(
         mode = null;
         enablesCase = false;
 
-        if (token.Equals("case:", StringComparison.OrdinalIgnoreCase))
+        var colon = token.IndexOfAny([':', '：']);
+        if (colon < 1)
+        {
+            return false;
+        }
+
+        var prefix = token.AsSpan(0, colon);
+        var value = token.AsSpan(colon + 1);
+
+        if (prefix.Equals("case", StringComparison.OrdinalIgnoreCase) && value.IsEmpty)
         {
             enablesCase = true;
             return true;
         }
 
-        mode = token.ToLowerInvariant() switch
+        if (prefix.Equals("match", StringComparison.OrdinalIgnoreCase))
         {
-            "match:exact" or "exact:" => NameMatchMode.Exact,
-            "match:prefix" or "prefix:" => NameMatchMode.Prefix,
-            "match:suffix" or "suffix:" => NameMatchMode.Suffix,
-            "match:word" or "wholeword:" or "wholewords:" or "ww:" => NameMatchMode.WholeWord,
-            _ => null
-        };
+            if (value.Equals("exact", StringComparison.OrdinalIgnoreCase))
+                mode = NameMatchMode.Exact;
+            else if (value.Equals("prefix", StringComparison.OrdinalIgnoreCase))
+                mode = NameMatchMode.Prefix;
+            else if (value.Equals("suffix", StringComparison.OrdinalIgnoreCase))
+                mode = NameMatchMode.Suffix;
+            else if (value.Equals("word", StringComparison.OrdinalIgnoreCase))
+                mode = NameMatchMode.WholeWord;
+
+            return mode is not null;
+        }
+
+        if (!value.IsEmpty)
+        {
+            return false;
+        }
+
+        if (prefix.Equals("exact", StringComparison.OrdinalIgnoreCase))
+            mode = NameMatchMode.Exact;
+        else if (prefix.Equals("prefix", StringComparison.OrdinalIgnoreCase))
+            mode = NameMatchMode.Prefix;
+        else if (prefix.Equals("suffix", StringComparison.OrdinalIgnoreCase))
+            mode = NameMatchMode.Suffix;
+        else if (prefix.Equals("wholeword", StringComparison.OrdinalIgnoreCase)
+            || prefix.Equals("wholewords", StringComparison.OrdinalIgnoreCase)
+            || prefix.Equals("ww", StringComparison.OrdinalIgnoreCase))
+            mode = NameMatchMode.WholeWord;
+
         return mode is not null;
     }
 
     private static bool IsPropertyFilter(string token)
     {
-        var colon = token.IndexOf(':');
+        var colon = token.IndexOfAny([':', '：']);
         if (colon < 1)
         {
             return token is "|" or "!";
         }
 
-        var prefix = token[..colon];
+        var prefix = token.AsSpan(0, colon);
         return prefix.Equals("file", StringComparison.OrdinalIgnoreCase)
             || prefix.Equals("files", StringComparison.OrdinalIgnoreCase)
             || prefix.Equals("folder", StringComparison.OrdinalIgnoreCase)
@@ -331,8 +380,8 @@ internal sealed record SearchPrecisionQuery(
 
     private static bool TryReadExtensions(string token, ICollection<string> extensions)
     {
-        var colon = token.IndexOf(':');
-        if (colon < 1 || !token[..colon].Equals("ext", StringComparison.OrdinalIgnoreCase))
+        var colon = token.IndexOfAny([':', '：']);
+        if (colon < 1 || !token.AsSpan(0, colon).Equals("ext", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

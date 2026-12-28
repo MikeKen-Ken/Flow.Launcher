@@ -108,7 +108,7 @@ internal static class QueryFilterSyntax
                         sawNonExecutableFilter = true;
                     }
                 }
-                else if (id.Value is not (QueryFilterId.NameMatch or QueryFilterId.CaseSensitive))
+                else
                 {
                     sawNonExecutableFilter = true;
                 }

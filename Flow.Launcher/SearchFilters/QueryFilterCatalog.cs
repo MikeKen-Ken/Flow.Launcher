@@ -116,7 +116,7 @@ internal static class QueryFilterCatalog
             return false;
         }
 
-        var colon = token.IndexOf(':');
+        var colon = token.IndexOfAny([':', '：']);
         if (colon <= 0)
         {
             return false;

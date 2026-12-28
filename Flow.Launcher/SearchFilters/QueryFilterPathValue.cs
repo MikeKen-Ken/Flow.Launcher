@@ -15,7 +15,8 @@ internal static class QueryFilterPathValue
         }
 
         var trimmed = StripQuotes(input.Trim());
-        if (trimmed.StartsWith("path:", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("path:", StringComparison.OrdinalIgnoreCase)
+            || trimmed.StartsWith("path：", StringComparison.OrdinalIgnoreCase))
         {
             trimmed = StripQuotes(trimmed[5..].Trim());
         }

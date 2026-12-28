@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Controls;
 using System.Windows.Input;
 using Flow.Launcher.Plugin.Explorer.Search.Everything;
+using Flow.Launcher.Plugin.Explorer.Search.PrecisionMatching;
 using Flow.Launcher.Plugin.Explorer.Views;
 using Flow.Launcher.Plugin.SharedCommands;
 using Flow.Launcher.Plugin.SharedModels;
@@ -101,14 +102,17 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 : GetPathWithActionKeyword(path, resultType, query.ActionKeyword);
         }
 
-        public static Result CreateResult(Query query, SearchResult result)
+        public static Result CreateResult(Query query, SearchResult result) =>
+            CreateResult(query, result, matchText: null);
+
+        internal static Result CreateResult(Query query, SearchResult result, string matchText)
         {
             return result.Type switch
             {
                 ResultType.Folder or ResultType.Volume =>
-                    CreateFolderResult(Path.GetFileName(result.FullPath), result.FullPath, result.FullPath, query, result.Score, result.WindowsIndexed, result.HighlightData),
+                    CreateFolderResult(Path.GetFileName(result.FullPath), result.FullPath, result.FullPath, query, result.Score, result.WindowsIndexed, result.HighlightData, matchText),
                 ResultType.File =>
-                    CreateFileResult(result.FullPath, query, result.Score, result.WindowsIndexed, name: null, highlightData: result.HighlightData),
+                    CreateFileResult(result.FullPath, query, result.Score, result.WindowsIndexed, name: null, highlightData: result.HighlightData, matchText: matchText),
                 _ => throw new ArgumentOutOfRangeException(null)
             };
         }
@@ -134,10 +138,17 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             }
         }
 
-        internal static Result CreateFolderResult(string title, string subtitle, string path, Query query, int score = 0, bool windowsIndexed = false, List<int> highlightData = null)
+        internal static Result CreateFolderResult(string title, string subtitle, string path, Query query, int score = 0, bool windowsIndexed = false, List<int> highlightData = null, string matchText = null)
         {
             if (Settings.BoostHomeFolderScore && IsHomeFolderPath(path))
                 score += HomeFolderScoreBoost;
+
+            var resolvedHighlightData = highlightData;
+            if (resolvedHighlightData == null || resolvedHighlightData.Count == 0)
+            {
+                var highlightQuery = matchText ?? SearchPrecisionQuery.Parse(query?.Search ?? string.Empty).MatchText;
+                resolvedHighlightData = Context.API.FuzzySearch(highlightQuery, title).MatchData;
+            }
 
             return new Result
             {
@@ -145,9 +156,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                 IcoPath = path,
                 SubTitle = subtitle,
                 AutoCompleteText = GetAutoCompleteText(title, query, path, ResultType.Folder),
-                TitleHighlightData = (highlightData == null || highlightData.Count == 0) ?
-                                        Context.API.FuzzySearch(query.Search, title).MatchData :
-                                        highlightData,
+                TitleHighlightData = resolvedHighlightData,
                 CopyText = path,
                 Preview = new Result.PreviewInfo
                 {
@@ -350,11 +359,18 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             };
         }
 
-        internal static Result CreateFileResult(string filePath, Query query, int score = 0, bool windowsIndexed = false, string name = null, List<int> highlightData = null)
+        internal static Result CreateFileResult(string filePath, Query query, int score = 0, bool windowsIndexed = false, string name = null, List<int> highlightData = null, string matchText = null)
         {
             var isMedia = IsMedia(Path.GetExtension(filePath.AsSpan()));
             var title = name ?? Path.GetFileName(filePath) ?? string.Empty;
             var directory = Path.GetDirectoryName(filePath) ?? string.Empty;
+
+            var resolvedHighlightData = highlightData;
+            if (resolvedHighlightData == null || resolvedHighlightData.Count == 0)
+            {
+                var highlightQuery = matchText ?? SearchPrecisionQuery.Parse(query?.Search ?? string.Empty).MatchText;
+                resolvedHighlightData = Context.API.FuzzySearch(highlightQuery, title).MatchData;
+            }
 
             /* Preview Detail */
 
@@ -370,9 +386,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     FilePath = filePath,
                 },
                 AutoCompleteText = GetAutoCompleteText(title, query, filePath, ResultType.File),
-                TitleHighlightData = (highlightData == null || highlightData.Count == 0) ? 
-                                        Context.API.FuzzySearch(query.Search, title).MatchData :
-                                        highlightData,
+                TitleHighlightData = resolvedHighlightData,
                 Score = score,
                 CopyText = filePath,
                 HostedPreview = new ExplorerPreviewDescriptor(Settings, filePath, ResultType.File),

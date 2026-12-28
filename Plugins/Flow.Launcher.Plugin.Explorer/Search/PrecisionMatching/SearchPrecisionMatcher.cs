@@ -113,8 +113,22 @@ internal static class SearchPrecisionMatcher
         return true;
     }
 
+    private static bool IsCjkChar(char c) =>
+        (uint)(c - 0x4E00) <= (0x9FFF - 0x4E00) ||     // CJK Unified Ideographs
+        (uint)(c - 0x3400) <= (0x4DBF - 0x3400) ||     // CJK Extension A
+        (uint)(c - 0xF900) <= (0xFAFF - 0xF900) ||     // CJK Compatibility Ideographs
+        (uint)(c - 0x3040) <= (0x30FF - 0x3040) ||     // Hiragana & Katakana
+        (uint)(c - 0xAC00) <= (0xD7AF - 0xAC00);       // Hangul Syllables
+
+    private static bool IsNonCjkWordChar(char c) => char.IsLetterOrDigit(c) && !IsCjkChar(c);
+
     private static bool ContainsWholeWord(ReadOnlySpan<char> candidate, ReadOnlySpan<char> matchText, StringComparison comparison)
     {
+        if (matchText.IsEmpty)
+        {
+            return true;
+        }
+
         var start = 0;
         while (start <= candidate.Length - matchText.Length)
         {
@@ -125,9 +139,9 @@ internal static class SearchPrecisionMatcher
             }
 
             var match = start + relativeMatch;
-            var beforeIsWord = match > 0 && char.IsLetterOrDigit(candidate[match - 1]);
+            var beforeIsWord = match > 0 && !IsCjkChar(matchText[0]) && IsNonCjkWordChar(candidate[match - 1]);
             var after = match + matchText.Length;
-            var afterIsWord = after < candidate.Length && char.IsLetterOrDigit(candidate[after]);
+            var afterIsWord = after < candidate.Length && !IsCjkChar(matchText[^1]) && IsNonCjkWordChar(candidate[after]);
             if (!beforeIsWord && !afterIsWord)
             {
                 return true;

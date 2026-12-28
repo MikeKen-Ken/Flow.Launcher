@@ -41,12 +41,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
                 if (incompleteName.StartsWith(Constants.AllFilesFolderSearchWildcard))
                     incompleteName = string.Concat("*", incompleteName.AsSpan(1));
 
-                // Strip precision/property filter tokens containing ':' and invalid Win32 wildcard pattern chars.
-                if (incompleteName.Contains(':'))
+                // Strip precision/property filter tokens containing ':' or full-width '：' filter prefixes and invalid Win32 wildcard pattern chars.
+                if (incompleteName.Contains(':') || incompleteName.Contains('：'))
                 {
                     var tokens = incompleteName
                         .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                        .Where(t => !t.Contains(':'));
+                        .Where(t => !IsFilterCriterionToken(t));
                     incompleteName = string.Join(' ', tokens);
                 }
 
@@ -59,6 +59,42 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
             incompleteName += "*";
 
             return incompleteName;
+        }
+
+        private static bool IsFilterCriterionToken(string token)
+        {
+            if (token.Contains(':'))
+                return true;
+
+            var colon = token.IndexOf('：');
+            if (colon < 1)
+                return false;
+
+            var prefix = token.AsSpan(0, colon);
+            return prefix.Equals("ext", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("file", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("files", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("folder", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("folders", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("size", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("dm", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("datemodified", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("dc", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("datecreated", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("da", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("dateaccessed", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("attrib", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("attributes", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("path", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("content", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("match", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("exact", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("prefix", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("suffix", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("wholeword", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("wholewords", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("ww", StringComparison.OrdinalIgnoreCase)
+                || prefix.Equals("case", StringComparison.OrdinalIgnoreCase);
         }
 
         private static IEnumerable<SearchResult> DirectorySearch(EnumerationOptions enumerationOption, string search,
