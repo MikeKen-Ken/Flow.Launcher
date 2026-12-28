@@ -1098,7 +1098,12 @@ public class KeyboardFlowGateTests
     {
         var previousApi = App.API;
         var api = new Mock<IPublicAPI>();
-        api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key);
+        api.Setup(a => a.GetTranslation(It.IsAny<string>())).Returns((string key) => key switch
+        {
+            "footer_resultsCount" => "{0} results",
+            "footer_hint_results" => "Enter Open · → Actions · {0} Preview",
+            _ => key
+        });
         SetAppApi(api.Object);
 
         try
@@ -1114,13 +1119,17 @@ public class KeyboardFlowGateTests
             mainVm.Results.Results.CollectionChanged += handleCollectionChanged;
             mainVm.Results.BatchUpdateCompleted += mainVm.NotifyUiStatusChanged;
 
-            // Seed 1 item so Results.Visibility is already Visible before measuring batch update notifications.
+            // Seed 1 item so Results.Visibility is already Visible and FooterLeftText is "1 results" before measuring batch update notifications.
             mainVm.Results.AddResults([new Result { Title = "Seed", PluginID = "batch-plugin", Score = 1 }], "batch-plugin");
+            Assert.That(mainVm.FooterLeftText, Is.EqualTo("1 results"));
 
+            var footerLeftCount = 0;
             var footerHintCount = 0;
             mainVm.PropertyChanged += (_, args) =>
             {
-                if (args.PropertyName == nameof(MainViewModel.FooterHintText))
+                if (args.PropertyName == nameof(MainViewModel.FooterLeftText))
+                    footerLeftCount++;
+                else if (args.PropertyName == nameof(MainViewModel.FooterHintText))
                     footerHintCount++;
             };
 
@@ -1129,9 +1138,15 @@ public class KeyboardFlowGateTests
                 .ToList();
             mainVm.Results.AddResults(batch, "batch-plugin");
 
-            Assert.That(mainVm.Results.Results, Has.Count.EqualTo(100));
-            Assert.That(footerHintCount, Is.EqualTo(1),
-                "100-item batch update must coalesce NotifyUiStatusChanged / FooterHintText to exactly 1 notification per batch.");
+            Assert.Multiple(() =>
+            {
+                Assert.That(mainVm.Results.Results, Has.Count.EqualTo(100));
+                Assert.That(mainVm.FooterLeftText, Is.EqualTo("100 results"));
+                Assert.That(footerLeftCount, Is.EqualTo(1),
+                    "100-item batch update must coalesce NotifyUiStatusChanged / FooterLeftText to exactly 1 notification per batch.");
+                Assert.That(footerHintCount, Is.EqualTo(0),
+                    "Unchanged FooterHintText must be suppressed by NotifyUiStatusChanged diff-check.");
+            });
         }
         finally
         {

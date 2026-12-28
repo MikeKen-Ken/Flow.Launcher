@@ -62,9 +62,26 @@ namespace Flow.Launcher.Plugin.Sys
         private static extern bool SendNotifyMessage(
             IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+        private sealed class CommandTemplate
+        {
+            public string Key { get; init; }
+            public GlyphInfo Glyph { get; init; }
+            public string IcoPath { get; init; }
+            public string HistoryActionId { get; init; }
+            public Func<string> HistoryLabelGetter { get; init; }
+            public HistoryActionKind HistoryKind { get; init; }
+            public HistoryReplayMode HistoryReplay { get; init; }
+            public string CopyText { get; init; }
+            public string AutoCompleteText { get; init; }
+            public Func<Query, ActionContext, bool> Action { get; init; }
+            public string CachedHistoryLabel { get; set; }
+        }
+
         internal static PluginInitContext Context { get; private set; }
         private Settings _settings;
         private SettingsViewModel _viewModel;
+        private CommandTemplate[] _commandTemplates;
+        private readonly Dictionary<string, Command> _commandLookup = new(StringComparer.Ordinal);
 
         public Control CreateSettingPanel()
         {
@@ -79,60 +96,87 @@ namespace Flow.Launcher.Plugin.Sys
                 return ThemeSelector.Query(query);
             }
 
-            var commands = Commands(query);
-            var results = new List<Result>();
+            var templates = _commandTemplates ??= BuildCommandTemplates();
             var isEmptyQuery = string.IsNullOrWhiteSpace(query.Search);
-            foreach (var c in commands)
+            var results = new List<Result>(isEmptyQuery ? templates.Length : 4);
+
+            for (var i = 0; i < templates.Length; i++)
             {
-                var command = _settings.Commands.FirstOrDefault(x => x.Key == c.Title);
+                var template = templates[i];
+                var command = GetOrCreateCommand(template.Key);
+
+                int finalScore = 0;
+                List<int> titleHighlightData = null;
+
+                if (!isEmptyQuery)
+                {
+                    // Match from localized title & localized subtitle & keyword BEFORE constructing Result
+                    var titleMatch = Context.API.FuzzySearch(query.Search, command.Name);
+                    var subTitleMatch = Context.API.FuzzySearch(query.Search, command.Description);
+                    var keywordMatch = Context.API.FuzzySearch(query.Search, command.Keyword ?? string.Empty);
+
+                    var score = Math.Max(titleMatch.Score, subTitleMatch.Score);
+                    finalScore = Math.Max(score, keywordMatch.Score);
+                    if (finalScore <= 0)
+                        continue;
+
+                    if (finalScore == titleMatch.Score)
+                    {
+                        titleHighlightData = titleMatch.MatchData;
+                    }
+                }
+
+                template.CachedHistoryLabel ??= template.HistoryLabelGetter();
+                results.Add(new Result
+                {
+                    Title = command.Name,
+                    SubTitle = command.Description,
+                    Glyph = template.Glyph,
+                    IcoPath = template.IcoPath,
+                    CopyText = template.CopyText,
+                    AutoCompleteText = template.AutoCompleteText,
+                    Score = finalScore,
+                    TitleHighlightData = titleHighlightData,
+                    HistoryAction = new HistoryActionDescriptor
+                    {
+                        Id = template.HistoryActionId,
+                        Label = template.CachedHistoryLabel,
+                        Kind = template.HistoryKind,
+                        ReplayMode = template.HistoryReplay
+                    },
+                    Action = c => template.Action(query, c)
+                });
+            }
+
+            return results;
+        }
+
+        private Command GetOrCreateCommand(string key)
+        {
+            if (!_commandLookup.TryGetValue(key, out var command))
+            {
+                command = _settings.Commands.FirstOrDefault(x => x.Key == key);
                 if (command is null)
                 {
                     command = new Command
                     {
-                        Key = c.Title,
-                        Keyword = c.Title,
-                        Name = GetTitle(c.Title),
-                        Description = GetDescription(c.Title)
+                        Key = key,
+                        Keyword = key,
+                        Name = GetTitle(key),
+                        Description = GetDescription(key)
                     };
                     _settings.Commands.Add(command);
                 }
-                else if (string.IsNullOrEmpty(command.Name) || string.IsNullOrEmpty(command.Description))
-                {
-                    command.Name = GetTitle(command.Key);
-                    command.Description = GetDescription(command.Key);
-                }
-
-                c.Title = command.Name;
-                c.SubTitle = command.Description;
-                if (isEmptyQuery)
-                {
-                    results.Add(c);
-                    continue;
-                }
-
-                // Match from localized title & localized subtitle & keyword
-                var titleMatch = Context.API.FuzzySearch(query.Search, c.Title);
-                var subTitleMatch = Context.API.FuzzySearch(query.Search, c.SubTitle);
-                var keywordMatch = Context.API.FuzzySearch(query.Search, command.Keyword ?? string.Empty);
-
-                // Get the largest score from them
-                var score = Math.Max(titleMatch.Score, subTitleMatch.Score);
-                var finalScore = Math.Max(score, keywordMatch.Score);
-                if (finalScore > 0)
-                {
-                    c.Score = finalScore;
-
-                    // If title match has the highest score, highlight title
-                    if (finalScore == titleMatch.Score)
-                    {
-                        c.TitleHighlightData = titleMatch.MatchData;
-                    }
-
-                    results.Add(c);
-                }
+                _commandLookup[key] = command;
             }
 
-            return results;
+            if (string.IsNullOrEmpty(command.Name) || string.IsNullOrEmpty(command.Description))
+            {
+                command.Name = GetTitle(command.Key);
+                command.Description = GetDescription(command.Key);
+            }
+
+            return command;
         }
 
         private string GetTitle(string key)
@@ -167,6 +211,12 @@ namespace Flow.Launcher.Plugin.Sys
                 // Remove _cmd in the last of the strings
                 KeywordDescriptionMappings[key] = KeywordTitleMappings[key][..^4];
             }
+            _commandLookup.Clear();
+            foreach (var c in _settings.Commands)
+            {
+                _commandLookup[c.Key] = c;
+            }
+            _commandTemplates = BuildCommandTemplates();
         }
 
         private void UpdateLocalizedNameDescription(bool force)
@@ -177,6 +227,13 @@ namespace Flow.Launcher.Plugin.Sys
                 {
                     c.Name = GetTitle(c.Key);
                     c.Description = GetDescription(c.Key);
+                }
+            }
+            if (force && _commandTemplates != null)
+            {
+                foreach (var t in _commandTemplates)
+                {
+                    t.CachedHistoryLabel = null;
                 }
             }
         }
@@ -362,25 +419,23 @@ namespace Flow.Launcher.Plugin.Sys
             return TryStartProcess("shutdown", shutdownFallbackArgs);
         }
 
-        private List<Result> Commands(Query query)
+        private CommandTemplate[] BuildCommandTemplates()
         {
-            var results = new List<Result>();
-            var recycleBinFolder = "shell:RecycleBinFolder";
-            results.AddRange(
+            const string recycleBinFolder = "shell:RecycleBinFolder";
+            var logDirectory = Context.API.GetLogDirectory();
+            var dataDirectory = Context.API.GetDataDirectory();
+            return
             [
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Shutdown",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe7e8"),
+                    Key = "Shutdown",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe7e8"),
                     IcoPath = "Images\\shutdown.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.shutdown",
-                        Label = Localize.flowlauncher_plugin_sys_shutdown_computer_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.shutdown",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_shutdown_computer_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
                             ? MessageBoxResult.Yes
@@ -400,19 +455,16 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Restart",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe777"),
+                    Key = "Restart",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe777"),
                     IcoPath = "Images\\restart.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.restart",
-                        Label = Localize.flowlauncher_plugin_sys_restart_computer_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.restart",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_restart_computer_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
                             ? MessageBoxResult.Yes
@@ -432,19 +484,16 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Restart With Advanced Boot Options",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xecc5"),
+                    Key = "Restart With Advanced Boot Options",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xecc5"),
                     IcoPath = "Images\\restart_advanced.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.restart-advanced",
-                        Label = Localize.flowlauncher_plugin_sys_restart_advanced_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.restart-advanced",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_restart_advanced_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
                             ? MessageBoxResult.Yes
@@ -466,19 +515,16 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Log Off/Sign Out",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe77b"),
+                    Key = "Log Off/Sign Out",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe77b"),
                     IcoPath = "Images\\logoff.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.logoff",
-                        Label = Localize.flowlauncher_plugin_sys_log_off_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.logoff",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_log_off_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         var result = _settings.SkipPowerActionConfirmation
                             ? MessageBoxResult.Yes
@@ -497,19 +543,16 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Lock",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72e"),
+                    Key = "Lock",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe72e"),
                     IcoPath = "Images\\lock.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.lock",
-                        Label = Localize.flowlauncher_plugin_sys_lock_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.lock",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_lock_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         if (!PInvoke.LockWorkStation())
                         {
@@ -521,69 +564,57 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Sleep",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xec46"),
+                    Key = "Sleep",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xec46"),
                     IcoPath = "Images\\sleep.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.sleep",
-                        Label = Localize.flowlauncher_plugin_sys_sleep_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.sleep",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_sleep_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         Suspend(hibernate: false);
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Hibernate",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe8be"),
+                    Key = "Hibernate",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe8be"),
                     IcoPath = "Images\\hibernate.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.hibernate",
-                        Label = Localize.flowlauncher_plugin_sys_hibernate_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action= c =>
+                    HistoryActionId = "sys.hibernate",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_hibernate_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         Suspend(hibernate: true);
                         return true;
                     }
                 },
-                 new Result
+                new CommandTemplate
                 {
-                    Title = "Index Option",
+                    Key = "Index Option",
                     IcoPath = "Images\\indexoption.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe773"),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.index-option",
-                        Label = Localize.flowlauncher_plugin_sys_indexoption_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c => TryStartProcess("control.exe", "srchadmin.dll")
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe773"),
+                    HistoryActionId = "sys.index-option",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_indexoption_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) => TryStartProcess("control.exe", "srchadmin.dll")
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Empty Recycle Bin",
+                    Key = "Empty Recycle Bin",
                     IcoPath = "Images\\recyclebin.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xea99"),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.empty-recycle-bin",
-                        Label = Localize.flowlauncher_plugin_sys_emptyrecyclebin_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xea99"),
+                    HistoryActionId = "sys.empty-recycle-bin",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_emptyrecyclebin_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         // http://www.pinvoke.net/default.aspx/shell32/SHEmptyRecycleBin.html
                         // FYI, couldn't find documentation for this but if the recycle bin is already empty, it will return -2147418113 (0x8000FFFF (E_UNEXPECTED))
@@ -599,53 +630,44 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Open Recycle Bin",
+                    Key = "Open Recycle Bin",
                     IcoPath = "Images\\openrecyclebin.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe74d"),
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe74d"),
                     CopyText = recycleBinFolder,
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.open-recycle-bin",
-                        Label = Localize.flowlauncher_plugin_sys_openrecyclebin_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c => TryStartProcess("explorer", recycleBinFolder)
+                    HistoryActionId = "sys.open-recycle-bin",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_openrecyclebin_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) => TryStartProcess("explorer", recycleBinFolder)
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Exit",
+                    Key = "Exit",
                     IcoPath = "Images\\app.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe89f"),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.exit",
-                        Label = Localize.flowlauncher_plugin_sys_exit_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe89f"),
+                    HistoryActionId = "sys.exit",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_exit_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         Context.API.HideMainWindow();
                         Application.Current.MainWindow.Close();
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Save Settings",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xea35"),
+                    Key = "Save Settings",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xea35"),
                     IcoPath = "Images\\app.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.save-settings",
-                        Label = Localize.flowlauncher_plugin_sys_save_all_settings_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.save-settings",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_save_all_settings_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.SaveAppAllSettings();
                         Context.API.ShowMsg(Localize.flowlauncher_plugin_sys_dlgtitle_success(),
@@ -653,37 +675,31 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72c"),
-                    Title = "Restart Flow Launcher",
+                    Key = "Restart Flow Launcher",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe72c"),
                     IcoPath = "Images\\app.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.restart-flow",
-                        Label = Localize.flowlauncher_plugin_sys_restart_cmd(),
-                        Kind = HistoryActionKind.Destructive,
-                        ReplayMode = HistoryReplayMode.ShowQuery
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.restart-flow",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_restart_cmd,
+                    HistoryKind = HistoryActionKind.Destructive,
+                    HistoryReplay = HistoryReplayMode.ShowQuery,
+                    Action = (_, _) =>
                     {
                         Context.API.RestartApp();
                         return false;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Settings",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xf210"),
+                    Key = "Settings",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xf210"),
                     IcoPath = "Images\\app.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.settings",
-                        Label = Localize.flowlauncher_plugin_sys_setting_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.settings",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_setting_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         // Hide the window first then open setting dialog because main window can be topmost window which will still display on top of the setting dialog for a while
                         Context.API.HideMainWindow();
@@ -691,19 +707,16 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Reload Plugin Data",
+                    Key = "Reload Plugin Data",
                     IcoPath = "Images\\app.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe72c"),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.reload-plugin-data",
-                        Label = Localize.flowlauncher_plugin_sys_reload_plugin_data_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe72c"),
+                    HistoryActionId = "sys.reload-plugin-data",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_reload_plugin_data_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         // Hide the window first then show msg after done because sometimes the reload could take a while, so not to make user think it's frozen. 
                         Context.API.HideMainWindow();
@@ -715,131 +728,111 @@ namespace Flow.Launcher.Plugin.Sys
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Check For Update",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xede4"),
+                    Key = "Check For Update",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xede4"),
                     IcoPath = "Images\\checkupdate.png",
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.check-for-update",
-                        Label = Localize.flowlauncher_plugin_sys_check_for_update_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.check-for-update",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_check_for_update_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.HideMainWindow();
                         Context.API.CheckForNewUpdate();
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xf12b"),
-                    Title = "Open Log Location",
+                    Key = "Open Log Location",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xf12b"),
                     IcoPath = "Images\\app.png",
-                    CopyText = Context.API.GetLogDirectory(),
-                    AutoCompleteText = Context.API.GetLogDirectory(),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.open-log-location",
-                        Label = Localize.flowlauncher_plugin_sys_open_log_location_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    CopyText = logDirectory,
+                    AutoCompleteText = logDirectory,
+                    HistoryActionId = "sys.open-log-location",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_open_log_location_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.OpenDirectory(Context.API.GetLogDirectory());
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Flow Launcher Tips",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xe897"),
+                    Key = "Flow Launcher Tips",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe897"),
                     IcoPath = "Images\\app.png",
                     CopyText = Documentation,
                     AutoCompleteText = Documentation,
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.tips",
-                        Label = Localize.flowlauncher_plugin_sys_open_docs_tips_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    HistoryActionId = "sys.tips",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_open_docs_tips_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.OpenUrl(Documentation);
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Flow Launcher UserData Folder",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\xf12b"),
+                    Key = "Flow Launcher UserData Folder",
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xf12b"),
                     IcoPath = "Images\\app.png",
-                    CopyText = Context.API.GetDataDirectory(),
-                    AutoCompleteText = Context.API.GetDataDirectory(),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.open-userdata-folder",
-                        Label = Localize.flowlauncher_plugin_sys_open_userdata_location_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    CopyText = dataDirectory,
+                    AutoCompleteText = dataDirectory,
+                    HistoryActionId = "sys.open-userdata-folder",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_open_userdata_location_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.OpenDirectory(Context.API.GetDataDirectory());
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Toggle Game Mode",
+                    Key = "Toggle Game Mode",
                     IcoPath = "Images\\app.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\ue7fc"),
-                    HistoryAction = new HistoryActionDescriptor
-                    {
-                        Id = "sys.toggle-game-mode",
-                        Label = Localize.flowlauncher_plugin_sys_toggle_game_mode_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue7fc"),
+                    HistoryActionId = "sys.toggle-game-mode",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_toggle_game_mode_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (_, _) =>
                     {
                         Context.API.ToggleGameMode();
                         return true;
                     }
                 },
-                new Result
+                new CommandTemplate
                 {
-                    Title = "Set Flow Launcher Theme",
+                    Key = "Set Flow Launcher Theme",
                     IcoPath = "Images\\app.png",
-                    Glyph = new GlyphInfo (FontFamily:"/Resources/#Segoe Fluent Icons", Glyph:"\ue790"),
-                    HistoryAction = new HistoryActionDescriptor
+                    Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue790"),
+                    HistoryActionId = "sys.set-theme",
+                    HistoryLabelGetter = Localize.flowlauncher_plugin_sys_theme_selector_cmd,
+                    HistoryKind = HistoryActionKind.Execute,
+                    HistoryReplay = HistoryReplayMode.Execute,
+                    Action = (q, _) =>
                     {
-                        Id = "sys.set-theme",
-                        Label = Localize.flowlauncher_plugin_sys_theme_selector_cmd(),
-                        Kind = HistoryActionKind.Execute,
-                        ReplayMode = HistoryReplayMode.Execute
-                    },
-                    Action = c =>
-                    {
-                        if (string.IsNullOrEmpty(query.ActionKeyword))
+                        if (string.IsNullOrEmpty(q.ActionKeyword))
                         {
                             Context.API.ChangeQuery($"{ThemeSelector.Keyword}{Plugin.Query.ActionKeywordSeparator}");
                         }
                         else
                         {
-                            Context.API.ChangeQuery($"{query.ActionKeyword}{Plugin.Query.ActionKeywordSeparator}{ThemeSelector.Keyword}{Plugin.Query.ActionKeywordSeparator}");
+                            Context.API.ChangeQuery($"{q.ActionKeyword}{Plugin.Query.ActionKeywordSeparator}{ThemeSelector.Keyword}{Plugin.Query.ActionKeywordSeparator}");
                         }
                         return false;
                     }
                 }
-            ]);
-
-            return results;
+            ];
         }
 
         public string GetTranslatedPluginTitle()

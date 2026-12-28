@@ -79,6 +79,10 @@ namespace Flow.Launcher.ViewModel
         private bool _taskbarShownByFlow = false;
         private CancellationTokenSource _clockCts;
         private PeriodicTimer _clockTimer;
+        private readonly SemaphoreSlim _clockWakeSignal = new(0, 1);
+        private readonly Lock _historySaveLock = new();
+        private CancellationTokenSource _historySaveCts;
+        private bool _historyDirty;
 
         private sealed record ResultsQuerySelection(
             ResultsViewModel Source,
@@ -278,6 +282,15 @@ namespace Flow.Launcher.ViewModel
             };
         }
 
+        private void UpdateClockAndDateText()
+        {
+            var now = DateTime.Now;
+            if (Settings?.UseClock == true)
+                ClockText = now.ToString(Settings.TimeFormat, CultureInfo.CurrentCulture);
+            if (Settings?.UseDate == true)
+                DateText = now.ToString(Settings.DateFormat, CultureInfo.CurrentCulture);
+        }
+
         private async Task RegisterClockAndDateUpdateAsync()
         {
             _clockCts = new CancellationTokenSource();
@@ -285,15 +298,28 @@ namespace Flow.Launcher.ViewModel
             var token = _clockCts.Token;
             try
             {
-                while (await _clockTimer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                while (!token.IsCancellationRequested)
                 {
-                    if (Settings.UseClock)
-                        ClockText = DateTime.Now.ToString(Settings.TimeFormat, CultureInfo.CurrentCulture);
-                    if (Settings.UseDate)
-                        DateText = DateTime.Now.ToString(Settings.DateFormat, CultureInfo.CurrentCulture);
+                    if (!MainWindowVisibilityStatus)
+                    {
+                        if (_clockWakeSignal != null)
+                        {
+                            await _clockWakeSignal.WaitAsync(token).ConfigureAwait(false);
+                            continue;
+                        }
+                        break;
+                    }
+
+                    UpdateClockAndDateText();
+                    if (!await _clockTimer.WaitForNextTickAsync(token).ConfigureAwait(false))
+                        break;
                 }
             }
             catch (OperationCanceledException)
+            {
+                // Expected on dispose
+            }
+            catch (ObjectDisposedException)
             {
                 // Expected on dispose
             }
@@ -392,7 +418,7 @@ namespace Flow.Launcher.ViewModel
             if (_history.Remove(storedHistoryItem, removeAllMatchingResults: Settings.HistoryStyle == HistoryStyle.LastOpened) == 0)
                 return;
 
-            _historyItemsStorage.Save();
+            ScheduleHistorySave();
             if (HistorySelected())
             {
                 QueryHistory();
@@ -661,7 +687,7 @@ namespace Flow.Launcher.ViewModel
             {
                 var runAsAdministrator = queryResultsSelected && HistoryReplay.IsElevatedShortcut(result, specialKeyState);
                 if (_history.Add(result, runAsAdministrator: runAsAdministrator))
-                    _historyItemsStorage.Save();
+                    ScheduleHistorySave();
                 lastHistoryIndex = 1;
             }
             else if (ContextMenuSelected())
@@ -669,7 +695,7 @@ namespace Flow.Launcher.ViewModel
                 var source = _contextMenuSource ?? Results.SelectedItem?.Result;
                 var recorded = ContextMenuHistory.TryCreate(source, result);
                 if (recorded != null && _history.Add(recorded, fromContextMenu: true))
-                    _historyItemsStorage.Save();
+                    ScheduleHistorySave();
                 lastHistoryIndex = 1;
             }
 
@@ -1301,7 +1327,23 @@ namespace Flow.Launcher.ViewModel
             return hotkey;
         }
 
-        public string PreviewHotkey => VerifyOrSetDefaultHotkey(Settings.PreviewHotkey, "F1");
+        private string _cachedPreviewHotkey;
+        private string _cachedPreviewHotkeySource;
+
+        public string PreviewHotkey
+        {
+            get
+            {
+                var raw = Settings?.PreviewHotkey;
+                if (_cachedPreviewHotkey != null && string.Equals(_cachedPreviewHotkeySource, raw, StringComparison.Ordinal))
+                    return _cachedPreviewHotkey;
+
+                var resolved = VerifyOrSetDefaultHotkey(raw, "F1");
+                _cachedPreviewHotkeySource = raw;
+                _cachedPreviewHotkey = resolved;
+                return resolved;
+            }
+        }
         public string AutoCompleteHotkey => VerifyOrSetDefaultHotkey(Settings.AutoCompleteHotkey, "Ctrl+Tab");
         public string AutoCompleteHotkey2 => VerifyOrSetDefaultHotkey(Settings.AutoCompleteHotkey2, "");
         public string SelectNextItemHotkey => VerifyOrSetDefaultHotkey(Settings.SelectNextItemHotkey, "Tab");
@@ -1359,6 +1401,8 @@ namespace Flow.Launcher.ViewModel
                     OnPropertyChanged(nameof(OpenResultCommandModifiers));
                     break;
                 case nameof(Settings.PreviewHotkey):
+                    _cachedPreviewHotkey = null;
+                    _cachedPreviewHotkeySource = null;
                     OnPropertyChanged(nameof(PreviewHotkey));
                     OnPropertyChanged(nameof(FooterHintText));
                     break;
@@ -2832,6 +2876,20 @@ namespace Flow.Launcher.ViewModel
             // Update WPF properties
             MainWindowVisibility = Visibility.Visible;
             MainWindowVisibilityStatus = true;
+            UpdateClockAndDateText();
+            if (_clockWakeSignal is { CurrentCount: 0 } signal)
+            {
+                try
+                {
+                    signal.Release();
+                }
+                catch (SemaphoreFullException)
+                {
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+            }
             VisibilityChanged?.Invoke(this, new VisibilityChangedEventArgs { IsVisible = true });
 
             // Show the taskbar if the setting is enabled
@@ -2879,10 +2937,6 @@ namespace Flow.Launcher.ViewModel
                     // Set clock and search icon visibility
                     ClockPanelVisibility = Visibility.Hidden;
                     SearchIconVisibility = Visibility.Hidden;
-
-                    // Force UI update
-                    mainWindow.ClockPanel.UpdateLayout();
-                    mainWindow.SearchIcon.UpdateLayout();
 
                     // 📌 Apply DWM Cloak (Completely hide the window)
                     Win32Helper.DWMSetCloakForWindow(mainWindow, true);
@@ -2964,16 +3018,80 @@ namespace Flow.Launcher.ViewModel
             if (Volatile.Read(ref _visibilityVersion) != hideVersion)
                 return;
 
-            MainWindowVisibility = Visibility.Collapsed;
+            MainWindowVisibility = Visibility.Hidden;
         }
 
 #pragma warning restore VSTHRD100 // Avoid async void methods
+
+        private void ScheduleHistorySave()
+        {
+            if (_historyItemsStorage == null || _disposed)
+                return;
+
+            if (_historySaveLock == null)
+            {
+                _historyItemsStorage.Save();
+                return;
+            }
+
+            CancellationTokenSource cts;
+            lock (_historySaveLock)
+            {
+                _historyDirty = true;
+                _historySaveCts?.Cancel();
+                _historySaveCts?.Dispose();
+                cts = new CancellationTokenSource();
+                _historySaveCts = cts;
+            }
+
+            var token = cts.Token;
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(500, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested)
+                        return;
+
+                    bool shouldSave;
+                    lock (_historySaveLock)
+                    {
+                        shouldSave = _historyDirty && !token.IsCancellationRequested;
+                        if (shouldSave)
+                            _historyDirty = false;
+                    }
+
+                    if (shouldSave)
+                    {
+                        _historyItemsStorage.Save();
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Debounced by a newer save or flushed synchronously
+                }
+                catch (Exception e)
+                {
+                    App.API?.LogException(ClassName, "Failed to save history asynchronously", e);
+                }
+            }, CancellationToken.None);
+        }
 
         /// <summary>
         /// Save history, user selected records and top most records
         /// </summary>
         public void Save()
         {
+            if (_historySaveLock != null)
+            {
+                lock (_historySaveLock)
+                {
+                    _historySaveCts?.Cancel();
+                    _historySaveCts?.Dispose();
+                    _historySaveCts = null;
+                    _historyDirty = false;
+                }
+            }
             _historyItemsStorage.Save();
             _userSelectedRecordStorage.Save();
             _topMostRecord.Save();
@@ -3159,9 +3277,27 @@ namespace Flow.Launcher.ViewModel
                     History.Dispose();
                     ContextMenu.Dispose();
                     QueryFilters?.Dispose();
+                    if (_historySaveLock != null)
+                    {
+                        bool flushDirty;
+                        lock (_historySaveLock)
+                        {
+                            _historySaveCts?.Cancel();
+                            _historySaveCts?.Dispose();
+                            _historySaveCts = null;
+                            flushDirty = _historyDirty;
+                            _historyDirty = false;
+                        }
+
+                        if (flushDirty)
+                        {
+                            _historyItemsStorage?.Save();
+                        }
+                    }
                     _clockCts?.Cancel();
                     _clockCts?.Dispose();
                     _clockTimer?.Dispose();
+                    _clockWakeSignal?.Dispose();
                     _updateSource?.Dispose();
                     _dialogJumpSource?.Dispose();
                     _resultsUpdateChannelWriter?.Complete();

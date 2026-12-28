@@ -39,6 +39,7 @@ public class QueryFilterBarViewModel : BaseModel, IDisposable
     }
 
     private bool _disposed;
+    private bool _hasSyncedOnce;
 
     public ObservableCollection<QueryFilterItemViewModel> Filters { get; }
 
@@ -84,6 +85,14 @@ public class QueryFilterBarViewModel : BaseModel, IDisposable
 
     public void SyncFromQuery(string queryText)
     {
+        if (_hasSyncedOnce
+            && !HasActiveFilters
+            && (string.IsNullOrEmpty(queryText) || queryText.AsSpan().IndexOfAny(':', '：', '>') < 0))
+        {
+            return;
+        }
+
+        _hasSyncedOnce = true;
         var snapshot = QueryFilterSyntax.Parse(queryText);
         foreach (var filter in Filters)
         {

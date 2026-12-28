@@ -136,14 +136,14 @@ namespace Flow.Launcher
                 return;
             }
 
-            if (!File.Exists(_path) && !Directory.Exists(_path))
-                return;
-
             Point mousePosition = e.GetPosition(null);
             Vector diff = _start - mousePosition;
 
             if (Math.Abs(diff.X) < SystemParameters.MinimumHorizontalDragDistance
                 || Math.Abs(diff.Y) < SystemParameters.MinimumVerticalDragDistance)
+                return;
+
+            if (string.IsNullOrEmpty(_path) || (!File.Exists(_path) && !Directory.Exists(_path)))
                 return;
 
             _isDragging = false;

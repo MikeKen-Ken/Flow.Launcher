@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Flow.Launcher.Plugin;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -16,15 +17,46 @@ namespace Flow.Launcher.Infrastructure.Hotkey
     public unsafe class GlobalHotkey : IDisposable
     {
         private static readonly HOOKPROC _procKeyboard = HookKeyboardCallback;
-        private static readonly UnhookWindowsHookExSafeHandle hookId;
+        private static readonly Lock _hookLock = new();
+        private static UnhookWindowsHookExSafeHandle hookId;
 
         public delegate bool KeyboardCallback(KeyEvent keyEvent, int vkCode, SpecialKeyState state);
         internal static Func<KeyEvent, int, SpecialKeyState, bool> hookedKeyboardCallback;
 
-        static GlobalHotkey()
+        internal static bool IsHookInstalled
         {
-            // Set the hook
-            hookId = SetHook(_procKeyboard, WINDOWS_HOOK_ID.WH_KEYBOARD_LL);
+            get
+            {
+                lock (_hookLock)
+                {
+                    return hookId is { IsInvalid: false, IsClosed: false };
+                }
+            }
+        }
+
+        public static void InstallHook()
+        {
+            lock (_hookLock)
+            {
+                if (hookId is { IsInvalid: false, IsClosed: false })
+                    return;
+
+                hookId?.Dispose();
+                hookId = SetHook(_procKeyboard, WINDOWS_HOOK_ID.WH_KEYBOARD_LL);
+            }
+        }
+
+        public static void UninstallHook()
+        {
+            lock (_hookLock)
+            {
+                if (hookId is { IsClosed: false })
+                {
+                    hookId.Dispose();
+                }
+
+                hookId = null;
+            }
         }
 
         private static UnhookWindowsHookExSafeHandle SetHook(HOOKPROC proc, WINDOWS_HOOK_ID hookId)
@@ -74,14 +106,18 @@ namespace Flow.Launcher.Infrastructure.Hotkey
                     wParam.Value == (int)KeyEvent.WM_SYSKEYDOWN ||
                     wParam.Value == (int)KeyEvent.WM_SYSKEYUP)
                 {
-                    if (hookedKeyboardCallback != null)
-                        continues = hookedKeyboardCallback((KeyEvent)wParam.Value, Marshal.ReadInt32(lParam), CheckModifiers());
+                    var callback = hookedKeyboardCallback;
+                    if (callback != null)
+                        continues = callback((KeyEvent)wParam.Value, Marshal.ReadInt32(lParam), CheckModifiers());
                 }
             }
 
             if (continues)
             {
-                return PInvoke.CallNextHookEx(hookId, nCode, wParam, lParam);
+                var currentHook = hookId;
+                return currentHook is { IsClosed: false }
+                    ? PInvoke.CallNextHookEx(currentHook, nCode, wParam, lParam)
+                    : PInvoke.CallNextHookEx(HHOOK.Null, nCode, wParam, lParam);
             }
 
             return new LRESULT(1);
@@ -92,6 +128,10 @@ namespace Flow.Launcher.Infrastructure.Hotkey
             GC.SuppressFinalize(this);
         }
 
-        public static void DisposeHook() => hookId?.Dispose();
+        public static void DisposeHook()
+        {
+            hookedKeyboardCallback = null;
+            UninstallHook();
+        }
     }
 }

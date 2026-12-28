@@ -60,7 +60,6 @@ namespace Flow.Launcher
         {
             _settings = settings;
             _mainVM = mainVM;
-            GlobalHotkey.hookedKeyboardCallback = KListener_hookedKeyboardCallback;
             WebRequest.RegisterPrefix("data", new DataWebRequestFactory());
         }
 
@@ -561,12 +560,44 @@ namespace Flow.Launcher
         }
 
         private readonly List<Func<int, int, SpecialKeyState, bool>> _globalKeyboardHandlers = new();
+        private readonly Lock _globalKeyboardHandlersLock = new();
+        private volatile Func<int, int, SpecialKeyState, bool>[] _globalKeyboardHandlersSnapshot = [];
 
-        public void RegisterGlobalKeyboardCallback(Func<int, int, SpecialKeyState, bool> callback) =>
-            _globalKeyboardHandlers.Add(callback);
+        public void RegisterGlobalKeyboardCallback(Func<int, int, SpecialKeyState, bool> callback)
+        {
+            if (callback == null)
+                return;
 
-        public void RemoveGlobalKeyboardCallback(Func<int, int, SpecialKeyState, bool> callback) =>
-            _globalKeyboardHandlers.Remove(callback);
+            lock (_globalKeyboardHandlersLock)
+            {
+                _globalKeyboardHandlers.Add(callback);
+                _globalKeyboardHandlersSnapshot = [.. _globalKeyboardHandlers];
+                if (_globalKeyboardHandlers.Count == 1)
+                {
+                    GlobalHotkey.hookedKeyboardCallback = KListener_hookedKeyboardCallback;
+                    GlobalHotkey.InstallHook();
+                }
+            }
+        }
+
+        public void RemoveGlobalKeyboardCallback(Func<int, int, SpecialKeyState, bool> callback)
+        {
+            if (callback == null)
+                return;
+
+            lock (_globalKeyboardHandlersLock)
+            {
+                if (_globalKeyboardHandlers.Remove(callback))
+                {
+                    _globalKeyboardHandlersSnapshot = [.. _globalKeyboardHandlers];
+                    if (_globalKeyboardHandlers.Count == 0)
+                    {
+                        GlobalHotkey.hookedKeyboardCallback = null;
+                        GlobalHotkey.UninstallHook();
+                    }
+                }
+            }
+        }
 
         public void ReQuery(bool reselect = true) => _mainVM.ReQuery(reselect);
 
@@ -631,6 +662,9 @@ namespace Flow.Launcher
         public ValueTask<ImageSource> LoadImageAsync(string path, bool loadFullImage = false, bool cacheImage = true) =>
             ImageLoader.LoadAsync(path, loadFullImage, cacheImage);
 
+        public ValueTask<ImageSource> LoadImageAsync(string path, bool loadFullImage, bool cacheImage, CancellationToken cancellationToken) =>
+            ImageLoader.LoadAsync(path, loadFullImage, cacheImage, cancellationToken);
+
         public Task<bool> UpdatePluginManifestAsync(bool usePrimaryUrlOnly = false, CancellationToken token = default) =>
             PluginsManifest.UpdateManifestAsync(usePrimaryUrlOnly, token);
 
@@ -687,9 +721,10 @@ namespace Flow.Launcher
         private bool KListener_hookedKeyboardCallback(KeyEvent keyevent, int vkcode, SpecialKeyState state)
         {
             var continueHook = true;
-            foreach (var x in _globalKeyboardHandlers)
+            var handlers = _globalKeyboardHandlersSnapshot;
+            for (var i = 0; i < handlers.Length; i++)
             {
-                continueHook &= x((int)keyevent, vkcode, state);
+                continueHook &= handlers[i]((int)keyevent, vkcode, state);
             }
 
             return continueHook;

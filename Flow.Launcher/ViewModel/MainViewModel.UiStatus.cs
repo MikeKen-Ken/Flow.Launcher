@@ -10,6 +10,19 @@ public partial class MainViewModel
     private bool _isQueryInFlight;
     private bool _hasCompletedQueryForCurrentText;
 
+    private bool _hasUiStatusSnapshot;
+    private string _lastEffectivePlaceholderText;
+    private bool _lastIsContextMenuHeaderVisible;
+    private string _lastContextMenuTargetTitle;
+    private string _lastContextMenuTargetSubTitle;
+    private bool _lastShowEmptyState;
+    private string _lastEmptyStateTitle;
+    private string _lastEmptyStateSubtitle;
+    private bool _lastShowEmptyStateClearFilters;
+    private bool _lastShowActionFooter;
+    private string _lastFooterLeftText;
+    private string _lastFooterHintText;
+
     private static string SafeLocalize(Func<string> getter, string fallback)
     {
         if (App.API == null)
@@ -186,16 +199,85 @@ public partial class MainViewModel
 
     internal void NotifyUiStatusChanged()
     {
-        OnPropertyChanged(nameof(EffectivePlaceholderText));
-        OnPropertyChanged(nameof(IsContextMenuHeaderVisible));
-        OnPropertyChanged(nameof(ContextMenuTargetTitle));
-        OnPropertyChanged(nameof(ContextMenuTargetSubTitle));
-        OnPropertyChanged(nameof(ShowEmptyState));
-        OnPropertyChanged(nameof(EmptyStateTitle));
-        OnPropertyChanged(nameof(EmptyStateSubtitle));
-        OnPropertyChanged(nameof(ShowEmptyStateClearFilters));
-        OnPropertyChanged(nameof(ShowActionFooter));
-        OnPropertyChanged(nameof(FooterLeftText));
-        OnPropertyChanged(nameof(FooterHintText));
+        var effectivePlaceholderText = EffectivePlaceholderText;
+        var isContextMenuHeaderVisible = IsContextMenuHeaderVisible;
+        var contextMenuTargetTitle = ContextMenuTargetTitle;
+        var contextMenuTargetSubTitle = ContextMenuTargetSubTitle;
+        var showEmptyState = ShowEmptyState;
+        var emptyStateTitle = EmptyStateTitle;
+        var emptyStateSubtitle = EmptyStateSubtitle;
+        var showEmptyStateClearFilters = ShowEmptyStateClearFilters;
+        var showActionFooter = ShowActionFooter;
+        var footerLeftText = FooterLeftText;
+        var footerHintText = FooterHintText;
+
+        var isFirst = !_hasUiStatusSnapshot;
+        _hasUiStatusSnapshot = true;
+
+        if (isFirst || !string.Equals(_lastEffectivePlaceholderText, effectivePlaceholderText, StringComparison.Ordinal))
+        {
+            _lastEffectivePlaceholderText = effectivePlaceholderText;
+            OnPropertyChanged(nameof(EffectivePlaceholderText));
+        }
+
+        if (isFirst || _lastIsContextMenuHeaderVisible != isContextMenuHeaderVisible)
+        {
+            _lastIsContextMenuHeaderVisible = isContextMenuHeaderVisible;
+            OnPropertyChanged(nameof(IsContextMenuHeaderVisible));
+        }
+
+        if (isFirst || !string.Equals(_lastContextMenuTargetTitle, contextMenuTargetTitle, StringComparison.Ordinal))
+        {
+            _lastContextMenuTargetTitle = contextMenuTargetTitle;
+            OnPropertyChanged(nameof(ContextMenuTargetTitle));
+        }
+
+        if (isFirst || !string.Equals(_lastContextMenuTargetSubTitle, contextMenuTargetSubTitle, StringComparison.Ordinal))
+        {
+            _lastContextMenuTargetSubTitle = contextMenuTargetSubTitle;
+            OnPropertyChanged(nameof(ContextMenuTargetSubTitle));
+        }
+
+        if (isFirst || _lastShowEmptyState != showEmptyState)
+        {
+            _lastShowEmptyState = showEmptyState;
+            OnPropertyChanged(nameof(ShowEmptyState));
+        }
+
+        if (isFirst || !string.Equals(_lastEmptyStateTitle, emptyStateTitle, StringComparison.Ordinal))
+        {
+            _lastEmptyStateTitle = emptyStateTitle;
+            OnPropertyChanged(nameof(EmptyStateTitle));
+        }
+
+        if (isFirst || !string.Equals(_lastEmptyStateSubtitle, emptyStateSubtitle, StringComparison.Ordinal))
+        {
+            _lastEmptyStateSubtitle = emptyStateSubtitle;
+            OnPropertyChanged(nameof(EmptyStateSubtitle));
+        }
+
+        if (isFirst || _lastShowEmptyStateClearFilters != showEmptyStateClearFilters)
+        {
+            _lastShowEmptyStateClearFilters = showEmptyStateClearFilters;
+            OnPropertyChanged(nameof(ShowEmptyStateClearFilters));
+        }
+
+        if (isFirst || _lastShowActionFooter != showActionFooter)
+        {
+            _lastShowActionFooter = showActionFooter;
+            OnPropertyChanged(nameof(ShowActionFooter));
+        }
+
+        if (isFirst || !string.Equals(_lastFooterLeftText, footerLeftText, StringComparison.Ordinal))
+        {
+            _lastFooterLeftText = footerLeftText;
+            OnPropertyChanged(nameof(FooterLeftText));
+        }
+
+        if (isFirst || !string.Equals(_lastFooterHintText, footerHintText, StringComparison.Ordinal))
+        {
+            _lastFooterHintText = footerHintText;
+            OnPropertyChanged(nameof(FooterHintText));
+        }
     }
 }

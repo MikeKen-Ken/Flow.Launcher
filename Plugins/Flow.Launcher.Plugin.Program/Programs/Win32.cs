@@ -71,6 +71,16 @@ namespace Flow.Launcher.Plugin.Program.Programs
         private const string ExeExtension = "exe";
         private string _uid = string.Empty;
 
+        [MemoryPackIgnore]
+        private bool? _isUninstaller;
+
+        [MemoryPackIgnore]
+        public bool IsUninstaller
+        {
+            get => _isUninstaller ??= Main.ComputeIsUninstaller(this);
+            internal set => _isUninstaller = value;
+        }
+
         private static readonly Win32 Default = new()
         {
             Name = string.Empty,
@@ -85,46 +95,32 @@ namespace Flow.Launcher.Plugin.Program.Programs
             Enabled = false
         };
 
-        private static MatchResult Match(string query, IReadOnlyCollection<string> candidates)
-        {
-            if (candidates.Count == 0)
-                return null;
-
-            var match = candidates.Select(candidate => Main.Context.API.FuzzySearch(query, candidate))
-                .MaxBy(match => match.Score);
-
-            return match?.IsSearchPrecisionScoreMet() ?? false ? match : null;
-        }
-
         public Result Result(string query, IPublicAPI api)
         {
-            string title;
+            var searchApi = api ?? Main.Context.API;
             MatchResult matchResult;
 
             // Name of the result
             // Check equality to avoid matching again in candidates
             bool useLocalizedName = !string.IsNullOrEmpty(LocalizedName) && !Name.Equals(LocalizedName);
             string resultName = useLocalizedName ? LocalizedName : Name;
+            bool includeDescription = Main._settings.EnableDescription
+                && !string.IsNullOrWhiteSpace(Description)
+                && !resultName.Equals(Description);
+            bool highlightInDescription = false;
 
-            if (!Main._settings.EnableDescription || string.IsNullOrWhiteSpace(Description) ||
-                resultName.Equals(Description))
+            if (!includeDescription)
             {
-                title = resultName;
-                matchResult = Main.Context.API.FuzzySearch(query, resultName);
+                matchResult = searchApi.FuzzySearch(query, resultName);
             }
             else
             {
-                // Search in both
-                title = $"{resultName}: {Description}";
-                var nameMatch = Main.Context.API.FuzzySearch(query, resultName);
-                var descriptionMatch = Main.Context.API.FuzzySearch(query, Description);
+                // Search in both without allocating concatenated title up front
+                var nameMatch = searchApi.FuzzySearch(query, resultName);
+                var descriptionMatch = searchApi.FuzzySearch(query, Description);
                 if (descriptionMatch.Score > nameMatch.Score)
                 {
-                    for (int i = 0; i < descriptionMatch.MatchData.Count; i++)
-                    {
-                        descriptionMatch.MatchData[i] += resultName.Length + 2; // 2 is ": "
-                    }
-
+                    highlightInDescription = true;
                     matchResult = descriptionMatch;
                 }
                 else
@@ -133,30 +129,50 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 }
             }
 
-            List<string> candidates = new List<string>();
-
             if (!matchResult.IsSearchPrecisionScoreMet() && !string.IsNullOrEmpty(query))
             {
+                highlightInDescription = false;
+                MatchResult bestCandidateMatch = null;
+
                 if (ExecutableName != null) // only lnk program will need this one
                 {
-                    candidates.Add(ExecutableName);
+                    var exeMatch = searchApi.FuzzySearch(query, ExecutableName);
+                    if (exeMatch.IsSearchPrecisionScoreMet())
+                    {
+                        bestCandidateMatch = exeMatch;
+                    }
                 }
 
                 if (useLocalizedName)
                 {
-                    candidates.Add(Name);
+                    var nameCandidateMatch = searchApi.FuzzySearch(query, Name);
+                    if (nameCandidateMatch.IsSearchPrecisionScoreMet() &&
+                        (bestCandidateMatch == null || nameCandidateMatch.Score > bestCandidateMatch.Score))
+                    {
+                        bestCandidateMatch = nameCandidateMatch;
+                    }
                 }
 
-                matchResult = Match(query, candidates);
-                if (matchResult == null)
+                if (bestCandidateMatch == null)
                 {
                     return null;
                 }
-                else
+
+                matchResult = bestCandidateMatch;
+                // Nothing to highlight in title in this case
+                matchResult.MatchData?.Clear();
+            }
+
+            string title = includeDescription ? $"{resultName}: {Description}" : resultName;
+            if (highlightInDescription && matchResult.MatchData is { Count: > 0 } matchData)
+            {
+                var offset = resultName.Length + 2; // 2 is ": "
+                var adjusted = new List<int>(matchData.Count);
+                for (int i = 0; i < matchData.Count; i++)
                 {
-                    // Nothing to highlight in title in this case
-                    matchResult.MatchData.Clear();
+                    adjusted.Add(matchData[i] + offset);
                 }
+                matchResult = new MatchResult(matchResult.Success, matchResult.SearchPrecision, adjusted, matchResult.RawScore);
             }
 
             string subtitle = string.Empty;

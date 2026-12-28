@@ -21,11 +21,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
                 search.LastIndexOf(Constants.DirectorySeparator))
                 return DirectorySearch(new EnumerationOptions
                 {
-                    RecurseSubdirectories = true
+                    RecurseSubdirectories = true,
+                    IgnoreInaccessible = true
                 }, search, criteria, token);
 
-            return DirectorySearch(new EnumerationOptions(), search, criteria,
-                token); // null will be passed as default
+            return DirectorySearch(new EnumerationOptions
+            {
+                IgnoreInaccessible = true
+            }, search, criteria, token);
         }
 
         public static string ConstructSearchCriteria(string search)
@@ -97,45 +100,69 @@ namespace Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo
                 || prefix.Equals("case", StringComparison.OrdinalIgnoreCase);
         }
 
+        private const int MaxScannedEntries = 10_000;
+
         private static IEnumerable<SearchResult> DirectorySearch(EnumerationOptions enumerationOption, string search,
             string searchCriteria, CancellationToken token)
         {
-            var results = new List<SearchResult>();
-
             var path = FilesFolders.ReturnPreviousDirectoryIfIncompleteString(search);
-
+            IEnumerator<FileSystemInfo> enumerator;
             try
             {
                 var directoryInfo = new System.IO.DirectoryInfo(path);
+                enumerator = directoryInfo.EnumerateFileSystemInfos(searchCriteria, enumerationOption).GetEnumerator();
+            }
+            catch (Exception e)
+            {
+                Main.Context?.API?.LogException(ClassName, "Error occurred while searching path", e);
+                throw;
+            }
 
-                foreach (var fileSystemInfo in directoryInfo.EnumerateFileSystemInfos(searchCriteria, enumerationOption))
+            try
+            {
+                var scanned = 0;
+                while (true)
                 {
-                    results.Add(new SearchResult
+                    if (token.IsCancellationRequested || scanned >= MaxScannedEntries)
+                        yield break;
+
+                    FileSystemInfo fileSystemInfo;
+                    try
+                    {
+                        if (!enumerator.MoveNext())
+                            yield break;
+
+                        fileSystemInfo = enumerator.Current;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        yield break;
+                    }
+                    catch (Exception e)
+                    {
+                        Main.Context?.API?.LogException(ClassName, "Error occurred while searching path", e);
+                        throw;
+                    }
+
+                    scanned++;
+                    yield return new SearchResult
                     {
                         FullPath = fileSystemInfo.FullName,
                         Type = fileSystemInfo switch
                         {
-                            System.IO.DirectoryInfo {Parent: null} => ResultType.Volume,
+                            System.IO.DirectoryInfo { Parent: null } => ResultType.Volume,
                             System.IO.DirectoryInfo => ResultType.Folder,
                             FileInfo => ResultType.File,
                             _ => throw new ArgumentOutOfRangeException(nameof(fileSystemInfo))
                         },
                         WindowsIndexed = false
-                    });
-
-                    if (token.IsCancellationRequested)
-                        return results;
+                    };
                 }
             }
-            catch (Exception e)
+            finally
             {
-                Main.Context.API.LogException(ClassName, "Error occurred while searching path", e);
-                
-                throw;
+                enumerator.Dispose();
             }
-
-            // Initial ordering, this order can be updated later by UpdateResultView.MainViewModel based on history of user selection.
-            return results.OrderBy(r=>r.Type).ThenBy(r=>r.FullPath);
         }
     }
 }

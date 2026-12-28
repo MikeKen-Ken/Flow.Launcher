@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Plugin.Explorer.Exceptions;
@@ -185,11 +186,12 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
 
             var actions = activeActionKeywords.Keys.ToList();
+            var actionsWithWhitelist = GetActionsWithWhitelist(actions);
             var enforceNonEverythingFilters = activeActionKeywords.ContainsKey(ActionKeyword.FileContentSearchActionKeyword)
                 ? Settings.ContentIndexProvider is not EverythingSearchManager
                 : Settings.IndexProvider is not EverythingSearchManager;
             //Merge Quick Access Link results for non-path searches.
-            results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actions, precisionQuery));
+            results.UnionWith(GetQuickAccessResultsFilteredByActionKeyword(query, actionsWithWhitelist, precisionQuery));
             try
             {
                 await foreach (var search in searchResults.WithCancellation(token).ConfigureAwait(false))
@@ -200,7 +202,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
                     if (search.Type == ResultType.File && IsExcludedFile(search))
                         continue;
 
-                    if (IsResultTypeFilteredByActionKeyword(search.Type, actions))
+                    if (IsResultTypeFilteredByActionKeyword(search.Type, actionsWithWhitelist))
                         continue;
 
                     if (Settings.IndexSearchExcludedSubdirectoryPaths.Any(
@@ -301,7 +303,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             }
             else
             {
-                directoryResult = DirectoryInfoSearch.TopLevelDirectorySearch(query, path, token).ToAsyncEnumerable();
+                directoryResult = ToAsyncEnumerable(DirectoryInfoSearch.TopLevelDirectorySearch(query, path, token), token);
             }
 
             if (token.IsCancellationRequested)
@@ -380,7 +382,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             return excludedSet.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extSpan);
         }
 
-        private List<Result> GetQuickAccessResultsFilteredByActionKeyword(Query query, List<ActionKeyword> actions, SearchPrecisionQuery precisionQuery)
+        private List<Result> GetQuickAccessResultsFilteredByActionKeyword(Query query, List<ActionKeyword> actionsWithWhitelist, SearchPrecisionQuery precisionQuery)
         {
             var results = QuickAccess.AccessLinkListMatched(query, Settings.QuickAccessLinks, precisionQuery);
             if (results.Count == 0)
@@ -388,12 +390,29 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
             return results
                 .Where(r => r.ContextData is SearchResult result
-                       && !IsResultTypeFilteredByActionKeyword(result.Type, actions))
+                       && !IsResultTypeFilteredByActionKeyword(result.Type, actionsWithWhitelist))
                 .ToList();
         }
-        private bool IsResultTypeFilteredByActionKeyword(ResultType type, List<ActionKeyword> actions)
+
+        private List<ActionKeyword> GetActionsWithWhitelist(List<ActionKeyword> actions)
         {
-            var actionsWithWhitelist = actions.Intersect(_allowedTypesByActionKeyword.Keys).ToList();
+            if (actions == null || actions.Count == 0)
+                return [];
+
+            List<ActionKeyword> result = null;
+            foreach (var action in actions)
+            {
+                if (_allowedTypesByActionKeyword.ContainsKey(action))
+                {
+                    result ??= new List<ActionKeyword>(actions.Count);
+                    result.Add(action);
+                }
+            }
+            return result ?? [];
+        }
+
+        private bool IsResultTypeFilteredByActionKeyword(ResultType type, List<ActionKeyword> actionsWithWhitelist)
+        {
             if (actionsWithWhitelist.Count == 0) return false;
 
             // Check if ANY active keyword allows this type (union behavior)
@@ -401,8 +420,11 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             {
                 if (_allowedTypesByActionKeyword.TryGetValue(action, out var allowedTypes))
                 {
-                    if (allowedTypes.Contains(type))
-                        return false; 
+                    foreach (var allowed in allowedTypes)
+                    {
+                        if (allowed == type)
+                            return false;
+                    }
                 }
             }
 
@@ -433,5 +455,35 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
         }
 
+#pragma warning disable CS1998 // Synchronous IEnumerable wrapper replacing System.Linq.Async
+        private static async IAsyncEnumerable<SearchResult> ToAsyncEnumerable(
+            IEnumerable<SearchResult> source,
+            [EnumeratorCancellation] CancellationToken token = default)
+        {
+            foreach (var item in source)
+            {
+                token.ThrowIfCancellationRequested();
+                yield return item;
+            }
+        }
+#pragma warning restore CS1998
+
+    }
+}
+
+namespace Flow.Launcher.Plugin.Explorer.Search.WindowsIndex
+{
+    internal static class AsyncEnumerable
+    {
+        internal static IAsyncEnumerable<T> Empty<T>() => EmptyAsyncEnumerable<T>.Instance;
+
+        private sealed class EmptyAsyncEnumerable<T> : IAsyncEnumerable<T>, IAsyncEnumerator<T>
+        {
+            public static readonly EmptyAsyncEnumerable<T> Instance = new();
+            public T Current => default!;
+            public IAsyncEnumerator<T> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
+            public ValueTask<bool> MoveNextAsync() => new(false);
+            public ValueTask DisposeAsync() => default;
+        }
     }
 }

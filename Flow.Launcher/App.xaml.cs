@@ -30,7 +30,6 @@ using Flow.Launcher.ShellFolderSearch;
 using Flow.Launcher.ViewModel;
 using iNKORE.UI.WPF.Modern.Common;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.VisualStudio.Threading;
 
 namespace Flow.Launcher
@@ -79,43 +78,41 @@ namespace Flow.Launcher
             // Configure the dependency injection container
             try
             {
-                var host = Host.CreateDefaultBuilder()
-                    .UseContentRoot(AppContext.BaseDirectory)
-                    .ConfigureServices(services => services
-                        .AddSingleton(_ => _settings)
-                        .AddSingleton(sp => new Updater(
-                            sp.GetRequiredService<IPublicAPI>(),
-                            Launcher.Properties.Settings.Default.GithubRepo,
-                            ShutdownForRestartAsync))
-                        .AddSingleton<Portable>()
-                        .AddSingleton<IAlphabet, PinyinAlphabet>()
-                        .AddSingleton<StringMatcher>()
-                        .AddSingleton<Internationalization>()
-                        .AddSingleton<IPublicAPI, PublicAPIInstance>()
-                        .AddSingleton<Theme>()
-                        // Use one instance for main window view model because we only have one main window
-                        .AddSingleton<MainViewModel>()
-                        // Use one instance for welcome window view model & setting window view model because
-                        // pages in welcome window & setting window need to share the same instance and
-                        // these two view models do not need to be reset when creating new windows
-                        .AddSingleton<WelcomeViewModel>()
-                        .AddSingleton<SettingWindowViewModel>()
-                        // Use transient instance for setting window page view models because
-                        // pages in setting window need to be recreated when setting window is closed
-                        .AddTransient<SettingsPaneAboutViewModel>()
-                        .AddTransient<SettingsPaneGeneralViewModel>()
-                        .AddTransient<SettingsPaneHotkeyViewModel>()
-                        .AddTransient<SettingsPanePluginsViewModel>()
-                        .AddTransient<SettingsPanePluginStoreViewModel>()
-                        .AddTransient<SettingsPaneProxyViewModel>()
-                        .AddTransient<SettingsPaneImportExportViewModel>()
-                        .AddTransient<SettingsPaneThemeViewModel>()
-                        // Use transient instance for dialog view models because
-                        // settings will change and we need to recreate them
-                        .AddTransient<SelectBrowserViewModel>()
-                        .AddTransient<SelectFileManagerViewModel>()
-                    ).Build();
-                Ioc.Default.ConfigureServices(host.Services);
+                var services = new ServiceCollection()
+                    .AddSingleton(_ => _settings)
+                    .AddSingleton(sp => new Updater(
+                        sp.GetRequiredService<IPublicAPI>(),
+                        Launcher.Properties.Settings.Default.GithubRepo,
+                        ShutdownForRestartAsync))
+                    .AddSingleton<Portable>()
+                    .AddSingleton<IAlphabet, PinyinAlphabet>()
+                    .AddSingleton<StringMatcher>()
+                    .AddSingleton<Internationalization>()
+                    .AddSingleton<IPublicAPI, PublicAPIInstance>()
+                    .AddSingleton<Theme>()
+                    // Use one instance for main window view model because we only have one main window
+                    .AddSingleton<MainViewModel>()
+                    // Use one instance for welcome window view model & setting window view model because
+                    // pages in welcome window & setting window need to share the same instance and
+                    // these two view models do not need to be reset when creating new windows
+                    .AddSingleton<WelcomeViewModel>()
+                    .AddSingleton<SettingWindowViewModel>()
+                    // Use transient instance for setting window page view models because
+                    // pages in setting window need to be recreated when setting window is closed
+                    .AddTransient<SettingsPaneAboutViewModel>()
+                    .AddTransient<SettingsPaneGeneralViewModel>()
+                    .AddTransient<SettingsPaneHotkeyViewModel>()
+                    .AddTransient<SettingsPanePluginsViewModel>()
+                    .AddTransient<SettingsPanePluginStoreViewModel>()
+                    .AddTransient<SettingsPaneProxyViewModel>()
+                    .AddTransient<SettingsPaneImportExportViewModel>()
+                    .AddTransient<SettingsPaneThemeViewModel>()
+                    // Use transient instance for dialog view models because
+                    // settings will change and we need to recreate them
+                    .AddTransient<SelectBrowserViewModel>()
+                    .AddTransient<SelectFileManagerViewModel>();
+                var serviceProvider = services.BuildServiceProvider();
+                Ioc.Default.ConfigureServices(serviceProvider);
             }
             catch (Exception e)
             {
@@ -305,7 +302,6 @@ namespace Flow.Launcher
                 });
                 AutoUpdates();
 
-                API.SaveAppAllSettings();
                 API.LogInfo(ClassName, "End Flow Launcher startup ------------------------------------------------------");
 
                 // Warm up plugin manifest in background so startup/first frame never waits on network I/O.

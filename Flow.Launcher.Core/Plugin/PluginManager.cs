@@ -31,6 +31,8 @@ namespace Flow.Launcher.Core.Plugin
         private static readonly ConcurrentDictionary<string, PluginPair> _initFailedPlugins = [];
         private static readonly ConcurrentDictionary<string, PluginPair> _globalPlugins = [];
         private static readonly ConcurrentDictionary<string, List<PluginPair>> _nonGlobalPlugins = [];
+        private static readonly Lock _nonGlobalSnapshotLock = new();
+        private static volatile Dictionary<string, List<PluginPair>> _nonGlobalPluginsSnapshot = new();
 
         private static PluginsSettings Settings;
         private static readonly ConcurrentBag<string> ModifiedPlugins = [];
@@ -391,6 +393,7 @@ namespace Flow.Launcher.Core.Plugin
                         break;
                 }
             }
+            RebuildNonGlobalPluginsSnapshot();
         }
 
         private static void AddPluginToLists(PluginPair pair)
@@ -647,15 +650,26 @@ namespace Flow.Launcher.Core.Plugin
 
         public static Dictionary<string, List<PluginPair>> GetNonGlobalPlugins()
         {
-            var nonGlobalPlugins = new Dictionary<string, List<PluginPair>>();
-            foreach (var kvp in _nonGlobalPlugins)
+            return _nonGlobalPluginsSnapshot;
+        }
+
+        private static void RebuildNonGlobalPluginsSnapshot()
+        {
+            lock (_nonGlobalSnapshotLock)
             {
-                lock (kvp.Value)
+                var snapshot = new Dictionary<string, List<PluginPair>>(_nonGlobalPlugins.Count);
+                foreach (var kvp in _nonGlobalPlugins)
                 {
-                    nonGlobalPlugins.Add(kvp.Key, [.. kvp.Value]);
+                    lock (kvp.Value)
+                    {
+                        if (kvp.Value.Count > 0)
+                        {
+                            snapshot.Add(kvp.Key, [.. kvp.Value]);
+                        }
+                    }
                 }
+                _nonGlobalPluginsSnapshot = snapshot;
             }
-            return nonGlobalPlugins;
         }
 
         public static List<PluginPair> GetTranslationPlugins()
@@ -834,6 +848,7 @@ namespace Flow.Launcher.Core.Plugin
                         }
                         return existing;
                     });
+                RebuildNonGlobalPluginsSnapshot();
             }
 
             // Update action keywords and action keyword in plugin metadata
@@ -881,6 +896,7 @@ namespace Flow.Launcher.Core.Plugin
                             _nonGlobalPlugins.TryRemove(new KeyValuePair<string, List<PluginPair>>(oldActionkeyword, plugins));
                         }
                     }
+                    RebuildNonGlobalPluginsSnapshot();
                 }
             }
 
@@ -1268,6 +1284,7 @@ namespace Flow.Launcher.Core.Plugin
                         }
                     }
                 }
+                RebuildNonGlobalPluginsSnapshot();
             }
 
             // Marked for deletion. Will be deleted on next start up

@@ -74,13 +74,22 @@ namespace Flow.Launcher.Infrastructure
     public class StringMatcher
     {
         private readonly record struct ChineseAcronymEntry(int TranslatedIndex, int OriginalIndex, char Initial);
+        private readonly record struct PreparedQueryCacheEntry(StringMatcher Owner, PreparedFuzzyQuery Prepared);
+
+        private static readonly MatchResult EmptyRegular = new(false, SearchPrecisionScore.Regular);
+        private static readonly MatchResult EmptyLow = new(false, SearchPrecisionScore.Low);
+        private static readonly MatchResult EmptyNone = new(false, SearchPrecisionScore.None);
+
+        private static StringMatcher _cachedInstance;
+
+        [ThreadStatic]
+        private static PreparedQueryCacheEntry _lastPreparedQuery;
 
         private readonly MatchOption _defaultMatchOption = new();
         private readonly Settings _settings;
         public SearchPrecisionScore UserSettingSearchPrecision { get; set; }
 
         private readonly IAlphabet _alphabet;
-        private volatile PreparedFuzzyQuery _lastPreparedQuery;
 
         public StringMatcher(IAlphabet alphabet, Settings settings)
         {
@@ -91,8 +100,17 @@ namespace Flow.Launcher.Infrastructure
 
         public static MatchResult FuzzySearch(string query, string stringToCompare)
         {
-            return Ioc.Default.GetRequiredService<StringMatcher>().FuzzyMatch(query, stringToCompare);
+            var matcher = _cachedInstance ??= Ioc.Default.GetRequiredService<StringMatcher>();
+            return matcher.FuzzyMatch(query, stringToCompare);
         }
+
+        private MatchResult EmptyMiss() => UserSettingSearchPrecision switch
+        {
+            SearchPrecisionScore.Regular => EmptyRegular,
+            SearchPrecisionScore.Low => EmptyLow,
+            SearchPrecisionScore.None => EmptyNone,
+            _ => new MatchResult(false, UserSettingSearchPrecision)
+        };
 
         public MatchResult FuzzyMatch(string query, string stringToCompare)
         {
@@ -110,7 +128,8 @@ namespace Flow.Launcher.Infrastructure
             var shouldUsePinyin = _settings.ShouldUsePinyin;
             var culture = CultureInfo.CurrentCulture;
 
-            if (_lastPreparedQuery is { } cached
+            if (_lastPreparedQuery is { Prepared: { } cached, Owner: var owner }
+                && ReferenceEquals(owner, this)
                 && string.Equals(cached.RawQuery, query, StringComparison.Ordinal)
                 && cached.IgnoreAccents == ignoreAccents
                 && cached.IgnoreCase == ignoreCase
@@ -211,7 +230,7 @@ namespace Flow.Launcher.Infrastructure
                 isMixedChineseQuery: isMixedChineseQuery,
                 mixedTokenQueries: mixedTokenQueries);
 
-            _lastPreparedQuery = prepared;
+            _lastPreparedQuery = new PreparedQueryCacheEntry(this, prepared);
             return prepared;
         }
 
@@ -256,7 +275,7 @@ namespace Flow.Launcher.Infrastructure
         public MatchResult FuzzyMatch(string query, string stringToCompare, MatchOption opt)
         {
             if (string.IsNullOrEmpty(stringToCompare) || string.IsNullOrEmpty(query))
-                return new MatchResult(false, UserSettingSearchPrecision);
+                return EmptyMiss();
 
             var prepared = PrepareQuery(query, opt);
             return FuzzyMatch(prepared, stringToCompare);
@@ -274,7 +293,7 @@ namespace Flow.Launcher.Infrastructure
                 var tokenQuery = mixedTokens[i];
                 var tokenResult = FuzzyMatch(tokenQuery, stringToCompare);
                 if (!tokenResult.Success)
-                    return new MatchResult(false, UserSettingSearchPrecision);
+                    return EmptyMiss();
 
                 var weight = Math.Max(1, tokenQuery.NonWhitespaceCharCount);
                 if (tokenResult.RawScore < minScore)
@@ -311,7 +330,7 @@ namespace Flow.Launcher.Infrastructure
         public MatchResult FuzzyMatch(PreparedFuzzyQuery prepared, string stringToCompare)
         {
             if (string.IsNullOrEmpty(stringToCompare) || prepared is null || prepared.IsEmpty)
-                return new MatchResult(false, UserSettingSearchPrecision);
+                return EmptyMiss();
 
             if (prepared.IsMixedChineseQuery && prepared.MixedTokenQueries is { Length: > 0 } mixedTokens)
                 return FuzzyMatchMixedTokens(mixedTokens, stringToCompare);
@@ -659,7 +678,7 @@ namespace Flow.Launcher.Infrastructure
                         windowFloor);
                 }
 
-                return new MatchResult(false, UserSettingSearchPrecision);
+                return EmptyMiss();
             }
             finally
             {

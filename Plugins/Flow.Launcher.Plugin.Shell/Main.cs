@@ -31,6 +31,9 @@ namespace Flow.Launcher.Plugin.Shell
         private static readonly string[] FallbackPathExtensions = [".exe", ".cmd", ".bat", ".com"];
         private bool _winRStroked;
         private readonly KeyboardSimulator _keyboardSimulator = new(new InputSimulator());
+        private readonly Lock _keyboardHookSync = new();
+        private bool _isKeyboardCallbackRegistered;
+        private PluginInitContext _context;
 
         private Settings _settings;
 
@@ -734,15 +737,56 @@ namespace Flow.Launcher.Plugin.Shell
 
         public void Init(PluginInitContext context)
         {
+            _context = context;
             Context = context;
-            _settings = context.API.LoadSettingJsonStorage<Settings>();
-            context.API.RegisterGlobalKeyboardCallback(API_GlobalKeyboardEvent);
-            // Since the old Settings class set default value of ShowOnlyMostUsedCMDsNumber to 0 which is a wrong value,
-            // we need to fix it here to make sure the default value is 5
-            // todo: remove this code block after release v2.2.0
-            if (_settings.ShowOnlyMostUsedCMDsNumber == 0)
+
+            if (_settings != null)
             {
-                _settings.ShowOnlyMostUsedCMDsNumber = 5;
+                _settings.PropertyChanged -= OnSettingsPropertyChanged;
+            }
+
+            _settings = context.API.LoadSettingJsonStorage<Settings>();
+            if (_settings != null)
+            {
+                _settings.PropertyChanged += OnSettingsPropertyChanged;
+                // Since the old Settings class set default value of ShowOnlyMostUsedCMDsNumber to 0 which is a wrong value,
+                // we need to fix it here to make sure the default value is 5
+                // todo: remove this code block after release v2.2.0
+                if (_settings.ShowOnlyMostUsedCMDsNumber == 0)
+                {
+                    _settings.ShowOnlyMostUsedCMDsNumber = 5;
+                }
+            }
+
+            SyncKeyboardCallbackRegistration();
+        }
+
+        private void OnSettingsPropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (string.IsNullOrEmpty(e.PropertyName) || e.PropertyName == nameof(Settings.ReplaceWinR))
+            {
+                SyncKeyboardCallbackRegistration();
+            }
+        }
+
+        private void SyncKeyboardCallbackRegistration()
+        {
+            var api = _context?.API ?? Context?.API;
+            if (api == null || _settings == null)
+                return;
+
+            lock (_keyboardHookSync)
+            {
+                if (_settings.ReplaceWinR && !_isKeyboardCallbackRegistered)
+                {
+                    api.RegisterGlobalKeyboardCallback(API_GlobalKeyboardEvent);
+                    _isKeyboardCallbackRegistered = true;
+                }
+                else if (!_settings.ReplaceWinR && _isKeyboardCallbackRegistered)
+                {
+                    api.RemoveGlobalKeyboardCallback(API_GlobalKeyboardEvent);
+                    _isKeyboardCallbackRegistered = false;
+                }
             }
         }
 
@@ -871,7 +915,19 @@ namespace Flow.Launcher.Plugin.Shell
 
         public void Dispose()
         {
-            Context.API.RemoveGlobalKeyboardCallback(API_GlobalKeyboardEvent);
+            if (_settings != null)
+            {
+                _settings.PropertyChanged -= OnSettingsPropertyChanged;
+            }
+
+            lock (_keyboardHookSync)
+            {
+                if (_isKeyboardCallbackRegistered)
+                {
+                    (_context?.API ?? Context?.API)?.RemoveGlobalKeyboardCallback(API_GlobalKeyboardEvent);
+                    _isKeyboardCallbackRegistered = false;
+                }
+            }
         }
     }
 }

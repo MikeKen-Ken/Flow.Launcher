@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using System.Xml.Linq;
 using Flow.Launcher.Infrastructure;
@@ -619,6 +620,232 @@ public class PerfGateV2Tests
         rapidCts.Cancel();
         Assert.CatchAsync<OperationCanceledException>(async () => await pendingWait.ConfigureAwait(false));
     }
+
+    [Test]
+    public async Task ProgramPlugin_MemoryCache_EnforcesSizeLimitOnEmptyResults()
+    {
+        var programMainType = typeof(Flow.Launcher.Plugin.Program.Main);
+        var win32Prop = programMainType.GetProperty("_win32s", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var uwpsProp = programMainType.GetProperty("_uwps", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var settingsProp = programMainType.GetProperty("_settings", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var contextProp = programMainType.GetProperty("Context", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var cacheField = programMainType.GetField("cache", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var resetCacheMethod = programMainType.GetMethod("ResetCache", BindingFlags.Static | BindingFlags.NonPublic)!;
+
+        var previousWin32s = win32Prop.GetValue(null);
+        var previousUwps = uwpsProp.GetValue(null);
+        var previousSettings = settingsProp.GetValue(null);
+        var previousContext = contextProp.GetValue(null);
+
+        try
+        {
+            win32Prop.SetValue(null, new List<Flow.Launcher.Plugin.Program.Programs.Win32>());
+            uwpsProp.SetValue(null, new List<Flow.Launcher.Plugin.Program.Programs.UWPApp>());
+            settingsProp.SetValue(null, new Flow.Launcher.Plugin.Program.Settings
+            {
+                HideDuplicatedWindowsApp = false,
+                HideUninstallers = false
+            });
+            contextProp.SetValue(null, new PluginInitContext
+            {
+                API = new StubPublicApi(),
+                CurrentPluginMetadata = new PluginMetadata { ID = "program-gate", Name = "Program" }
+            });
+            resetCacheMethod.Invoke(null, null);
+
+            var plugin = new Flow.Launcher.Plugin.Program.Main();
+            for (var i = 0; i < 3000; i++)
+            {
+                var results = await plugin.QueryAsync(
+                    new Query { Search = $"empty_gate_query_{i}_{Guid.NewGuid():N}" },
+                    CancellationToken.None).ConfigureAwait(false);
+                Assert.That(results, Is.Empty);
+            }
+
+            // Allow MemoryCache background compaction (SizeLimit = 1560) to finish settling.
+            var currentCache = cacheField.GetValue(null)!;
+            var countProp = currentCache.GetType().GetProperty("Count")!;
+            var deadline = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency;
+            var finalCount = (int)countProp.GetValue(currentCache)!;
+            while (finalCount > 1600 && System.Diagnostics.Stopwatch.GetTimestamp() < deadline)
+            {
+                await Task.Delay(20).ConfigureAwait(false);
+                finalCount = (int)countProp.GetValue(currentCache)!;
+            }
+
+            await TestContext.Out.WriteLineAsync($"[PerfGateV2] ProgramPlugin MemoryCache count after 3000 empty queries: {finalCount}");
+            Assert.That(finalCount, Is.LessThanOrEqualTo(1600),
+                $"Program plugin MemoryCache must bound empty-result entries via SetSize(Math.Max(1, count)); got {finalCount}.");
+        }
+        finally
+        {
+            resetCacheMethod.Invoke(null, null);
+            win32Prop.SetValue(null, previousWin32s);
+            uwpsProp.SetValue(null, previousUwps);
+            settingsProp.SetValue(null, previousSettings);
+            contextProp.SetValue(null, previousContext);
+        }
+    }
+
+    [Test]
+    public async Task ImageLoader_UncachedAndOffUi_NeverRunsHashOrRetryOnUiThreadAsync()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"fl-imageloader-gate-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        var warmupPng = Path.Combine(tempDir, $"warm_{Guid.NewGuid():N}.png");
+        var uncachedPng = Path.Combine(tempDir, $"uncached_{Guid.NewGuid():N}.png");
+        var retryPng = Path.Combine(tempDir, $"retry_{Guid.NewGuid():N}.png");
+        var previewPng = Path.Combine(tempDir, $"preview_{Guid.NewGuid():N}.png");
+
+        var pngBytes = CreateMinimal1x1Png();
+        File.WriteAllBytes(warmupPng, pngBytes);
+        File.WriteAllBytes(uncachedPng, pngBytes);
+        File.WriteAllBytes(retryPng, pngBytes);
+        File.WriteAllBytes(previewPng, pngBytes);
+
+        await ImageLoader.WaitForPreloadIdleForTestsAsync().ConfigureAwait(false);
+
+        var previousHashGen = ImageLoader.HashGenerator;
+        var previousThumbLoader = ImageLoader.ShellThumbnailLoader;
+        var countingHash = new CountingImageHashGenerator();
+        ImageLoader.HashGenerator = countingHash;
+
+        try
+        {
+            var application = await GetApplicationAsync();
+            var uiThreadId = application.Dispatcher.Thread.ManagedThreadId;
+
+            var recordedThumbThreads = new List<int>();
+            var shouldThrowOnFirstThumb = false;
+            var thumbCalls = 0;
+
+            ImageLoader.ShellThumbnailLoader = (_, _, _) =>
+            {
+                lock (recordedThumbThreads)
+                {
+                    recordedThumbThreads.Add(Thread.CurrentThread.ManagedThreadId);
+                }
+
+                if (shouldThrowOnFirstThumb && Interlocked.Increment(ref thumbCalls) == 1)
+                {
+                    throw new InvalidOperationException("Simulated shell thumbnail failure");
+                }
+
+                var bmp = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null, new byte[] { 255, 255, 255, 255 }, 4);
+                bmp.Freeze();
+                return bmp;
+            };
+
+            // Warmup JIT & static paths once before timing UI synchronous block.
+            await ImageLoader.LoadAsync(warmupPng, loadFullImage: false, cacheImage: false).ConfigureAwait(false);
+            countingHash.Reset();
+            lock (recordedThumbThreads)
+            {
+                recordedThumbThreads.Clear();
+            }
+
+            // 1. Measure UI synchronous block & off-UI execution for cacheImage == false.
+            double syncBlockMs = 0;
+            ValueTask<ImageSource> uncachedTask = default;
+#pragma warning disable VSTHRD001
+            await application.Dispatcher.InvokeAsync(() =>
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                uncachedTask = ImageLoader.LoadAsync(uncachedPng, loadFullImage: false, cacheImage: false);
+                syncBlockMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            });
+#pragma warning restore VSTHRD001
+
+            var uncachedImg = await uncachedTask.ConfigureAwait(false);
+
+            // 2. Trigger fallback/retry path from UI thread and verify neither attempt nor retry runs on UI thread.
+            shouldThrowOnFirstThumb = true;
+            thumbCalls = 0;
+            double retrySyncBlockMs = 0;
+            ValueTask<ImageSource> retryTask = default;
+#pragma warning disable VSTHRD001
+            await application.Dispatcher.InvokeAsync(() =>
+            {
+                var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                retryTask = ImageLoader.LoadAsync(retryPng, loadFullImage: false, cacheImage: false);
+                retrySyncBlockMs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            });
+#pragma warning restore VSTHRD001
+
+            var retryImg = await retryTask.ConfigureAwait(false);
+            var uncachedHashCount = countingHash.TotalCount;
+
+            // 3. Verify preview full-image load uses separate PreviewImageCache without evicting/hashing when uncached.
+            var previewBefore = ImageLoader.PreviewCacheSize();
+            var previewImg = await ImageLoader.LoadAsync(previewPng, loadFullImage: true, cacheImage: true).ConfigureAwait(false);
+            var previewAfter = ImageLoader.PreviewCacheSize();
+
+            int[] thumbThreadsSnapshot;
+            lock (recordedThumbThreads)
+            {
+                thumbThreadsSnapshot = [.. recordedThumbThreads];
+            }
+
+            await TestContext.Out.WriteLineAsync(
+                $"[PerfGateV2] ImageLoader OffUi: SyncBlock={syncBlockMs:F3} ms, RetrySyncBlock={retrySyncBlockMs:F3} ms, UncachedHashCalls={uncachedHashCount}, PreviewCache={previewBefore}->{previewAfter}");
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(uncachedImg, Is.Not.Null);
+                Assert.That(retryImg, Is.Not.Null);
+                Assert.That(previewImg, Is.Not.Null);
+                Assert.That(uncachedHashCount, Is.EqualTo(0),
+                    "GetHashFromImage must never be invoked when cacheImage == false.");
+                Assert.That(syncBlockMs, Is.LessThan(1.0),
+                    $"UI synchronous block ({syncBlockMs:F3} ms) exceeded 1.0 ms.");
+                Assert.That(retrySyncBlockMs, Is.LessThan(1.0),
+                    $"Retry UI synchronous block ({retrySyncBlockMs:F3} ms) exceeded 1.0 ms.");
+                Assert.That(thumbThreadsSnapshot, Is.Not.Empty);
+                Assert.That(thumbThreadsSnapshot, Has.None.EqualTo(uiThreadId),
+                    "ShellThumbnailLoader and retry/fallback must never execute on the UI thread.");
+                Assert.That(previewAfter, Is.GreaterThanOrEqualTo(previewBefore));
+            });
+        }
+        finally
+        {
+            await ImageLoader.WaitForPreloadIdleForTestsAsync().ConfigureAwait(false);
+            ImageLoader.HashGenerator = previousHashGen;
+            ImageLoader.ShellThumbnailLoader = previousThumbLoader;
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+    }
+
+    private sealed class CountingImageHashGenerator : IImageHashGenerator
+    {
+        private int _count;
+
+        public int TotalCount => Volatile.Read(ref _count);
+
+        public void Reset() => Volatile.Write(ref _count, 0);
+
+        public string GetHashFromImage(ImageSource image)
+        {
+            Interlocked.Increment(ref _count);
+            return null;
+        }
+    }
+
+    private static byte[] CreateMinimal1x1Png() =>
+    [
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41,
+        0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+        0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99,
+        0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+        0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82
+    ];
 
     private static List<Result> BuildSampleResults(string prefix, int count)
     {

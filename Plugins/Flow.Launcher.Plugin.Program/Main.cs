@@ -130,6 +130,38 @@ namespace Flow.Launcher.Plugin.Program
                                     .Distinct(StringComparer.OrdinalIgnoreCase)
                                     .ToArray() : null;
 
+                                var isEmptySearch = string.IsNullOrEmpty(query.Search);
+                                var totalCount = win32s.Count + uwps.Count;
+                                if (totalCount < 2000)
+                                {
+                                    var matches = new List<Result>(Math.Min(totalCount, 32));
+                                    for (var i = 0; i < win32s.Count; i++)
+                                    {
+                                        token.ThrowIfCancellationRequested();
+                                        var p = win32s[i];
+                                        if (!p.Enabled || !HideUninstallersFilter(p) || !HideDuplicatedWindowsAppFilter(p, uwpsDirectories))
+                                            continue;
+
+                                        var r = p.Result(query.Search, Context.API);
+                                        if (r != null && (isEmptySearch || r.Score > 0))
+                                            matches.Add(r);
+                                    }
+
+                                    for (var i = 0; i < uwps.Count; i++)
+                                    {
+                                        token.ThrowIfCancellationRequested();
+                                        var p = uwps[i];
+                                        if (!p.Enabled)
+                                            continue;
+
+                                        var r = p.Result(query.Search, Context.API);
+                                        if (r != null && (isEmptySearch || r.Score > 0))
+                                            matches.Add(r);
+                                    }
+
+                                    return matches;
+                                }
+
                                 return win32s.Cast<IProgram>()
                                     .Concat(uwps)
                                     .AsParallel()
@@ -138,13 +170,13 @@ namespace Flow.Launcher.Plugin.Program
                                     .Where(p => HideDuplicatedWindowsAppFilter(p, uwpsDirectories))
                                     .Where(p => p.Enabled)
                                     .Select(p => p.Result(query.Search, Context.API))
-                                    .Where(r => string.IsNullOrEmpty(query.Search) || r?.Score > 0)
+                                    .Where(r => isEmptySearch || r?.Score > 0)
                                     .ToList();
                             }, token);
 
                             resultList = resultList.Count != 0 ? resultList : emptyResults;
 
-                            entry.SetSize(resultList.Count);
+                            entry.SetSize(Math.Max(1, resultList.Count));
                             entry.SetSlidingExpiration(TimeSpan.FromHours(8));
 
                             return resultList;
@@ -171,34 +203,51 @@ namespace Flow.Launcher.Plugin.Program
         private bool HideUninstallersFilter(IProgram program)
         {
             if (!_settings.HideUninstallers) return true;
-            if (program is not Win32 win32) return true;
+            return program is not Win32 win32 || !win32.IsUninstaller;
+        }
+
+        internal static bool ComputeIsUninstaller(Win32 win32)
+        {
+            if (win32 == null) return false;
 
             // First check the executable path
-            var fileName = Path.GetFileName(win32.ExecutablePath);
-            // For cases when the uninstaller is named like "uninst.exe"
-            if (commonUninstallerNames.Contains(fileName, StringComparer.OrdinalIgnoreCase)) return false;
-            // For cases when the uninstaller is named like "Uninstall Program Name.exe"
-            foreach (var prefix in commonUninstallerPrefixs)
+            var fileName = Path.GetFileName(win32.ExecutablePath.AsSpan());
+            if (!fileName.IsEmpty)
             {
-                if (fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                    fileName.EndsWith(ExeUninstallerSuffix, StringComparison.OrdinalIgnoreCase))
-                    return false;
+                // For cases when the uninstaller is named like "uninst.exe"
+                foreach (var name in commonUninstallerNames)
+                {
+                    if (fileName.Equals(name, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+
+                // For cases when the uninstaller is named like "Uninstall Program Name.exe"
+                if (fileName.EndsWith(ExeUninstallerSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    foreach (var prefix in commonUninstallerPrefixs)
+                    {
+                        if (fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
+                }
             }
 
             // Second check the lnk path
             if (!string.IsNullOrEmpty(win32.LnkResolvedPath))
             {
-                var inkFileName = Path.GetFileName(win32.FullPath);
-                // For cases when the uninstaller is named like "Uninstall Program Name.ink"
-                foreach (var prefix in commonUninstallerPrefixs)
+                var inkFileName = Path.GetFileName(win32.FullPath.AsSpan());
+                if (inkFileName.EndsWith(InkUninstallerSuffix, StringComparison.OrdinalIgnoreCase))
                 {
-                    if (inkFileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-                        inkFileName.EndsWith(InkUninstallerSuffix, StringComparison.OrdinalIgnoreCase))
-                        return false;
+                    // For cases when the uninstaller is named like "Uninstall Program Name.lnk"
+                    foreach (var prefix in commonUninstallerPrefixs)
+                    {
+                        if (inkFileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                            return true;
+                    }
                 }
             }
 
-            return true;
+            return false;
         }
 
         private static bool HideDuplicatedWindowsAppFilter(IProgram program, string[] uwpsDirectories)
@@ -206,16 +255,20 @@ namespace Flow.Launcher.Plugin.Program
             if (uwpsDirectories == null || uwpsDirectories.Length == 0) return true;
             if (program is UWPApp) return true;
 
-            var location = program.Location.TrimEnd('\\'); // Ensure trailing slash
-            if (string.IsNullOrEmpty(location))
+            var location = program.Location.AsSpan().TrimEnd('\\'); // Ensure trailing slash
+            if (location.IsEmpty)
                 return true; // Keep if location is invalid
 
             if (!location.StartsWith(WindowsAppPath, StringComparison.OrdinalIgnoreCase))
                 return true; // Keep if not a Windows app
 
             // Check if the any Win32 executable directory contains UWP Windows app location matches 
-            return !uwpsDirectories.Any(uwpDirectory =>
-                location.StartsWith(uwpDirectory, StringComparison.OrdinalIgnoreCase));
+            foreach (var uwpDirectory in uwpsDirectories)
+            {
+                if (location.StartsWith(uwpDirectory, StringComparison.OrdinalIgnoreCase))
+                    return false;
+            }
+            return true;
         }
 
         public async Task InitAsync(PluginInitContext context)
@@ -293,6 +346,10 @@ namespace Flow.Launcher.Plugin.Program
                 try
                 {
                     _win32s = await context.API.LoadCacheBinaryStorageAsync(Win32CacheName, pluginCacheDirectory, new List<Win32>());
+                    for (var i = 0; i < _win32s.Count; i++)
+                    {
+                        _win32s[i].IsUninstaller = ComputeIsUninstaller(_win32s[i]);
+                    }
                     _win32sCount = _win32s.Count;
                 }
                 finally
@@ -363,6 +420,7 @@ namespace Flow.Launcher.Plugin.Program
                 _win32s.Clear();
                 foreach (var win32 in win32S)
                 {
+                    win32.IsUninstaller = ComputeIsUninstaller(win32);
                     _win32s.Add(win32);
                 }
                 if (resetCache)
