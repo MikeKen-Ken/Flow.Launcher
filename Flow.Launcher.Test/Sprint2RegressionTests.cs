@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -649,6 +651,57 @@ public class Sprint2RegressionTests
         });
 #pragma warning restore VSTHRD001
     }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void Win32Helper_DwmSetCaptionColorNone_AppliesOnWindows11()
+    {
+        var window = new Window
+        {
+            Left = -10000,
+            Top = -10000,
+            Width = 200,
+            Height = 80,
+            WindowStyle = WindowStyle.None,
+            ShowInTaskbar = false,
+            ShowActivated = false
+        };
+
+        try
+        {
+            window.Show();
+            var applied = Win32Helper.DWMSetCaptionColorNoneForWindow(window);
+
+            if (Win32Helper.IsWindows11())
+            {
+                Assert.That(applied, Is.True, "Expected DWMSetCaptionColorNoneForWindow to succeed on Windows 11.");
+
+                var hwnd = new WindowInteropHelper(window).Handle;
+                var hr = DwmGetWindowAttribute(hwnd, 35, out uint captionColor, sizeof(uint));
+                if (hr == 0)
+                {
+                    Assert.That(captionColor, Is.EqualTo(0xFFFFFFFEu),
+                        $"Expected DWMWA_CAPTION_COLOR to be DWMWA_COLOR_NONE (0xFFFFFFFE), got 0x{captionColor:X8}.");
+                }
+                else
+                {
+                    TestContext.WriteLine($"DwmGetWindowAttribute(DWMWA_CAPTION_COLOR) returned HRESULT 0x{hr:X8} on this OS build; skipping readback value assertion.");
+                }
+            }
+            else
+            {
+                Assert.That(applied, Is.False, "Expected DWMSetCaptionColorNoneForWindow to safely no-op on non-Windows-11.");
+            }
+        }
+        finally
+        {
+            if (window.IsLoaded)
+                window.Close();
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmGetWindowAttribute(nint hwnd, int dwAttribute, out uint pvAttribute, int cbAttribute);
 
     #endregion
 

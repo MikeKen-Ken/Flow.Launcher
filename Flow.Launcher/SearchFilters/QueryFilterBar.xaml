@@ -145,7 +145,7 @@
                         Padding="5 0"
                         VerticalAlignment="Center"
                         Background="{Binding Data.BadgeFill, Source={StaticResource FilterBrushes}}"
-                        CornerRadius="{DynamicResource RadiusPill}"
+                        CornerRadius="8"
                         Visibility="{Binding HasActiveCount, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock
                             FontSize="10"

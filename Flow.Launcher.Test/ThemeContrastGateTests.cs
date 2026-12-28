@@ -446,6 +446,48 @@ public partial class ThemeContrastGateTests
         Assert.That(violations, Is.Empty, string.Join(Environment.NewLine, violations));
     }
 
+    [Test]
+    public void BaseTheme_RadiusPill_IsWpfSafeNonDistortingRadius()
+    {
+        var repoRoot = FindRepoRoot();
+        var basePath = Path.Combine(repoRoot, "Flow.Launcher", "Themes", "Base.xaml");
+        var filterBarPath = Path.Combine(repoRoot, "Flow.Launcher", "SearchFilters", "QueryFilterBar.xaml");
+
+        var baseDoc = XDocument.Load(basePath);
+        var radiusPillElement = baseDoc.Descendants(PresNs + "CornerRadius")
+            .FirstOrDefault(e => e.Attribute(XNs + "Key")?.Value == "RadiusPill");
+
+        Assert.That(radiusPillElement, Is.Not.Null, "Base.xaml must define CornerRadius x:Key=\"RadiusPill\".");
+
+        var converter = new System.Windows.CornerRadiusConverter();
+        var parsed = (System.Windows.CornerRadius)converter.ConvertFromInvariantString(radiusPillElement!.Value.Trim())!;
+        Assert.Multiple(() =>
+        {
+            Assert.That(parsed.TopLeft, Is.InRange(8, 16), $"RadiusPill TopLeft ({parsed.TopLeft}) must stay in [8, 16] so wide WPF chips stay capsules instead of ellipses.");
+            Assert.That(parsed.TopRight, Is.EqualTo(parsed.TopLeft));
+            Assert.That(parsed.BottomRight, Is.EqualTo(parsed.TopLeft));
+            Assert.That(parsed.BottomLeft, Is.EqualTo(parsed.TopLeft));
+        });
+
+        var filterBarDoc = XDocument.Load(filterBarPath);
+        var oversizedRadii = new List<string>();
+        foreach (var element in filterBarDoc.Descendants())
+        {
+            var attr = element.Attribute("CornerRadius")?.Value;
+            if (string.IsNullOrWhiteSpace(attr) || attr.TrimStart().StartsWith('{'))
+                continue;
+
+            var radius = (System.Windows.CornerRadius)converter.ConvertFromInvariantString(attr.Trim())!;
+            if (radius.TopLeft >= 50 || radius.TopRight >= 50 || radius.BottomRight >= 50 || radius.BottomLeft >= 50)
+            {
+                oversizedRadii.Add($"{element.Name.LocalName}: CornerRadius=\"{attr}\"");
+            }
+        }
+
+        Assert.That(oversizedRadii, Is.Empty,
+            $"QueryFilterBar.xaml must not contain oversized WPF CornerRadius (>= 50): {string.Join(", ", oversizedRadii)}");
+    }
+
     private static void CheckStyleForegroundContrast(
         DictionaryStack stack,
         string styleKey,

@@ -53,6 +53,25 @@ namespace Flow.Launcher.Infrastructure
         }
 
         private const int DWMNCRP_ENABLED = 2;
+        private const uint DWMWA_COLOR_NONE = 0xFFFFFFFE;
+        private const DWMWINDOWATTRIBUTE DwmwaCaptionColor = (DWMWINDOWATTRIBUTE)35;
+
+        public static unsafe bool DWMSetCaptionColorNoneForWindow(Window window)
+        {
+            if (window == null || !IsWindows11())
+                return false;
+
+            var hwnd = GetWindowHandle(window);
+            if (hwnd == HWND.Null)
+                return false;
+
+            var colorNone = DWMWA_COLOR_NONE;
+            return PInvoke.DwmSetWindowAttribute(
+                hwnd,
+                DwmwaCaptionColor,
+                &colorNone,
+                (uint)Marshal.SizeOf<uint>()).Succeeded;
+        }
 
         public static unsafe bool DWMSetShadowEnabledForWindow(Window window)
         {
@@ -62,6 +81,8 @@ namespace Flow.Launcher.Infrastructure
             var hwnd = GetWindowHandle(window);
             if (hwnd == HWND.Null)
                 return false;
+
+            DWMSetCaptionColorNoneForWindow(window);
 
             var policy = DWMNCRP_ENABLED;
             return PInvoke.DwmSetWindowAttribute(
@@ -95,6 +116,9 @@ namespace Flow.Launcher.Infrastructure
                 : new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 1 };
 
             var extendSucceeded = PInvoke.DwmExtendFrameIntoClientArea(hwnd, in margins).Succeeded;
+
+            // Suppress Windows 11 accent-colored caption bar (ColorPrevalence=1) over extended client frame.
+            DWMSetCaptionColorNoneForWindow(window);
 
             if (!useSystemBackdrop)
             {

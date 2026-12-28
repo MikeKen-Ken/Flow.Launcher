@@ -8,7 +8,8 @@
     <CornerRadius x:Key="RadiusWindow">8</CornerRadius>
     <CornerRadius x:Key="RadiusCard">6</CornerRadius>
     <CornerRadius x:Key="RadiusControl">4</CornerRadius>
-    <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+    <!--  WPF scales oversized CornerRadius independently on X/Y axes (turning wide chips into ellipses); 14 matches 26-30px pill controls.  -->
+    <CornerRadius x:Key="RadiusPill">14</CornerRadius>
     <CornerRadius x:Key="ItemRadius">4</CornerRadius>
     <Thickness x:Key="ItemMargin">0</Thickness>
     <Thickness x:Key="ResultMargin">0</Thickness>
