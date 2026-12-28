@@ -49,7 +49,7 @@
             <Setter Property="Padding" Value="5 1 5 1" />
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Background" Value="{DynamicResource HistoryExecuteBackground}" />
-            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding HistoryActionKind}" Value="{x:Static plugin:HistoryActionKind.Destructive}">
                     <Setter Property="Background" Value="{DynamicResource HistoryDestructiveBackground}" />
@@ -173,45 +173,33 @@
                         Cursor="Hand"
                         DockPanel.Dock="Right"
                         Focusable="False"
-                        Foreground="{DynamicResource Color04B}"
+                        Foreground="{DynamicResource DeleteHistoryButtonForeground}"
                         Tag="DeleteHistory"
                         ToolTip="{DynamicResource searchFilter_history_remove}"
                         Visibility="{Binding ShowDeleteHistoryButton}">
                         <Button.Style>
                             <Style TargetType="Button">
-                                <Setter Property="Opacity" Value="0.22" />
                                 <Setter Property="Template">
                                     <Setter.Value>
                                         <ControlTemplate TargetType="Button">
                                             <Border
                                                 x:Name="DeleteBd"
                                                 Background="{TemplateBinding Background}"
-                                                CornerRadius="13"
+                                                CornerRadius="{DynamicResource RadiusPill}"
                                                 SnapsToDevicePixels="True">
                                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Border>
                                             <ControlTemplate.Triggers>
                                                 <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="DeleteBd" Property="Background" Value="#28808080" />
+                                                    <Setter TargetName="DeleteBd" Property="Background" Value="{DynamicResource DeleteHistoryHoverBackground}" />
                                                 </Trigger>
                                                 <Trigger Property="IsPressed" Value="True">
-                                                    <Setter TargetName="DeleteBd" Property="Background" Value="#40808080" />
+                                                    <Setter TargetName="DeleteBd" Property="Background" Value="{DynamicResource DeleteHistoryPressedBackground}" />
                                                 </Trigger>
                                             </ControlTemplate.Triggers>
                                         </ControlTemplate>
                                     </Setter.Value>
                                 </Setter>
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsSelected}" Value="True">
-                                        <Setter Property="Opacity" Value="0.78" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding RelativeSource={RelativeSource AncestorType=ListBoxItem}, Path=IsMouseOver}" Value="True">
-                                        <Setter Property="Opacity" Value="0.78" />
-                                    </DataTrigger>
-                                    <Trigger Property="IsMouseOver" Value="True">
-                                        <Setter Property="Opacity" Value="1.0" />
-                                    </Trigger>
-                                </Style.Triggers>
                             </Style>
                         </Button.Style>
                         <TextBlock
@@ -410,7 +398,7 @@
                                     <Condition Property="IsMouseOver" Value="True" />
                                     <Condition Property="IsSelected" Value="False" />
                                 </MultiTrigger.Conditions>
-                                <Setter TargetName="Bd" Property="Background" Value="#12808080" />
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ResultItemHoverBackground}" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>

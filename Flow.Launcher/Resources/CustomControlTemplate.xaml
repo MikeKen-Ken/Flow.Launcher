@@ -109,7 +109,7 @@
                 <ControlTemplate TargetType="{x:Type Button}">
                     <Border
                         x:Name="border"
-                        Background="{DynamicResource Color01B}"
+                        Background="Transparent"
                         BorderThickness="0"
                         SnapsToDevicePixels="true">
                         <ContentPresenter
@@ -3218,7 +3218,7 @@
     </mdplugins:MdXamlPlugins>
 
     <Style x:Key="DocumentStyleGithubLikeLight" TargetType="FlowDocument">
-        <Setter Property="FontFamily" Value="Calibri" />
+        <Setter Property="FontFamily" Value="{DynamicResource SettingWindowFont}" />
         <Setter Property="TextAlignment" Value="Left" />
         <Setter Property="PagePadding" Value="0" />
         <Setter Property="FontSize" Value="14" />
@@ -3236,6 +3236,7 @@
 
             <Style xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit" TargetType="avalonEdit:TextEditor">
                 <Setter Property="Background" Value="#EEEEEE" />
+                <Setter Property="Foreground" Value="#1F1F1F" />
                 <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
                 <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
                 <Setter Property="Margin" Value="2 0 2 0" />
@@ -3279,9 +3280,10 @@
                     </Trigger>
 
                     <Trigger Property="Tag" Value="CodeBlock">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#12181F25" />
+                        <Setter Property="Foreground" Value="#1F1F1F" />
+                        <Setter Property="Background" Value="#EAEEF2" />
                         <Setter Property="Padding" Value="20 10" />
                     </Trigger>
 
@@ -3299,18 +3301,20 @@
             <Style TargetType="Run">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#12181F25" />
+                        <Setter Property="Foreground" Value="#1F1F1F" />
+                        <Setter Property="Background" Value="#EAEEF2" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
             <Style TargetType="Span">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
-                        <Setter Property="Background" Value="#12181F25" />
+                        <Setter Property="Foreground" Value="#1F1F1F" />
+                        <Setter Property="Background" Value="#EAEEF2" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
@@ -3387,7 +3391,7 @@
     </Style>
 
     <Style x:Key="DocumentStyleGithubLikeDark" TargetType="FlowDocument">
-        <Setter Property="FontFamily" Value="Calibri" />
+        <Setter Property="FontFamily" Value="{DynamicResource SettingWindowFont}" />
         <Setter Property="TextAlignment" Value="Left" />
         <Setter Property="PagePadding" Value="0" />
         <Setter Property="FontSize" Value="14" />
@@ -3404,7 +3408,8 @@
             </Style>
 
             <Style xmlns:avalonEdit="http://icsharpcode.net/sharpdevelop/avalonedit" TargetType="avalonEdit:TextEditor">
-                <Setter Property="Background" Value="#111111" />
+                <Setter Property="Background" Value="#1A1A1A" />
+                <Setter Property="Foreground" Value="#E6E6E6" />
                 <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
                 <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
                 <Setter Property="Margin" Value="2 0 2 0" />
@@ -3444,8 +3449,9 @@
                     </Trigger>
 
                     <Trigger Property="Tag" Value="CodeBlock">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
+                        <Setter Property="Foreground" Value="#E6E6E6" />
                         <Setter Property="Background" Value="#1E1E1E" />
                         <Setter Property="Padding" Value="20 10" />
                     </Trigger>
@@ -3464,8 +3470,9 @@
             <Style TargetType="Run">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
+                        <Setter Property="Foreground" Value="#E6E6E6" />
                         <Setter Property="Background" Value="#2B2B2B" />
                     </Trigger>
                 </Style.Triggers>
@@ -3474,8 +3481,9 @@
             <Style TargetType="Span">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="FontFamily" Value="Courier New" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="11.9" />
+                        <Setter Property="Foreground" Value="#E6E6E6" />
                         <Setter Property="Background" Value="#2B2B2B" />
                     </Trigger>
                 </Style.Triggers>

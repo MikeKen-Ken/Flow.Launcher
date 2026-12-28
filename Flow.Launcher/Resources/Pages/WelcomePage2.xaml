@@ -68,20 +68,28 @@
                                         <RowDefinition />
                                         <RowDefinition />
                                     </Grid.RowDefinitions>
-                                    <Border Grid.Row="0">
+                                    <Grid Grid.Row="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
                                         <TextBox
+                                            Grid.Column="0"
                                             IsReadOnly="True"
                                             Style="{DynamicResource QueryBoxStyle}"
                                             Text="{DynamicResource hiThere}" />
-
-                                    </Border>
-                                    <Canvas Style="{DynamicResource SearchIconPosition}">
-                                        <Path
-                                            Margin="0"
-                                            Data="{DynamicResource SearchIconImg}"
-                                            Stretch="Fill"
-                                            Style="{DynamicResource SearchIconStyle}" />
-                                    </Canvas>
+                                        <Canvas
+                                            Grid.Column="1"
+                                            Margin="0 0 12 0"
+                                            VerticalAlignment="Center"
+                                            Style="{DynamicResource SearchIconPosition}">
+                                            <Path
+                                                Margin="0"
+                                                Data="{DynamicResource SearchIconImg}"
+                                                Stretch="Fill"
+                                                Style="{DynamicResource SearchIconStyle}" />
+                                        </Canvas>
+                                    </Grid>
                                 </Grid>
                             </Border>
                         </Border>

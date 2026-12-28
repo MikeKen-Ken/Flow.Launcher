@@ -60,8 +60,8 @@
                 <Border.Background>
                     <LinearGradientBrush StartPoint="0 1" EndPoint="0 0">
                         <LinearGradientBrush.GradientStops>
-                            <GradientStop Offset="0.0" Color="#E5F3F7" />
-                            <GradientStop Offset="1.0" Color="#FAFAFD" />
+                            <GradientStop Offset="0.0" Color="{DynamicResource Color01}" />
+                            <GradientStop Offset="1.0" Color="{DynamicResource Color02}" />
                         </LinearGradientBrush.GradientStops>
                     </LinearGradientBrush>
                 </Border.Background>

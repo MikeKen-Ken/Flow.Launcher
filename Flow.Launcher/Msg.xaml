@@ -4,8 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Title="Msg"
     Width="420"
-    Height="60"
-    Background="#ebebeb"
+    Height="72"
+    Background="{DynamicResource PopupBGColor}"
     ResizeMode="NoResize"
     ShowInTaskbar="False"
     SizeToContent="Height"
@@ -25,52 +25,58 @@
         </EventTrigger>
     </Window.Triggers>
 
-    <Grid
-        Margin="5"
-        HorizontalAlignment="Stretch"
-        VerticalAlignment="Stretch">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="32" />
-            <ColumnDefinition />
-            <ColumnDefinition Width="2.852" />
-            <ColumnDefinition Width="13.148" />
-        </Grid.ColumnDefinitions>
-        <Image
-            x:Name="imgIco"
-            Width="32"
-            Height="32"
-            Margin="0 9"
-            HorizontalAlignment="Left" />
+    <Border
+        BorderBrush="{DynamicResource PopupButtonAreaBorderColor}"
+        BorderThickness="1">
         <Grid
-            Grid.Column="1"
-            Margin="5 0 0 0"
+            Margin="10 8"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch">
-            <Grid.RowDefinitions>
-                <RowDefinition />
-                <RowDefinition />
-            </Grid.RowDefinitions>
-            <TextBlock
-                x:Name="tbTitle"
-                FontSize="16"
-                FontWeight="Medium"
-                Foreground="#37392c">
-                Title
-            </TextBlock>
-            <TextBlock
-                x:Name="tbSubTitle"
-                Grid.Row="1"
-                Foreground="#8e94a4">
-                sdfdsf
-            </TextBlock>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="36" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="24" />
+            </Grid.ColumnDefinitions>
+            <Image
+                x:Name="imgIco"
+                Width="32"
+                Height="32"
+                Margin="0 4"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center" />
+            <Grid
+                Grid.Column="1"
+                Margin="8 0 8 0"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock
+                    x:Name="tbTitle"
+                    FontSize="15"
+                    FontWeight="SemiBold"
+                    Foreground="{DynamicResource PopupTextColor}"
+                    Text=""
+                    TextTrimming="CharacterEllipsis" />
+                <TextBlock
+                    x:Name="tbSubTitle"
+                    Grid.Row="1"
+                    Margin="0 2 0 0"
+                    FontSize="12.5"
+                    Foreground="{DynamicResource Color04B}"
+                    Text=""
+                    TextWrapping="Wrap" />
+            </Grid>
+            <Image
+                x:Name="imgClose"
+                Grid.Column="2"
+                Width="16"
+                Height="16"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                Cursor="Hand" />
         </Grid>
-        <Image
-            x:Name="imgClose"
-            Grid.Column="2"
-            Grid.ColumnSpan="2"
-            Width="16"
-            HorizontalAlignment="Right"
-            VerticalAlignment="Top"
-            Cursor="Hand" />
-    </Grid>
+    </Border>
 </Window>

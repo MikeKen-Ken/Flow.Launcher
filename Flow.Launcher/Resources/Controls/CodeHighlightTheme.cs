@@ -82,7 +82,7 @@ internal sealed record CodeHighlightTheme(
     public static CodeHighlightTheme VSCodeDarkPlus { get; } = new(
         Name: "VS Code Dark+",
         DefaultForeground: Color.FromRgb(0xD4, 0xD4, 0xD4),
-        Comment:           Color.FromRgb(0x6A, 0x99, 0x55),
+        Comment:           Color.FromRgb(0x7B, 0xB0, 0x63),
         String:            Color.FromRgb(0xCE, 0x91, 0x78),
         Number:            Color.FromRgb(0xB5, 0xCE, 0xA8),
         Keyword:           Color.FromRgb(0x56, 0x9C, 0xD6),
@@ -93,12 +93,12 @@ internal sealed record CodeHighlightTheme(
         BuiltIn:           Color.FromRgb(0x56, 0x9C, 0xD6),
         Punctuation:       Color.FromRgb(0xD4, 0xD4, 0xD4),
         Decorator:         Color.FromRgb(0xDC, 0xDC, 0xAA),
-        Error:             Color.FromRgb(0xF4, 0x47, 0x47));
+        Error:             Color.FromRgb(0xFF, 0x6B, 0x6B));
 
     public static CodeHighlightTheme CatppuccinMacchiato { get; } = new(
         Name: "Catppuccin Macchiato",
         DefaultForeground: Color.FromRgb(0xCA, 0xD3, 0xF5),
-        Comment:           Color.FromRgb(0x6E, 0x73, 0x8D),
+        Comment:           Color.FromRgb(0x98, 0x9E, 0xB8),
         String:            Color.FromRgb(0xA6, 0xDA, 0x95),
         Number:            Color.FromRgb(0xF5, 0xA9, 0x7F),
         Keyword:           Color.FromRgb(0xC6, 0xA0, 0xF6),
@@ -114,7 +114,7 @@ internal sealed record CodeHighlightTheme(
     public static CodeHighlightTheme OneDark { get; } = new(
         Name: "One Dark",
         DefaultForeground: Color.FromRgb(0xAB, 0xB2, 0xBF),
-        Comment:           Color.FromRgb(0x7F, 0x84, 0x8E),
+        Comment:           Color.FromRgb(0x8E, 0x94, 0xA0),
         String:            Color.FromRgb(0x98, 0xC3, 0x79),
         Number:            Color.FromRgb(0xD1, 0x9A, 0x66),
         Keyword:           Color.FromRgb(0xC6, 0x78, 0xDD),
@@ -131,18 +131,18 @@ internal sealed record CodeHighlightTheme(
     public static CodeHighlightTheme VSCodeLight { get; } = new(
         Name: "VS Code Light",
         DefaultForeground: Color.FromRgb(0x1F, 0x1F, 0x1F),
-        Comment:           Color.FromRgb(0x00, 0x80, 0x00),
+        Comment:           Color.FromRgb(0x00, 0x6B, 0x00),
         String:            Color.FromRgb(0xA3, 0x15, 0x15),
-        Number:            Color.FromRgb(0x09, 0x86, 0x58),
-        Keyword:           Color.FromRgb(0x00, 0x00, 0xFF),
-        ControlFlow:       Color.FromRgb(0xAF, 0x00, 0xDB),
-        Type:              Color.FromRgb(0x26, 0x7F, 0x99),
-        Function:          Color.FromRgb(0x79, 0x5E, 0x26),
+        Number:            Color.FromRgb(0x07, 0x6C, 0x47),
+        Keyword:           Color.FromRgb(0x00, 0x00, 0xD6),
+        ControlFlow:       Color.FromRgb(0x8F, 0x00, 0xB3),
+        Type:              Color.FromRgb(0x1A, 0x64, 0x7A),
+        Function:          Color.FromRgb(0x6E, 0x53, 0x1E),
         Variable:          Color.FromRgb(0x00, 0x10, 0x80),
-        BuiltIn:           Color.FromRgb(0x00, 0x00, 0xFF),
+        BuiltIn:           Color.FromRgb(0x00, 0x00, 0xD6),
         Punctuation:       Color.FromRgb(0x00, 0x00, 0x00),
-        Decorator:         Color.FromRgb(0x79, 0x5E, 0x26),
-        Error:             Color.FromRgb(0xCD, 0x31, 0x31));
+        Decorator:         Color.FromRgb(0x6E, 0x53, 0x1E),
+        Error:             Color.FromRgb(0xB5, 0x1F, 0x1F));
 
     /// <summary>
     /// Resolves the configured code-highlight theme setting to a concrete theme. "Auto" (and any

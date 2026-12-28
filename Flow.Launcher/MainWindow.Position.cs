@@ -62,24 +62,40 @@ namespace Flow.Launcher
                 {
                     var previousScreenWidth = _settings.PreviousScreenWidth;
                     var previousScreenHeight = _settings.PreviousScreenHeight;
-                    GetDpi(out var previousDpiX, out var previousDpiY);
+                    var previousDpiX = _settings.PreviousDpiX;
+                    var previousDpiY = _settings.PreviousDpiY;
 
-                    _settings.PreviousScreenWidth = SystemParameters.VirtualScreenWidth;
-                    _settings.PreviousScreenHeight = SystemParameters.VirtualScreenHeight;
+                    var currentScreenWidth = SystemParameters.VirtualScreenWidth;
+                    var currentScreenHeight = SystemParameters.VirtualScreenHeight;
                     GetDpi(out var currentDpiX, out var currentDpiY);
 
                     if (previousScreenWidth != 0 && previousScreenHeight != 0 &&
                         previousDpiX != 0 && previousDpiY != 0 &&
-                        (previousScreenWidth != SystemParameters.VirtualScreenWidth ||
-                         previousScreenHeight != SystemParameters.VirtualScreenHeight ||
-                         previousDpiX != currentDpiX || previousDpiY != currentDpiY))
+                        (previousScreenWidth != currentScreenWidth ||
+                         previousScreenHeight != currentScreenHeight ||
+                         Math.Abs(previousDpiX - currentDpiX) > 0.01 ||
+                         Math.Abs(previousDpiY - currentDpiY) > 0.01))
                     {
-                        AdjustPositionForResolutionChange();
-                        return;
+                        AdjustPositionForResolutionChange(
+                            previousScreenWidth,
+                            previousScreenHeight,
+                            previousDpiX,
+                            previousDpiY,
+                            currentScreenWidth,
+                            currentScreenHeight,
+                            currentDpiX,
+                            currentDpiY);
+                    }
+                    else
+                    {
+                        Left = _settings.WindowLeft;
+                        Top = _settings.WindowTop;
                     }
 
-                    Left = _settings.WindowLeft;
-                    Top = _settings.WindowTop;
+                    _settings.PreviousScreenWidth = currentScreenWidth;
+                    _settings.PreviousScreenHeight = currentScreenHeight;
+                    _settings.PreviousDpiX = currentDpiX;
+                    _settings.PreviousDpiY = currentDpiY;
                 }
                 else
                 {
@@ -115,32 +131,69 @@ namespace Flow.Launcher
             }
         }
 
-        private void AdjustPositionForResolutionChange()
+        private void AdjustPositionForResolutionChange(
+            double previousScreenWidth,
+            double previousScreenHeight,
+            double previousDpiX,
+            double previousDpiY,
+            double currentScreenWidth,
+            double currentScreenHeight,
+            double currentDpiX,
+            double currentDpiY)
         {
-            var screenWidth = SystemParameters.VirtualScreenWidth;
-            var screenHeight = SystemParameters.VirtualScreenHeight;
-            GetDpi(out var currentDpiX, out var currentDpiY);
+            var windowWidth = ActualWidth > 0 ? ActualWidth : (double.IsNaN(Width) ? 0 : Width);
+            var windowHeight = ActualHeight > 0 ? ActualHeight : MinHeight;
 
-            var previousLeft = _settings.WindowLeft;
-            var previousTop = _settings.WindowTop;
-            GetDpi(out var previousDpiX, out var previousDpiY);
+            var (adjustedLeft, adjustedTop) = ComputeAdjustedPositionForResolutionChange(
+                _settings.WindowLeft,
+                _settings.WindowTop,
+                previousScreenWidth,
+                previousScreenHeight,
+                previousDpiX,
+                previousDpiY,
+                SystemParameters.VirtualScreenLeft,
+                SystemParameters.VirtualScreenTop,
+                currentScreenWidth,
+                currentScreenHeight,
+                currentDpiX,
+                currentDpiY,
+                windowWidth,
+                windowHeight);
 
-            var widthRatio = screenWidth / _settings.PreviousScreenWidth;
-            var heightRatio = screenHeight / _settings.PreviousScreenHeight;
-            var dpiXRatio = currentDpiX / previousDpiX;
-            var dpiYRatio = currentDpiY / previousDpiY;
+            Left = adjustedLeft;
+            Top = adjustedTop;
+        }
+
+        internal static (double Left, double Top) ComputeAdjustedPositionForResolutionChange(
+            double previousLeft,
+            double previousTop,
+            double previousScreenWidth,
+            double previousScreenHeight,
+            double previousDpiX,
+            double previousDpiY,
+            double screenLeft,
+            double screenTop,
+            double screenWidth,
+            double screenHeight,
+            double currentDpiX,
+            double currentDpiY,
+            double windowWidth,
+            double windowHeight)
+        {
+            var widthRatio = previousScreenWidth > 0 ? screenWidth / previousScreenWidth : 1.0;
+            var heightRatio = previousScreenHeight > 0 ? screenHeight / previousScreenHeight : 1.0;
+            var dpiXRatio = previousDpiX > 0 ? currentDpiX / previousDpiX : 1.0;
+            var dpiYRatio = previousDpiY > 0 ? currentDpiY / previousDpiY : 1.0;
 
             var newLeft = previousLeft * widthRatio * dpiXRatio;
             var newTop = previousTop * heightRatio * dpiYRatio;
 
-            var screenLeft = SystemParameters.VirtualScreenLeft;
-            var screenTop = SystemParameters.VirtualScreenTop;
+            var maxX = Math.Max(screenLeft, screenLeft + screenWidth - windowWidth);
+            var maxY = Math.Max(screenTop, screenTop + screenHeight - windowHeight);
 
-            var maxX = screenLeft + screenWidth - ActualWidth;
-            var maxY = screenTop + screenHeight - ActualHeight;
-
-            Left = Math.Max(screenLeft, Math.Min(newLeft, maxX));
-            Top = Math.Max(screenTop, Math.Min(newTop, maxY));
+            return (
+                Math.Clamp(newLeft, screenLeft, maxX),
+                Math.Clamp(newTop, screenTop, maxY));
         }
 
         private void GetDpi(out double dpiX, out double dpiY)

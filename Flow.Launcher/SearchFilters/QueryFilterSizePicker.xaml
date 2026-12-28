@@ -29,7 +29,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{Binding ChipStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
                             BorderThickness="1"
-                            CornerRadius="14">
+                            CornerRadius="{DynamicResource RadiusPill}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -57,7 +57,7 @@
         Background="{Binding PanelFill, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderBrush="{Binding PanelStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderThickness="1"
-        CornerRadius="10">
+        CornerRadius="{DynamicResource RadiusWindow}">
         <Border.Effect>
             <DropShadowEffect
                 BlurRadius="16"
@@ -137,7 +137,6 @@
                 Margin="0 6 0 10"
                 FontSize="11"
                 Foreground="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}"
-                Opacity="0.78"
                 Text="{DynamicResource searchFilter_size_customHint}" />
             <Button
                 HorizontalAlignment="Left"

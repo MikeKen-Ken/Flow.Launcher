@@ -93,6 +93,7 @@
     <system:String x:Key="plugin_explorer_plugin_ToolTipOpenContainingFolder">Ctrl + Enter 以打开所在的文件夹</system:String>
     <system:String x:Key="plugin_explorer_plugin_tooltip_more_info">{0}{4}大小：{1}{4}创建日期：{2}{4}修改日期：{3}</system:String>
     <system:String x:Key="plugin_explorer_plugin_tooltip_more_info_unknown">未知</system:String>
+    <system:String x:Key="plugin_explorer_preview_loading">读取中…</system:String>
     <system:String x:Key="plugin_explorer_plugin_tooltip_more_info_volume">{0}{3}空闲空间：{1}{3}总空间：{2}</system:String>
 
     <!--  Context menu items  -->

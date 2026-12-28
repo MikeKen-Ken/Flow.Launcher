@@ -5,23 +5,22 @@
     xmlns:system="clr-namespace:System;assembly=mscorlib"
     xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern"
     xmlns:userSettings="clr-namespace:Flow.Launcher.Infrastructure.UserSettings;assembly=Flow.Launcher.Infrastructure">
-    <CornerRadius x:Key="ItemRadius">0</CornerRadius>
+    <CornerRadius x:Key="RadiusWindow">8</CornerRadius>
+    <CornerRadius x:Key="RadiusCard">6</CornerRadius>
+    <CornerRadius x:Key="RadiusControl">4</CornerRadius>
+    <CornerRadius x:Key="RadiusPill">999</CornerRadius>
+    <CornerRadius x:Key="ItemRadius">4</CornerRadius>
     <Thickness x:Key="ItemMargin">0</Thickness>
     <Thickness x:Key="ResultMargin">0</Thickness>
     <!--  Further font customizations are dynamically loaded in Theme.cs  -->
 
-    <system:Double x:Key="ResultItemHeight">52</system:Double>
+    <system:Double x:Key="ResultItemHeight">58</system:Double>
 
-    <!--  Flattened selected-state properties (refreshed per-theme in Theme.cs to avoid Style swapping in ResultListBox)  -->
-    <SolidColorBrush x:Key="ItemTitleSelectedForeground" Color="#FFFFF8" />
-    <SolidColorBrush x:Key="ItemSubTitleSelectedForeground" Color="#D9D9D4" />
+    <!--  Flattened selected-state non-color defaults (colors resolved from Light/Dark or active theme and refreshed in Theme.cs)  -->
     <system:Double x:Key="ItemSubTitleSelectedOpacity">1.0</system:Double>
     <SolidColorBrush x:Key="ItemBulletSelectedBackground" Color="Transparent" />
     <CornerRadius x:Key="ItemBulletSelectedCornerRadius">0</CornerRadius>
-    <SolidColorBrush x:Key="ItemGlyphSelectedForeground" Color="#FFFFFF" />
-    <SolidColorBrush x:Key="ItemHotkeySelectedForeground" Color="#8f8f8f" />
-    <system:Double x:Key="ItemHotkeySelectedOpacity">0.5</system:Double>
-    <SolidColorBrush x:Key="ItemHotkeyBGSelectedBackground" Color="#138A8A8A" />
+    <system:Double x:Key="ItemHotkeySelectedOpacity">1.0</system:Double>
 
     <Style x:Key="BaseBulletStyle" TargetType="{x:Type Border}" />
     <Style
@@ -39,13 +38,13 @@
 
     <Style x:Key="BaseQueryBoxStyle" TargetType="{x:Type TextBox}">
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="FontSize" Value="28" />
-        <Setter Property="Margin" Value="16 7 0 7" />
-        <Setter Property="Padding" Value="0 0 104 0" />
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="Margin" Value="16 6 8 6" />
+        <Setter Property="Padding" Value="0" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Height" Value="48" />
-        <Setter Property="Foreground" Value="#E3E0E3" />
-        <Setter Property="CaretBrush" Value="#E3E0E3" />
+        <Setter Property="Height" Value="42" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -91,11 +90,11 @@
         x:Key="BaseQuerySuggestionBoxStyle"
         BasedOn="{StaticResource BaseQueryBoxStyle}"
         TargetType="{x:Type TextBox}">
-        <Setter Property="Foreground" Value="DarkGray" />
-        <Setter Property="Height" Value="48" />
-        <Setter Property="Margin" Value="16 7 0 7" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Height" Value="42" />
+        <Setter Property="Margin" Value="16 6 8 6" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Padding" Value="0 0 104 0" />
+        <Setter Property="Padding" Value="0" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -105,7 +104,7 @@
         <Setter Property="Width" Value="28" />
         <Setter Property="Height" Value="28" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="Margin" Value="0 0 10 0" />
+        <Setter Property="Margin" Value="4 0 8 0" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Focusable" Value="False" />
         <Setter Property="IsTabStop" Value="False" />
@@ -121,16 +120,16 @@
                         Width="{TemplateBinding Width}"
                         Height="{TemplateBinding Height}"
                         Background="{TemplateBinding Background}"
-                        CornerRadius="14"
+                        CornerRadius="{DynamicResource RadiusPill}"
                         SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#33808080" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlHoverBrush}" />
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
-                            <Setter TargetName="Bd" Property="Background" Value="#4D808080" />
+                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ControlPressedBrush}" />
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -140,9 +139,9 @@
 
     <Style x:Key="BaseWindowBorderStyle" TargetType="{x:Type Border}">
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Background" Value="#2F2F2F" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceChromeBrush}" />
         <Setter Property="Padding" Value="0 0 0 0" />
-        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusWindow}" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>
@@ -152,7 +151,7 @@
     </Style>
 
     <Style x:Key="WindowRadius" TargetType="{x:Type Border}">
-        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusWindow}" />
     </Style>
 
     <Style x:Key="BasePendingLineStyle" TargetType="{x:Type Line}">
@@ -170,33 +169,33 @@
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Height" Value="Auto" />
-        <Setter Property="Margin" Value="0 0 102 0" />
+        <Setter Property="Margin" Value="6 0 8 0" />
         <Setter Property="Visibility" Value="Collapsed" />
     </Style>
     <Style x:Key="BaseClockBox" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="20" />
+        <Setter Property="FontSize" Value="18" />
         <Setter Property="Padding" Value="0" />
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Margin" Value="0 0 0 3" />
+        <Setter Property="Margin" Value="0 0 0 2" />
         <Style.Triggers>
             <DataTrigger Binding="{Binding ElementName=DateBox, Path=Visibility}" Value="Visible">
-                <Setter Property="FontSize" Value="14" />
+                <Setter Property="FontSize" Value="13" />
                 <Setter Property="Margin" Value="0 0 0 0" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
     <Style x:Key="BaseDateBox" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="18" />
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="FontSize" Value="16" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="Margin" Value="0 0 0 0" />
         <Style.Triggers>
             <DataTrigger Binding="{Binding ElementName=ClockBox, Path=Visibility}" Value="Visible">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="Margin" Value="0 0 0 3" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Margin" Value="0 0 0 2" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -205,13 +204,13 @@
         x:Key="ClockBox"
         BasedOn="{StaticResource BaseClockBox}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#C6C6C6" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style
         x:Key="DateBox"
         BasedOn="{StaticResource BaseDateBox}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#C6C6C6" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style
         x:Key="ClockPanel"
@@ -232,16 +231,16 @@
     </Style>
 
     <Style x:Key="BaseItemTitleStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#FFFFF8" />
-        <Setter Property="FontSize" Value="16" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="FontSize" Value="15" />
         <Setter Property="Margin" Value="0 0 0 1" />
         <Setter Property="VerticalAlignment" Value="Bottom" />
     </Style>
     <Style x:Key="BaseItemSubTitleStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#D9D9D4" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="Margin" Value="0 1 0 0" />
         <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontSize" Value="12.5" />
         <Style.Triggers>
             <DataTrigger Binding="{Binding ElementName=SubTitle, UpdateSourceTrigger=PropertyChanged, Path=Text.Length}" Value="0">
                 <Setter Property="Height" Value="0" />
@@ -255,7 +254,7 @@
         <Setter Property="FontSize" Value="22" />
     </Style>
     <Style x:Key="BaseGlyphStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#ffffff" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="Width" Value="25" />
@@ -263,7 +262,7 @@
         <Setter Property="FontSize" Value="25" />
     </Style>
     <Style x:Key="BaseGlyphSelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#ffffff" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="Width" Value="25" />
@@ -271,14 +270,14 @@
         <Setter Property="FontSize" Value="25" />
     </Style>
     <Style x:Key="BaseItemTitleSelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#FFFFF8" />
-        <Setter Property="FontSize" Value="16" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+        <Setter Property="FontSize" Value="15" />
         <Setter Property="Margin" Value="0 0 0 1" />
         <Setter Property="VerticalAlignment" Value="Bottom" />
     </Style>
     <Style x:Key="BaseItemSubTitleSelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#D9D9D4" />
-        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="FontSize" Value="12.5" />
         <Setter Property="Margin" Value="0 1 0 0" />
         <Setter Property="VerticalAlignment" Value="Top" />
         <Style.Triggers>
@@ -378,9 +377,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
                     <Border
-                        Background="#898989"
+                        Background="{DynamicResource ScrollBarThumbBrush}"
                         BorderBrush="Transparent"
-                        CornerRadius="2"
+                        CornerRadius="{DynamicResource RadiusControl}"
                         DockPanel.Dock="Right" />
                 </ControlTemplate>
             </Setter.Value>
@@ -390,7 +389,7 @@
     <Style x:Key="BaseScrollBarStyle" TargetType="{x:Type ScrollBar}">
         <Setter Property="Stylus.IsPressAndHoldEnabled" Value="false" />
         <Setter Property="Stylus.IsFlicksEnabled" Value="false" />
-        <Setter Property="Background" Value="Black" />
+        <Setter Property="Background" Value="Transparent" />
         <!--  must set min width  -->
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="Width" Value="5" />
@@ -422,9 +421,9 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
                     <Border
-                        Background="#898989"
+                        Background="{DynamicResource ScrollBarThumbBrush}"
                         BorderBrush="Transparent"
-                        CornerRadius="2" />
+                        CornerRadius="{DynamicResource RadiusControl}" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -434,7 +433,7 @@
     <Style x:Key="BaseHorizontalScrollBarStyle" TargetType="{x:Type ScrollBar}">
         <Setter Property="Stylus.IsPressAndHoldEnabled" Value="false" />
         <Setter Property="Stylus.IsFlicksEnabled" Value="false" />
-        <Setter Property="Background" Value="Black" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Height" Value="5" />
         <Setter Property="MinHeight" Value="5" />
         <Setter Property="Template">
@@ -469,24 +468,24 @@
         <Setter Property="Inline.FontWeight" Value="Bold" />
     </Style>
     <Style x:Key="BaseItemHotkeyStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style x:Key="BaseItemHotkeySelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style x:Key="BaseItemHotkeyBGStyle" TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="12 0 12 0" />
         <Setter Property="Padding" Value="6 4 6 4" />
-        <Setter Property="Background" Value="#138A8A8A" />
-        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
     </Style>
     <Style x:Key="BaseItemHotkeyBGSelectedStyle" TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="12 0 12 0" />
         <Setter Property="Padding" Value="6 4 6 4" />
-        <Setter Property="CornerRadius" Value="4" />
-        <Setter Property="Background" Value="#138A8A8A" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
+        <Setter Property="Background" Value="{DynamicResource ControlFillBrush}" />
     </Style>
     <Style
         x:Key="ItemHotkeyBGStyle"
@@ -494,45 +493,45 @@
         TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="12 0 12 0" />
         <Setter Property="Padding" Value="6 4 6 4" />
-        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
     </Style>
     <Style
         x:Key="ItemHotkeyBGSelectedStyle"
         BasedOn="{StaticResource BaseItemHotkeyBGSelectedStyle}"
         TargetType="{x:Type Border}" />
 
-    <!--  DO NOT USE THIS KEY. this key for themes with wrong typo. This key should be removed. Right key is BaseItemHotkeySelectedStyle.  -->
-    <Style x:Key="BaseItemHotkeySelecetedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="12" />
-        <Setter Property="Foreground" Value="#8f8f8f" />
-    </Style>
+    <!--  Backward-compatible alias for legacy external themes with typo; prefer BaseItemHotkeySelectedStyle.  -->
+    <Style
+        x:Key="BaseItemHotkeySelecetedStyle"
+        BasedOn="{StaticResource BaseItemHotkeySelectedStyle}"
+        TargetType="{x:Type TextBlock}" />
 
 
     <Geometry x:Key="SearchIconImg">F1 M12000,12000z M0,0z M10354,10962C10326,10951 10279,10927 10249,10907 10216,10886 9476,10153 8370,9046 7366,8042 6541,7220 6536,7220 6532,7220 6498,7242 6461,7268 6213,7447 5883,7619 5592,7721 5194,7860 4802,7919 4360,7906 3612,7886 2953,7647 2340,7174 2131,7013 1832,6699 1664,6465 1394,6088 1188,5618 1097,5170 1044,4909 1030,4764 1030,4470 1030,4130 1056,3914 1135,3609 1263,3110 1511,2633 1850,2235 1936,2134 2162,1911 2260,1829 2781,1395 3422,1120 4090,1045 4271,1025 4667,1025 4848,1045 5505,1120 6100,1368 6630,1789 6774,1903 7081,2215 7186,2355 7362,2588 7467,2759 7579,2990 7802,3455 7911,3937 7911,4460 7911,4854 7861,5165 7737,5542 7684,5702 7675,5724 7602,5885 7517,6071 7390,6292 7270,6460 7242,6499 7220,6533 7220,6538 7220,6542 8046,7371 9055,8380 10441,9766 10898,10229 10924,10274 10945,10308 10966,10364 10976,10408 10990,10472 10991,10493 10980,10554 10952,10717 10840,10865 10690,10937 10621,10971 10607,10974 10510,10977 10425,10980 10395,10977 10354,10962z M4685,7050C5214,7001 5694,6809 6100,6484 6209,6396 6396,6209 6484,6100 7151,5267 7246,4110 6721,3190 6369,2571 5798,2137 5100,1956 4706,1855 4222,1855 3830,1957 3448,2056 3140,2210 2838,2453 2337,2855 2010,3427 1908,4080 1877,4274 1877,4656 1908,4850 1948,5105 2028,5370 2133,5590 2459,6272 3077,6782 3810,6973 3967,7014 4085,7034 4290,7053 4371,7061 4583,7059 4685,7050z</Geometry>
 
     <Style x:Key="BaseSearchIconStyle" TargetType="{x:Type Path}">
-        <Setter Property="Fill" Value="#555555" />
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="24" />
     </Style>
     <Style x:Key="BaseSearchIconPosition" TargetType="{x:Type Canvas}">
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
-        <Setter Property="Margin" Value="0 0 18 0" />
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Margin" Value="0 0 4 0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="HorizontalAlignment" Value="Right" />
     </Style>
     <Style x:Key="BasePreviewBorderStyle" TargetType="{x:Type Border}">
         <Setter Property="BorderThickness" Value="1 0 0 0" />
         <Setter Property="Width" Value="5" />
-        <Setter Property="BorderBrush" Value="#FFEAEAEA" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Margin" Value="0 0 10 10" />
-        <Setter Property="Background" Value="Transparent" />
         <Style.Triggers>
             <MultiDataTrigger>
                 <MultiDataTrigger.Conditions>
                     <Condition Binding="{Binding ElementName=History, Path=Visibility}" Value="Collapsed" />
+                    <Condition Binding="{Binding ElementName=ResultContextMenu, Path=Visibility}" Value="Collapsed" />
                     <Condition Binding="{Binding ElementName=ResultListBox, Path=Items.Count}" Value="0" />
                 </MultiDataTrigger.Conditions>
                 <MultiDataTrigger.Setters>
@@ -544,7 +543,7 @@
     </Style>
 
     <Style x:Key="BasePreviewGlyph" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#555555" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="HorizontalAlignment" Value="Center" />
         <Setter Property="FontSize" Value="90" />
@@ -579,7 +578,7 @@
         x:Key="PreviewBorderStyle"
         BasedOn="{StaticResource BasePreviewBorderStyle}"
         TargetType="{x:Type Border}">
-        <Setter Property="BorderBrush" Value="Gray" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtleBrush}" />
     </Style>
 
     <Style x:Key="PreviewArea" TargetType="{x:Type Grid}">
@@ -587,10 +586,8 @@
         <Style.Triggers>
             <MultiDataTrigger>
                 <MultiDataTrigger.Conditions>
-                    <!--
-                    <Condition Binding="{Binding ElementName=ResultListBox, Path=Visibility}" Value="Collapsed" />
-                    <Condition Binding="{Binding ElementName=ResultContextMenu, Path=Visibility}" Value="Collapsed" />-->
                     <Condition Binding="{Binding ElementName=History, Path=Visibility}" Value="Collapsed" />
+                    <Condition Binding="{Binding ElementName=ResultContextMenu, Path=Visibility}" Value="Collapsed" />
                     <Condition Binding="{Binding ElementName=ResultListBox, Path=Items.Count}" Value="0" />
                 </MultiDataTrigger.Conditions>
                 <MultiDataTrigger.Setters>
@@ -602,21 +599,21 @@
     <!--  for classic themes  -->
 
     <Style x:Key="PluginActivationIcon" TargetType="{x:Type Image}">
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
-        <Setter Property="Margin" Value="0 0 18 0" />
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="Margin" Value="0 0 4 0" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="SearchIconStyle" TargetType="{x:Type Path}">
-        <Setter Property="Fill" Value="#555555" />
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
+        <Setter Property="Fill" Value="{DynamicResource TextSecondaryBrush}" />
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="24" />
     </Style>
     <Style x:Key="SearchIconPosition" TargetType="{x:Type Canvas}">
-        <Setter Property="Width" Value="32" />
-        <Setter Property="Height" Value="32" />
-        <Setter Property="Margin" Value="0 0 18 0" />
+        <Setter Property="Width" Value="24" />
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Margin" Value="0 0 4 0" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="HorizontalAlignment" Value="Right" />
     </Style>
@@ -624,21 +621,19 @@
         x:Key="ClockPanelPosition"
         BasedOn="{StaticResource BaseClockPanelPosition}"
         TargetType="{x:Type Canvas}">
-        <Setter Property="Margin" Value="0 0 102 0" />
+        <Setter Property="Margin" Value="0" />
     </Style>
     <Style
         x:Key="ItemHotkeyStyle"
         BasedOn="{StaticResource BaseItemHotkeyStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
-        <Setter Property="Opacity" Value="0.5" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style
         x:Key="ItemHotkeySelectedStyle"
         BasedOn="{StaticResource BaseItemHotkeySelectedStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
-        <Setter Property="Opacity" Value="0.5" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
     <Style
         x:Key="ItemGlyphSelectedStyle"
@@ -653,7 +648,7 @@
 
 
     <Style x:Key="BasePreviewItemTitleStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
         <Setter Property="FontSize" Value="15" />
         <Setter Property="Margin" Value="0 6 0 0" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -661,7 +656,7 @@
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
     <Style x:Key="BasePreviewItemSubTitleStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
         <Setter Property="FontSize" Value="12" />
         <Setter Property="FontWeight" Value="Normal" />
         <Setter Property="Margin" Value="5 6 0 10" />
@@ -673,9 +668,9 @@
 
     <Style x:Key="PreviewWindowBorderStyle" TargetType="{x:Type Border}">
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Background" Value="#2F2F2F" />
+        <Setter Property="Background" Value="{DynamicResource SurfaceChromeBrush}" />
         <Setter Property="Padding" Value="0 0 0 0" />
-        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusWindow}" />
         <Setter Property="UseLayoutRounding" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
     </Style>
@@ -683,7 +678,7 @@
         <Setter Property="FontFamily" Value="{DynamicResource ContentControlThemeFontFamily}" />
         <Setter Property="FontSize" Value="13.5" />
         <Setter Property="FontWeight" Value="Normal" />
-        <Setter Property="Foreground" Value="{DynamicResource Color04B}" />
+        <Setter Property="Foreground" Value="{DynamicResource MarkdownBodyForeground}" />
         <Setter Property="PagePadding" Value="0 0 24 0" />
         <Setter Property="TextAlignment" Value="Left" />
 
@@ -698,18 +693,18 @@
                     <Trigger Property="Tag" Value="Blockquote">
                         <Setter Property="Margin" Value="0 2 0 10" />
                         <Setter Property="Padding" Value="10 4 0 4" />
-                        <Setter Property="BorderBrush" Value="{DynamicResource BasicSystemAccentColor}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource MarkdownAccentBrush}" />
                         <Setter Property="BorderThickness" Value="3 0 0 0" />
                     </Trigger>
                 </Style.Triggers>
             </Style>
 
             <Style xmlns:avalonEdit="clr-namespace:ICSharpCode.AvalonEdit;assembly=ICSharpCode.AvalonEdit" TargetType="avalonEdit:TextEditor">
-                <Setter Property="Background" Value="{DynamicResource Color03B}" />
-                <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
-                <Setter Property="BorderBrush" Value="{DynamicResource SeparatorForeground}" />
+                <Setter Property="Background" Value="{DynamicResource MarkdownCodeBackground}" />
+                <Setter Property="Foreground" Value="{DynamicResource MarkdownCodeForeground}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource MarkdownCodeBorderBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
-                <Setter Property="FontFamily" Value="Cascadia Code, Consolas" />
+                <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                 <Setter Property="FontSize" Value="12" />
                 <Setter Property="FontWeight" Value="Normal" />
                 <Setter Property="HorizontalScrollBarVisibility" Value="Auto" />
@@ -722,7 +717,7 @@
                             <Border Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="{TemplateBinding BorderThickness}"
-                                    CornerRadius="6"
+                                    CornerRadius="{DynamicResource RadiusCard}"
                                     SnapsToDevicePixels="True">
                                 <ScrollViewer x:Name="PART_ScrollViewer"
                                               Background="Transparent"
@@ -791,52 +786,52 @@
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="Heading1">
                         <Setter Property="Margin" Value="0 0 0 8" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="16" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="Heading2">
                         <Setter Property="Margin" Value="0 0 0 8" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="14" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="Heading3">
                         <Setter Property="Margin" Value="0 0 0 6" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="13" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="Heading4">
                         <Setter Property="Margin" Value="0 0 0 6" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="13" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="Heading5">
                         <Setter Property="Margin" Value="0 0 0 6" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="13" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="Heading6">
                         <Setter Property="Margin" Value="0 0 0 6" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownHeadingForeground}" />
                         <Setter Property="FontSize" Value="13" />
                         <Setter Property="FontWeight" Value="SemiBold" />
                     </Trigger>
 
                     <Trigger Property="Tag" Value="CodeBlock">
-                        <Setter Property="Background" Value="{DynamicResource Color03B}" />
-                        <Setter Property="BorderBrush" Value="{DynamicResource SeparatorForeground}" />
+                        <Setter Property="Background" Value="{DynamicResource MarkdownCodeBackground}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource MarkdownCodeBorderBrush}" />
                         <Setter Property="BorderThickness" Value="1" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
-                        <Setter Property="FontFamily" Value="Cascadia Code, Consolas" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownCodeForeground}" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="12" />
                         <Setter Property="LineHeight" Value="18" />
                         <Setter Property="Padding" Value="8" />
@@ -847,9 +842,9 @@
             <Style TargetType="{x:Type Run}">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="Background" Value="{DynamicResource Color03B}" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
-                        <Setter Property="FontFamily" Value="Cascadia Code, Consolas" />
+                        <Setter Property="Background" Value="{DynamicResource MarkdownCodeBackground}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownCodeForeground}" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="12" />
                     </Trigger>
                 </Style.Triggers>
@@ -858,9 +853,9 @@
             <Style TargetType="{x:Type Span}">
                 <Style.Triggers>
                     <Trigger Property="Tag" Value="CodeSpan">
-                        <Setter Property="Background" Value="{DynamicResource Color03B}" />
-                        <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
-                        <Setter Property="FontFamily" Value="Cascadia Code, Consolas" />
+                        <Setter Property="Background" Value="{DynamicResource MarkdownCodeBackground}" />
+                        <Setter Property="Foreground" Value="{DynamicResource MarkdownCodeForeground}" />
+                        <Setter Property="FontFamily" Value="Cascadia Mono, Consolas" />
                         <Setter Property="FontSize" Value="12" />
                     </Trigger>
                 </Style.Triggers>
@@ -868,7 +863,7 @@
 
             <!--  Links keep their underline as a non-colour cue for accessibility.  -->
             <Style TargetType="{x:Type Hyperlink}">
-                <Setter Property="Foreground" Value="{DynamicResource BasicSystemAccentColor}" />
+                <Setter Property="Foreground" Value="{DynamicResource MarkdownAccentBrush}" />
             </Style>
 
             <Style TargetType="{x:Type List}">
@@ -902,12 +897,12 @@
         x:Key="PreviewItemTitleStyle"
         BasedOn="{StaticResource BasePreviewItemTitleStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
     </Style>
     <Style
         x:Key="PreviewItemSubTitleStyle"
         BasedOn="{StaticResource BasePreviewItemSubTitleStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}" />
     </Style>
 </ResourceDictionary>

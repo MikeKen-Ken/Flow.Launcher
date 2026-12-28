@@ -3,6 +3,8 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shell;
 using CommunityToolkit.Mvvm.DependencyInjection;
 using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.UserSettings;
@@ -10,6 +12,7 @@ using Flow.Launcher.Plugin.SharedModels;
 using Flow.Launcher.Resources.Controls;
 using Flow.Launcher.SettingPages.Views;
 using Flow.Launcher.ViewModel;
+using iNKORE.UI.WPF.Modern;
 using iNKORE.UI.WPF.Modern.Controls;
 
 namespace Flow.Launcher;
@@ -38,6 +41,47 @@ public partial class SettingWindow
     #endregion
 
     #region Window Events
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyWindowBackdrop();
+        ThemeManager.Current.ActualApplicationThemeChanged += OnActualApplicationThemeChanged;
+    }
+
+    private void OnActualApplicationThemeChanged(ThemeManager sender, object args)
+    {
+        Win32Helper.DWMSetDarkModeForWindow(
+            this,
+            ThemeManager.Current.ActualApplicationTheme == ApplicationTheme.Dark);
+    }
+
+    private void ApplyWindowBackdrop()
+    {
+        var isDark = ThemeManager.Current.ActualApplicationTheme == ApplicationTheme.Dark;
+        Win32Helper.DWMSetDarkModeForWindow(this, isDark);
+
+        var micaApplied = Win32Helper.IsBackdropSupported() &&
+            Win32Helper.DWMSetBackdropForWindow(this, BackdropTypes.Mica);
+
+        if (WindowChrome.GetWindowChrome(this) is WindowChrome chrome)
+        {
+            chrome.GlassFrameThickness = micaApplied ? new Thickness(-1) : new Thickness(0, 0, 0, 1);
+        }
+
+        if (micaApplied)
+        {
+            Background = Brushes.Transparent;
+            RootGrid.Background = Brushes.Transparent;
+            NavView.Background = Brushes.Transparent;
+        }
+        else
+        {
+            SetResourceReference(BackgroundProperty, "Color01B");
+            RootGrid.SetResourceReference(Panel.BackgroundProperty, "Color01B");
+            NavView.SetResourceReference(Control.BackgroundProperty, "Color01B");
+        }
+    }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
@@ -72,6 +116,7 @@ public partial class SettingWindow
 
     private void OnClosed(object sender, EventArgs e)
     {
+        ThemeManager.Current.ActualApplicationThemeChanged -= OnActualApplicationThemeChanged;
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
 
         // If app is exiting, settings save is not needed because main window closing event will handle this
@@ -138,11 +183,17 @@ public partial class SettingWindow
 
     private void SetWindowPosition(double top, double left)
     {
-        // Ensure window does not exceed screen boundaries
-        top = Math.Max(top, SystemParameters.VirtualScreenTop);
-        left = Math.Max(left, SystemParameters.VirtualScreenLeft);
-        top = Math.Min(top, SystemParameters.VirtualScreenHeight - ActualHeight);
-        left = Math.Min(left, SystemParameters.VirtualScreenWidth - ActualWidth);
+        var windowHeight = ActualHeight > 0 ? ActualHeight : (double.IsNaN(Height) ? 0 : Height);
+        var windowWidth = ActualWidth > 0 ? ActualWidth : (double.IsNaN(Width) ? 0 : Width);
+        (top, left) = ClampWindowBounds(
+            top,
+            left,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenHeight,
+            SystemParameters.VirtualScreenWidth,
+            windowHeight,
+            windowWidth);
 
         Top = top;
         Left = left;
@@ -150,25 +201,70 @@ public partial class SettingWindow
 
     private void AdjustWindowPosition(ref double top, ref double left)
     {
-        // Adjust window position if it exceeds screen boundaries
-        top = Math.Max(top, SystemParameters.VirtualScreenTop);
-        left = Math.Max(left, SystemParameters.VirtualScreenLeft);
-        top = Math.Min(top, SystemParameters.VirtualScreenHeight - ActualHeight);
-        left = Math.Min(left, SystemParameters.VirtualScreenWidth - ActualWidth);
+        var windowHeight = ActualHeight > 0 ? ActualHeight : (double.IsNaN(Height) ? 0 : Height);
+        var windowWidth = ActualWidth > 0 ? ActualWidth : (double.IsNaN(Width) ? 0 : Width);
+        (top, left) = ClampWindowBounds(
+            top,
+            left,
+            SystemParameters.VirtualScreenTop,
+            SystemParameters.VirtualScreenLeft,
+            SystemParameters.VirtualScreenHeight,
+            SystemParameters.VirtualScreenWidth,
+            windowHeight,
+            windowWidth);
     }
 
-    private static bool IsPositionValid(double top, double left)
+    internal static (double Top, double Left) ClampWindowBounds(
+        double top,
+        double left,
+        double virtualScreenTop,
+        double virtualScreenLeft,
+        double virtualScreenHeight,
+        double virtualScreenWidth,
+        double windowHeight,
+        double windowWidth)
     {
-        foreach (var screen in MonitorInfo.GetDisplayMonitors())
-        {
-            var workingArea = screen.WorkingArea;
+        var maxTop = Math.Max(virtualScreenTop, virtualScreenTop + virtualScreenHeight - windowHeight);
+        var maxLeft = Math.Max(virtualScreenLeft, virtualScreenLeft + virtualScreenWidth - windowWidth);
 
-            if (left >= workingArea.Left && left < workingArea.Right &&
-                top >= workingArea.Top && top < workingArea.Bottom)
+        top = Math.Clamp(top, virtualScreenTop, maxTop);
+        left = Math.Clamp(left, virtualScreenLeft, maxLeft);
+        return (top, left);
+    }
+
+    private bool IsPositionValid(double top, double left)
+    {
+        var monitors = MonitorInfo.GetDisplayMonitors();
+        var workingAreas = new Rect[monitors.Count];
+        for (var i = 0; i < monitors.Count; i++)
+        {
+            workingAreas[i] = monitors[i].WorkingArea;
+        }
+
+        return IsPositionValidInDip(top, left, workingAreas, (x, y) => Win32Helper.TransformPixelsToDIP(this, x, y));
+    }
+
+    internal static bool IsPositionValidInDip(
+        double top,
+        double left,
+        System.Collections.Generic.IEnumerable<Rect> workingAreasInPixels,
+        Func<double, double, Point> pixelsToDip)
+    {
+        if (workingAreasInPixels == null || pixelsToDip == null)
+            return false;
+
+        foreach (var workingArea in workingAreasInPixels)
+        {
+            var dipTopLeft = pixelsToDip(workingArea.Left, workingArea.Top);
+            var dipBottomRight = pixelsToDip(workingArea.Right, workingArea.Bottom);
+
+            if (left >= dipTopLeft.X && left < dipBottomRight.X &&
+                top >= dipTopLeft.Y && top < dipBottomRight.Y)
             {
                 return true;
             }
         }
+
         return false;
     }
 

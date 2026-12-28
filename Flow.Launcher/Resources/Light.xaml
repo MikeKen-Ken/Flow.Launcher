@@ -7,35 +7,63 @@
     xmlns:sys="clr-namespace:System;assembly=mscorlib">
 
     <SolidColorBrush x:Key="SystemThemeBorder" Color="#aaaaaa" />
-    <SolidColorBrush x:Key="QuerySuggestionBoxForeground" Color="#51000000" />
+    <SolidColorBrush x:Key="QuerySuggestionBoxForeground" Color="#505050" />
     <SolidColorBrush x:Key="QuerySelectionBrush" Color="#0a68d8" />
-    <SolidColorBrush x:Key="SubTitleForeground" Color="#818181" />
-    <SolidColorBrush x:Key="SubTitleSelectedForeground" Color="#72767d" />
-    <SolidColorBrush x:Key="SearchIconForeground" Color="#20000000" />
-    <SolidColorBrush x:Key="SeparatorForeground" Color="#20000000" />
-    <SolidColorBrush x:Key="ThumbColor" Color="#1F000000" />
-    <SolidColorBrush x:Key="InlineHighlight" Color="#0078d7" />
-    <SolidColorBrush x:Key="HotkeyForeground" Color="#51000000" />
-    <SolidColorBrush x:Key="HotkeySelectedForeground" Color="#51000000" />
-    <SolidColorBrush x:Key="ClockDateForeground" Color="#44000000" />
+    <SolidColorBrush x:Key="SubTitleForeground" Color="#4A4A4A" />
+    <SolidColorBrush x:Key="SubTitleSelectedForeground" Color="#3D3D3D" />
+    <SolidColorBrush x:Key="SearchIconForeground" Color="#4A4A4A" />
+    <SolidColorBrush x:Key="SeparatorForeground" Color="#26000000" />
+    <SolidColorBrush x:Key="ThumbColor" Color="#38000000" />
+    <SolidColorBrush x:Key="InlineHighlight" Color="#005A9E" />
+    <SolidColorBrush x:Key="HotkeyForeground" Color="#4A4A4A" />
+    <SolidColorBrush x:Key="HotkeySelectedForeground" Color="#3D3D3D" />
+    <SolidColorBrush x:Key="ClockDateForeground" Color="#4A4A4A" />
     <SolidColorBrush x:Key="HistoryDestructiveBackground" Color="#FFF4CE" />
     <SolidColorBrush x:Key="HistoryDestructiveForeground" Color="#7A3E00" />
     <SolidColorBrush x:Key="HistoryExecuteBackground" Color="#E5F1FB" />
-    <SolidColorBrush x:Key="HistoryExecuteForeground" Color="#005A9E" />
-    <SolidColorBrush x:Key="HistoryCommandForeground" Color="#005A9E" />
-    <Color x:Key="ItemSelectedBackgroundColorBrush">#7EFFFFFF</Color>
+    <SolidColorBrush x:Key="HistoryExecuteForeground" Color="#004F8B" />
+    <SolidColorBrush x:Key="HistoryCommandForeground" Color="#004F8B" />
+    <Color x:Key="ItemSelectedBackgroundColorBrush">#DCE4E7EC</Color>
 
     <SolidColorBrush x:Key="BasicSystemAccentColor" Color="{m:DynamicColor SystemAccentColor}" />
+
+    <SolidColorBrush x:Key="SurfaceChromeBrush" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="SurfaceElevationBrush" Color="#12000000" />
+    <SolidColorBrush x:Key="ControlFillBrush" Color="#14000000" />
+    <SolidColorBrush x:Key="ControlHoverBrush" Color="#20000000" />
+    <SolidColorBrush x:Key="ControlPressedBrush" Color="#30000000" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#24000000" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#4A4A4A" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#505050" />
+    <SolidColorBrush x:Key="AccentFillBrush" Color="#005A9E" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="DeleteHistoryButtonForeground" Color="#4A4A4A" />
+    <SolidColorBrush x:Key="DeleteHistoryHoverBackground" Color="#22000000" />
+    <SolidColorBrush x:Key="DeleteHistoryPressedBackground" Color="#34000000" />
+    <SolidColorBrush x:Key="ResultItemHoverBackground" Color="#10000000" />
+    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#38000000" />
+    <SolidColorBrush x:Key="MarkdownBodyForeground" Color="#3D3D3D" />
+    <SolidColorBrush x:Key="MarkdownHeadingForeground" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="MarkdownCodeBackground" Color="#E5E5E5" />
+    <SolidColorBrush x:Key="MarkdownCodeForeground" Color="#1F1F1F" />
+    <SolidColorBrush x:Key="MarkdownCodeBorderBrush" Color="#26000000" />
+    <SolidColorBrush x:Key="MarkdownAccentBrush" Color="#004F8B" />
+    <SolidColorBrush x:Key="ItemTitleSelectedForeground" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="ItemSubTitleSelectedForeground" Color="#3D3D3D" />
+    <SolidColorBrush x:Key="ItemGlyphSelectedForeground" Color="#1B1B1B" />
+    <SolidColorBrush x:Key="ItemHotkeySelectedForeground" Color="#424242" />
+    <SolidColorBrush x:Key="ItemHotkeyBGSelectedBackground" Color="#0E000000" />
 
     <SolidColorBrush x:Key="Color00B" Color="#FAFAFA" />
     <SolidColorBrush x:Key="Color01B" Color="#f3f3f3" />
     <SolidColorBrush x:Key="Color02B" Color="#ffffff" />
     <SolidColorBrush x:Key="Color03B" Color="#e5e5e5" />
-    <SolidColorBrush x:Key="Color04B" Color="#5f5f5f" />
+    <SolidColorBrush x:Key="Color04B" Color="#4a4a4a" />
     <SolidColorBrush x:Key="Color05B" Color="#1b1b1b" />
     <SolidColorBrush x:Key="Color06B" Color="#eaeaea" />
     <SolidColorBrush x:Key="Color07B" Color="#f6f6f6" />
-    <SolidColorBrush x:Key="Color08B" Color="#878787" />
+    <SolidColorBrush x:Key="Color08B" Color="#555555" />
     <SolidColorBrush x:Key="Color09B" Color="#ededed" />
     <SolidColorBrush x:Key="Color10B" Color="#c42b1c" />
     <SolidColorBrush x:Key="Color11B" Color="#c83c31" />
@@ -57,14 +85,14 @@
     <SolidColorBrush x:Key="CustomNumberBoxBG" Color="#fdfdfd" />
     <SolidColorBrush x:Key="PluginInfoColor" Color="#8f8f8f" />
 
-    <SolidColorBrush x:Key="NewHotkeyForeground" Color="#5E000000" />
-    <SolidColorBrush x:Key="BasicHotkeyBGColor" Color="#0A000000" />
+    <SolidColorBrush x:Key="NewHotkeyForeground" Color="#424242" />
+    <SolidColorBrush x:Key="BasicHotkeyBGColor" Color="#0E000000" />
 
     <SolidColorBrush x:Key="ThemeHoverButton" Color="#f6f6f6" />
 
-    <!--  Typo  -->
-    <SolidColorBrush x:Key="PopuBGColor" Color="#ffffff" />
     <SolidColorBrush x:Key="PopupBGColor" Color="#ffffff" />
+    <!--  Backward-compatible alias for legacy external themes  -->
+    <SolidColorBrush x:Key="PopuBGColor" Color="#ffffff" />
     <SolidColorBrush x:Key="PopupTextColor" Color="#1b1b1b" />
     <SolidColorBrush x:Key="PopupButtonAreaBGColor" Color="#f3f3f3" />
     <SolidColorBrush x:Key="PopupButtonAreaBorderColor" Color="#e5e5e5" />

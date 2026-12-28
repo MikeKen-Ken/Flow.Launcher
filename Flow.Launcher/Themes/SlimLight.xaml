@@ -1,4 +1,9 @@
-﻿<ResourceDictionary
+﻿<!--
+    Name: Slim Light
+    IsDark: False
+    HasBlur: False
+-->
+<ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:system="clr-namespace:System;assembly=mscorlib">
@@ -6,13 +11,52 @@
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="pack://application:,,,/Themes/Base.xaml" />
     </ResourceDictionary.MergedDictionaries>
-    <system:Double x:Key="ResultItemHeight">38</system:Double>
+    <system:Boolean x:Key="ThemeBlurEnabled">False</system:Boolean>
+    <system:String x:Key="SystemBG">Light</system:String>
+    <Color x:Key="LightBG">#FFFAFAFA</Color>
+    <Color x:Key="DarkBG">#FFFAFAFA</Color>
+
+    <!--  Theme-scoped semantic tokens (isolated from OS ColorScheme)  -->
+    <SolidColorBrush x:Key="SurfaceChromeBrush" Color="#FAFAFA" />
+    <SolidColorBrush x:Key="SurfaceElevationBrush" Color="#EFEFF2" />
+    <SolidColorBrush x:Key="ControlFillBrush" Color="#E6E7EC" />
+    <SolidColorBrush x:Key="ControlHoverBrush" Color="#DCDFE6" />
+    <SolidColorBrush x:Key="ControlPressedBrush" Color="#CFD3DC" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#D2D4DA" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#141416" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#52555E" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#52555E" />
+    <SolidColorBrush x:Key="AccentFillBrush" Color="#005A9E" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="DeleteHistoryButtonForeground" Color="#52555E" />
+    <SolidColorBrush x:Key="DeleteHistoryHoverBackground" Color="#DCDFE6" />
+    <SolidColorBrush x:Key="DeleteHistoryPressedBackground" Color="#CFD3DC" />
+    <SolidColorBrush x:Key="ResultItemHoverBackground" Color="#ECEEF2" />
+    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#8C8E96" />
+    <SolidColorBrush x:Key="HistoryDestructiveBackground" Color="#FFF4CE" />
+    <SolidColorBrush x:Key="HistoryDestructiveForeground" Color="#7A3E00" />
+    <SolidColorBrush x:Key="HistoryExecuteBackground" Color="#E5F1FB" />
+    <SolidColorBrush x:Key="HistoryExecuteForeground" Color="#004F8B" />
+    <SolidColorBrush x:Key="HistoryCommandForeground" Color="#004F8B" />
+    <SolidColorBrush x:Key="MarkdownBodyForeground" Color="#32343A" />
+    <SolidColorBrush x:Key="MarkdownHeadingForeground" Color="#141416" />
+    <SolidColorBrush x:Key="MarkdownCodeBackground" Color="#ECEEF2" />
+    <SolidColorBrush x:Key="MarkdownCodeForeground" Color="#141416" />
+    <SolidColorBrush x:Key="MarkdownCodeBorderBrush" Color="#D2D4DA" />
+    <SolidColorBrush x:Key="MarkdownAccentBrush" Color="#004F8B" />
+    <SolidColorBrush x:Key="ItemTitleSelectedForeground" Color="#141416" />
+    <SolidColorBrush x:Key="ItemSubTitleSelectedForeground" Color="#43464E" />
+    <SolidColorBrush x:Key="ItemGlyphSelectedForeground" Color="#141416" />
+    <SolidColorBrush x:Key="ItemHotkeySelectedForeground" Color="#43464E" />
+    <SolidColorBrush x:Key="ItemHotkeyBGSelectedBackground" Color="#D6D8E0" />
+
+    <system:Double x:Key="ResultItemHeight">48</system:Double>
     <Style x:Key="ImageAreaWidth" TargetType="{x:Type ColumnDefinition}">
         <Setter Property="Width" Value="46" />
     </Style>
     <Style x:Key="ImageIconStyle" TargetType="{x:Type Image}">
-        <Setter Property="Height" Value="20" />
-        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Width" Value="22" />
     </Style>
     <Style
         x:Key="ItemGlyph"
@@ -21,27 +65,27 @@
         <Setter Property="FontSize" Value="20" />
         <Setter Property="Width" Value="20" />
         <Setter Property="Height" Value="20" />
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="Foreground" Value="#141416" />
     </Style>
     <Style
         x:Key="QueryBoxStyle"
         BasedOn="{StaticResource BaseQueryBoxStyle}"
         TargetType="{x:Type TextBox}">
-        <Setter Property="Padding" Value="0 0 78 0" />
-        <Setter Property="Foreground" Value="#282728" />
-        <Setter Property="FontSize" Value="16" />
-        <Setter Property="Height" Value="24" />
+        <Setter Property="Foreground" Value="#141416" />
+        <Setter Property="CaretBrush" Value="#141416" />
+        <Setter Property="SelectionBrush" Value="#0A68D8" />
+        <Setter Property="FontSize" Value="17" />
+        <Setter Property="Height" Value="36" />
     </Style>
 
     <Style
         x:Key="QuerySuggestionBoxStyle"
         BasedOn="{StaticResource BaseQuerySuggestionBoxStyle}"
         TargetType="{x:Type TextBox}">
-        <Setter Property="Padding" Value="0 0 78 0" />
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="Height" Value="24" />
-        <Setter Property="FontSize" Value="16" />
-        <Setter Property="Foreground" Value="#8f8c8f" />
+        <Setter Property="Height" Value="36" />
+        <Setter Property="FontSize" Value="17" />
+        <Setter Property="Foreground" Value="#52555E" />
     </Style>
 
     <Style
@@ -49,9 +93,9 @@
         BasedOn="{StaticResource BaseWindowBorderStyle}"
         TargetType="{x:Type Border}">
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="#bcbabd" />
+        <Setter Property="BorderBrush" Value="#BCBABD" />
         <Setter Property="Background" Value="#FAFAFA" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusWindow}" />
         <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
     <Style
@@ -69,22 +113,22 @@
         BasedOn="{StaticResource BaseItemTitleStyle}"
         TargetType="{x:Type TextBlock}">
         <Setter Property="Margin" Value="0" />
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="FontSize" Value="14.5" />
+        <Setter Property="Foreground" Value="#141416" />
     </Style>
     <Style
         x:Key="ItemSubTitleStyle"
         BasedOn="{StaticResource BaseItemSubTitleStyle}"
         TargetType="{x:Type TextBlock}">
         <Setter Property="Margin" Value="0" />
-        <Setter Property="FontSize" Value="10" />
-        <Setter Property="Foreground" Value="#8f8d90" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Foreground" Value="#52555E" />
     </Style>
     <Style
         x:Key="SeparatorStyle"
         BasedOn="{StaticResource BaseSeparatorStyle}"
         TargetType="{x:Type Rectangle}">
-        <Setter Property="Fill" Value="#dedcde" />
+        <Setter Property="Fill" Value="#D2D4DA" />
         <Setter Property="Height" Value="1" />
         <Setter Property="Margin" Value="0 0 0 4" />
     </Style>
@@ -95,19 +139,19 @@
         x:Key="ItemTitleSelectedStyle"
         BasedOn="{StaticResource BaseItemTitleSelectedStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="14" />
+        <Setter Property="FontSize" Value="14.5" />
         <Setter Property="Margin" Value="0" />
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="Foreground" Value="#141416" />
     </Style>
     <Style
         x:Key="ItemSubTitleSelectedStyle"
         BasedOn="{StaticResource BaseItemSubTitleSelectedStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontSize" Value="12" />
         <Setter Property="Margin" Value="0" />
-        <Setter Property="Foreground" Value="#8f8d90" />
+        <Setter Property="Foreground" Value="#43464E" />
     </Style>
-    <SolidColorBrush x:Key="ItemSelectedBackgroundColor">#d6d4d7</SolidColorBrush>
+    <SolidColorBrush x:Key="ItemSelectedBackgroundColor">#E2E4EA</SolidColorBrush>
 
     <!--  button style in the middle of the scrollbar  -->
     <Style
@@ -120,10 +164,10 @@
                     <Border
                         Width="4"
                         Margin="0 0 2 0"
-                        Background="#878687"
+                        Background="#8C8E96"
                         BorderBrush="Transparent"
                         BorderThickness="0"
-                        CornerRadius="2"
+                        CornerRadius="{DynamicResource RadiusControl}"
                         DockPanel.Dock="Right" />
                 </ControlTemplate>
             </Setter.Value>
@@ -145,10 +189,10 @@
             <Setter.Value>
                 <ControlTemplate TargetType="{x:Type Thumb}">
                     <Border
-                        Background="#878687"
+                        Background="#8C8E96"
                         BorderBrush="Transparent"
                         BorderThickness="0"
-                        CornerRadius="2" />
+                        CornerRadius="{DynamicResource RadiusControl}" />
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -157,51 +201,53 @@
         x:Key="SearchIconStyle"
         BasedOn="{StaticResource BaseSearchIconStyle}"
         TargetType="{x:Type Path}">
-        <Setter Property="Fill" Value="#d5d3d6" />
-        <Setter Property="Width" Value="24" />
-        <Setter Property="Height" Value="24" />
+        <Setter Property="Fill" Value="#52555E" />
+        <Setter Property="Width" Value="22" />
+        <Setter Property="Height" Value="22" />
     </Style>
     <Style x:Key="SearchIconPosition" TargetType="{x:Type Canvas}">
-        <Setter Property="Width" Value="24" />
-        <Setter Property="Height" Value="24" />
-        <Setter Property="Margin" Value="0 0 8 0" />
+        <Setter Property="Width" Value="22" />
+        <Setter Property="Height" Value="22" />
+        <Setter Property="Margin" Value="0 0 4 0" />
         <Setter Property="HorizontalAlignment" Value="Right" />
     </Style>
     <Style x:Key="PluginActivationIcon" TargetType="{x:Type Image}">
         <Setter Property="Width" Value="24" />
         <Setter Property="Height" Value="24" />
-        <Setter Property="Margin" Value="0 0 8 0" />
+        <Setter Property="Margin" Value="0 0 4 0" />
         <Setter Property="HorizontalAlignment" Value="Right" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
     <Style x:Key="ItemHotkeyStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="9" />
-        <Setter Property="Foreground" Value="#8f8d90" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="#52555E" />
     </Style>
     <Style x:Key="ItemHotkeySelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="9" />
-        <Setter Property="Foreground" Value="#8f8d90" />
+        <Setter Property="FontSize" Value="11.5" />
+        <Setter Property="Foreground" Value="#43464E" />
     </Style>
     <Style
         x:Key="ItemHotkeyBGStyle"
         BasedOn="{StaticResource BaseItemHotkeyBGStyle}"
         TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="6 0 6 0" />
-        <Setter Property="Padding" Value="4 2 4 2" />
-        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Padding" Value="5 2 5 2" />
+        <Setter Property="Background" Value="#E6E7EC" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
     </Style>
     <Style
         x:Key="ItemHotkeyBGSelectedStyle"
         BasedOn="{StaticResource BaseItemHotkeyBGSelectedStyle}"
         TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="6 0 6 0" />
-        <Setter Property="Padding" Value="4 2 4 2" />
-        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Padding" Value="5 2 5 2" />
+        <Setter Property="Background" Value="#D6D8E0" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusControl}" />
     </Style>
 
     <Style x:Key="ItemGlyphSelectedStyle" TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="Foreground" Value="#141416" />
         <Setter Property="Width" Value="20" />
         <Setter Property="Height" Value="20" />
         <Setter Property="FontSize" Value="20" />
@@ -214,33 +260,32 @@
         BasedOn="{StaticResource ClockPanel}"
         TargetType="{x:Type StackPanel}">
         <Setter Property="Orientation" Value="Horizontal" />
-        <Setter Property="Margin" Value="0 0 78 0" />
+        <Setter Property="Margin" Value="6 0 8 0" />
     </Style>
     <Style
         x:Key="ClockBox"
         BasedOn="{StaticResource BaseClockBox}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Foreground" Value="#bebebe" />
-        <Setter Property="Margin" Value="0 0 10 0" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="#52555E" />
+        <Setter Property="Margin" Value="0 0 8 0" />
         <Style.Triggers>
             <DataTrigger Binding="{Binding ElementName=DateBox, Path=Visibility}" Value="Visible">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="Margin" Value="0 0 10 3" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Margin" Value="0 0 8 2" />
             </DataTrigger>
         </Style.Triggers>
-
     </Style>
     <Style
         x:Key="DateBox"
         BasedOn="{StaticResource BaseDateBox}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="FontSize" Value="14" />
-        <Setter Property="Foreground" Value="#bebebe" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Foreground" Value="#52555E" />
         <Style.Triggers>
             <DataTrigger Binding="{Binding ElementName=ClockBox, Path=Visibility}" Value="Visible">
-                <Setter Property="FontSize" Value="14" />
-                <Setter Property="Margin" Value="0 0 0 3" />
+                <Setter Property="FontSize" Value="13" />
+                <Setter Property="Margin" Value="0 0 0 2" />
             </DataTrigger>
         </Style.Triggers>
     </Style>
@@ -249,24 +294,24 @@
         BasedOn="{StaticResource BasePreviewBorderStyle}"
         TargetType="{x:Type Border}">
         <Setter Property="Margin" Value="0 0 10 8" />
-        <Setter Property="BorderBrush" Value="#dedcde" />
+        <Setter Property="BorderBrush" Value="#D2D4DA" />
     </Style>
     <Style
         x:Key="PreviewItemTitleStyle"
         BasedOn="{StaticResource BasePreviewItemTitleStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="Foreground" Value="#141416" />
     </Style>
     <Style
         x:Key="PreviewItemSubTitleStyle"
         BasedOn="{StaticResource BasePreviewItemSubTitleStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8d90" />
+        <Setter Property="Foreground" Value="#52555E" />
     </Style>
     <Style
         x:Key="PreviewGlyph"
         BasedOn="{StaticResource BasePreviewGlyph}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#100f0f" />
+        <Setter Property="Foreground" Value="#141416" />
     </Style>
 </ResourceDictionary>

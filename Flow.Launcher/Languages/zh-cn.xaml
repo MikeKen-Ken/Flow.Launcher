@@ -1,17 +1,7 @@
-﻿<?xml version="1.0"?>
+<?xml version="1.0"?>
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:system="clr-namespace:System;assembly=mscorlib">
     <!--  Startup  -->
-    <system:String x:Key="runtimePluginInstalledChooseRuntimePrompt">
-        Flow 检测到您已安装 {0} 插件，需要 {1} 才能运行。是否要下载 {1}？
-        {2}{2}
-        如果已安装，请单击“否”，系统将提示您选择包含 {1} 可执行文件的文件夹
-    </system:String>
     <system:String x:Key="runtimePluginChooseRuntimeExecutable">请选择 {0} 可执行文件</system:String>
-    <system:String x:Key="runtimeExecutableInvalidChooseDownload">
-        您选择的 {0} 可执行文件无效。
-        {2}{2}
-        如果您希望重新选择 {0} 可执行文件，请点击“是”。如果需要下载 {1}，请点击“否”
-    </system:String>
     <system:String x:Key="runtimePluginUnableToSetExecutablePath">无法设置 {0} 可执行路径，请尝试从 Flow 的设置中设置（向下滚动到底部）。</system:String>
     <system:String x:Key="failedToInitializePluginsTitle">无法初始化插件</system:String>
     <system:String x:Key="failedToInitializePluginsMessage">插件：{0} - 无法加载并将被禁用，请联系插件创建者寻求帮助</system:String>
@@ -33,22 +23,17 @@
     <system:String x:Key="parseProxyFailed">无法解析 Http 代理</system:String>
 
     <!--  AbstractPluginEnvironment  -->
-    <system:String x:Key="failToInstallTypeScriptEnv">无法安装 TypeScript 环境。请稍后再试</system:String>
-    <system:String x:Key="failToInstallPythonEnv">无法安装 Python 环境。请稍后再试。</system:String>
 
     <!--  MainWindow  -->
     <system:String x:Key="registerHotkeyFailed">无法注册热键“{0}”。该热键可能正在被其他程序使用。更改为不同的热键，或退出其他程序。</system:String>
     <system:String x:Key="unregisterHotkeyFailed">未能取消注册快捷键&quot;{0}&quot;。请重试或查看日志以获取详细信息</system:String>
     <system:String x:Key="MessageBoxTitle">Flow Launcher</system:String>
-    <system:String x:Key="couldnotStartCmd">启动命令 {0} 失败</system:String>
-    <system:String x:Key="invalidFlowLauncherPluginFileFormat">无效的 Flow Launcher 插件文件格式</system:String>
     <system:String x:Key="setAsTopMostInThisQuery">在当前查询中置顶</system:String>
     <system:String x:Key="cancelTopMostInThisQuery">取消置顶</system:String>
     <system:String x:Key="executeQuery">执行查询：{0}</system:String>
     <system:String x:Key="lastExecuteTime">上次执行时间：{0}</system:String>
     <system:String x:Key="iconTrayOpen">打开</system:String>
     <system:String x:Key="iconTraySettings">设置</system:String>
-    <system:String x:Key="iconTrayAbout">关于</system:String>
     <system:String x:Key="iconTrayExit">退出</system:String>
     <system:String x:Key="closeWindow">关闭</system:String>
     <system:String x:Key="copy">复制</system:String>
@@ -81,7 +66,6 @@
     <system:String x:Key="hideFlowLauncherWhenLoseFocus">失去焦点时自动隐藏 Flow Launcher</system:String>
     <system:String x:Key="showTaskbarWhenOpened">打开 Flow 时显示任务栏</system:String>
     <system:String x:Key="showTaskbarWhenOpenedToolTip">打开 Flow 时临时显示任务栏，用于自动隐藏任务栏</system:String>
-    <system:String x:Key="dontPromptUpdateMsg">不显示新版本提示</system:String>
     <system:String x:Key="SearchWindowPosition">搜索窗口位置</system:String>
     <system:String x:Key="SearchWindowScreenRememberLastLaunchLocation">记住上次的位置</system:String>
     <system:String x:Key="SearchWindowScreenCursor">鼠标光标所在显示器</system:String>
@@ -125,7 +109,6 @@
     <system:String x:Key="hideNotifyIconToolTip">任务栏图标被隐藏时，右键点击搜索窗口即可打开设置菜单。</system:String>
     <system:String x:Key="ignoreAccents">搜索时候忽视重音</system:String>
     <system:String x:Key="ignoreAccentsToolTip">将重音以及非重音视作相同的字符。</system:String>
-    <system:String x:Key="promptIgnoreAccents">你希望启用在搜索时候忽视重音的选项吗？</system:String>
     <system:String x:Key="querySearchPrecision">查询搜索精度</system:String>
     <system:String x:Key="querySearchPrecisionToolTip">更改匹配成功所需的最低分数。</system:String>
     <system:String x:Key="SearchPrecisionNone">无</system:String>
@@ -151,7 +134,6 @@
 
     <system:String x:Key="AlwaysPreview">始终打开预览</system:String>
     <system:String x:Key="AlwaysPreviewToolTip">Flow 启动时总是打开预览面板。按 {0} 以切换预览。</system:String>
-    <system:String x:Key="shadowEffectNotAllowed">当前主题已启用模糊效果，不允许启用阴影效果</system:String>
     <system:String x:Key="searchDelay">延迟搜索</system:String>
     <system:String x:Key="searchDelayToolTip">在输入时添加一个短时间延迟以减少UI闪烁和加载结果的负载。如果您的打字速度处于中等水平，建议启用此功能。</system:String>
     <system:String x:Key="searchDelayNumberBoxToolTip">输入等待时间（毫秒），直到输入被认为完成。这只能在启用搜索延迟时进行编辑。</system:String>
@@ -210,7 +192,6 @@
     <system:String x:Key="searchplugin_Noresult_Subtitle">请尝试搜索不同的内容。</system:String>
     <system:String x:Key="plugin">插件</system:String>
     <system:String x:Key="plugins">插件</system:String>
-    <system:String x:Key="browserMorePlugins">浏览更多插件</system:String>
     <system:String x:Key="enable">启用</system:String>
     <system:String x:Key="disable">禁用</system:String>
     <system:String x:Key="actionKeywordsTitle">动作关键字设置</system:String>
@@ -218,15 +199,11 @@
     <system:String x:Key="currentActionKeywords">当前触发关键字</system:String>
     <system:String x:Key="newActionKeyword">新触发关键字</system:String>
     <system:String x:Key="actionKeywordsTooltip">更改触发关键字</system:String>
-    <system:String x:Key="pluginSearchDelayTime">插件搜索延迟时间</system:String>
-    <system:String x:Key="pluginSearchDelayTimeTooltip">更改插件搜索延迟时间</system:String>
     <system:String x:Key="FilterComboboxLabel">高级设置：</system:String>
     <system:String x:Key="DisplayModeOnOff">启用</system:String>
     <system:String x:Key="DisplayModePriority">优先级</system:String>
     <system:String x:Key="DisplayModeSearchDelay">延迟搜索</system:String>
     <system:String x:Key="DisplayModeHomeOnOff">首页</system:String>
-    <system:String x:Key="currentPriority">当前优先级</system:String>
-    <system:String x:Key="newPriority">新优先级</system:String>
     <system:String x:Key="priority">优先级</system:String>
     <system:String x:Key="priorityToolTip">更改插件结果优先级</system:String>
     <system:String x:Key="pluginDirectory">插件目录</system:String>
@@ -268,9 +245,6 @@
     <system:String x:Key="installbtn">安装</system:String>
     <system:String x:Key="uninstallbtn">卸载</system:String>
     <system:String x:Key="updatebtn">更新</system:String>
-    <system:String x:Key="LabelInstalledToolTip">此插件已安装</system:String>
-    <system:String x:Key="LabelNew">新版本</system:String>
-    <system:String x:Key="LabelNewToolTip">此插件在过去7天内有更新</system:String>
     <system:String x:Key="LabelUpdateToolTip">有可用的更新</system:String>
     <system:String x:Key="ErrorInstallingPlugin">安装插件时出错</system:String>
     <system:String x:Key="ErrorUninstallingPlugin">卸载插件时出错</system:String>
@@ -287,7 +261,6 @@
     <system:String x:Key="UpdatePromptTitle">插件更新</system:String>
     <system:String x:Key="UpdatePromptSubtitle">{0} 作者： {1} {2}{2}您想要更新这个插件吗？</system:String>
     <system:String x:Key="DownloadingPlugin">下载插件</system:String>
-    <system:String x:Key="AutoRestartAfterChange">插件商店安装/卸载/更新插件后自动重启</system:String>
     <system:String x:Key="ZipFileNotHavePluginJson">Zip 文件没有有效的 plugin.json 配置</system:String>
     <system:String x:Key="InstallFromUnknownSourceTitle">从未知源安装</system:String>
     <system:String x:Key="InstallFromUnknownSourceSubtitle">您正在从未知源安装此插件，它可能包含潜在风险！{0}{0}请确保您了解来源以及安全性。{0}{0}您想要继续吗？{0}{0}(您可以通过设置关闭此警告)</system:String>
@@ -309,8 +282,6 @@
     <system:String x:Key="hiThere">你好！</system:String>
     <system:String x:Key="SampleTitleExplorer">文件管理器</system:String>
     <system:String x:Key="SampleSubTitleExplorer">搜索文件、 文件夹和文件内容</system:String>
-    <system:String x:Key="SampleTitleWebSearch">网络搜索</system:String>
-    <system:String x:Key="SampleSubTitleWebSearch">使用多个搜索引擎搜索网络</system:String>
     <system:String x:Key="SampleTitleProgram">程序</system:String>
     <system:String x:Key="SampleSubTitleProgram">以管理员或其他用户身份启动程序</system:String>
     <system:String x:Key="SampleTitleProcessKiller">进程杀手</system:String>
@@ -325,7 +296,6 @@
     <system:String x:Key="ImportThemeSize">导入主题尺寸</system:String>
     <system:String x:Key="ImportThemeSizeToolTip">如果主题设计器想要的大小值可用，它将被检索和应用。</system:String>
     <system:String x:Key="CustomizeToolTip">自定义</system:String>
-    <system:String x:Key="windowMode">窗口模式</system:String>
     <system:String x:Key="opacity">透明度</system:String>
     <system:String x:Key="theme_load_failure_path_not_exists">无法找到主题 {0} ，切换为默认主题</system:String>
     <system:String x:Key="theme_load_failure_parse_error">无法加载主题 {0} ，切换为默认主题</system:String>
@@ -454,6 +424,11 @@
     <!--  Setting Hotkey  -->
     <system:String x:Key="hotkey">热键</system:String>
     <system:String x:Key="hotkeys">热键</system:String>
+    <system:String x:Key="settingsSectionGeneral">常规与窗口</system:String>
+    <system:String x:Key="settingsSectionSearchInput">搜索与中文输入</system:String>
+    <system:String x:Key="settingsSectionHistoryInteraction">历史与交互</system:String>
+    <system:String x:Key="settingsSectionAdvancedExternal">进阶与外部运行环境</system:String>
+    <system:String x:Key="settingsAdvancedExternalTip">外部插件可选配置（Python、Node.js 路径及自动更新策略）。</system:String>
     <system:String x:Key="flowlauncherHotkey">打开 Flow Launcher</system:String>
     <system:String x:Key="flowlauncherHotkeyToolTip">输入显示/隐藏 Flow Launcher 的快捷键。</system:String>
     <system:String x:Key="previewHotkey">切换预览</system:String>
@@ -472,7 +447,7 @@
     <system:String x:Key="SelectPrevPageHotkey">上一页</system:String>
     <system:String x:Key="CycleHistoryUpHotkey">循环上一个查询</system:String>
     <system:String x:Key="CycleHistoryDownHotkey">循环下一个查询</system:String>
-    <system:String x:Key="OpenContextMenuHotkey">打开菜单目录</system:String>
+    <system:String x:Key="OpenContextMenuHotkey">打开上下文菜单</system:String>
     <system:String x:Key="OpenNativeContextMenuHotkey">打开本机上下文菜单</system:String>
     <system:String x:Key="SettingWindowHotkey">打开设置窗口</system:String>
     <system:String x:Key="CopyFilePathHotkey">复制文件路径</system:String>
@@ -484,6 +459,8 @@
     <system:String x:Key="ReloadPluginHotkey">重新加载插件数据</system:String>
     <system:String x:Key="QuickWidthHotkey">快速调整窗口宽度</system:String>
     <system:String x:Key="QuickHeightHotkey">快速调整窗口高度</system:String>
+    <system:String x:Key="PreviewScrollUpHotkey">向上滚动预览</system:String>
+    <system:String x:Key="PreviewScrollDownHotkey">向下滚动预览</system:String>
     <system:String x:Key="ReloadPluginHotkeyToolTip">当需要插件重新加载并更新其现有数据时使用。</system:String>
     <system:String x:Key="AdditionalHotkeyToolTip">您可以为此功能添加一个热键。</system:String>
     <system:String x:Key="customQueryHotkey">自定义查询热键</system:String>
@@ -503,16 +480,11 @@
     <system:String x:Key="shortcut_clipboard_description">从剪贴板获取文本。</system:String>
     <system:String x:Key="shortcut_active_explorer_path">从活动的资源管理器窗口获取路径。</system:String>
     <system:String x:Key="queryWindowShadowEffect">查询窗口阴影效果</system:String>
-    <system:String x:Key="shadowEffectCPUUsage">阴影效果将占用大量的GPU资源。 如果您的计算机性能有限，则不建议使用。</system:String>
-    <system:String x:Key="windowWidthSize">窗口宽度</system:String>
-    <system:String x:Key="windowWidthSizeToolTip">您也可以使用 Ctrl+[ 和 Ctrl+] 快速调整它。</system:String>
     <system:String x:Key="useGlyphUI">使用 Segoe Fluent 图标</system:String>
     <system:String x:Key="useGlyphUIEffect">在支持时在选项中显示 Segoe Fluent 图标</system:String>
-    <system:String x:Key="flowlauncherPressHotkey">按下按键</system:String>
     <system:String x:Key="showBadges">显示结果徽章</system:String>
     <system:String x:Key="showBadgesToolTip">对于支持的插件，将显示徽章以帮助更容易区分它们。</system:String>
     <system:String x:Key="showBadgesGlobalOnly">仅在全局查询下显示结果徽章</system:String>
-    <system:String x:Key="showBadgesGlobalOnlyToolTip">仅对全局查询结果显示徽章</system:String>
     <system:String x:Key="dialogJumpHotkey">对话框跳转</system:String>
     <system:String x:Key="dialogJumpHotkeyToolTip">输入快捷键以快速导航打开或保存作为对话框窗口到当前文件管理器路径。</system:String>
     <system:String x:Key="dialogJump">对话框跳转</system:String>
@@ -550,8 +522,6 @@
     <system:String x:Key="save">保存</system:String>
     <system:String x:Key="serverCantBeEmpty">服务器不能为空</system:String>
     <system:String x:Key="portCantBeEmpty">端口不能为空</system:String>
-    <system:String x:Key="invalidPortFormat">非法的端口格式</system:String>
-    <system:String x:Key="saveProxySuccessfully">保存代理设置成功</system:String>
     <system:String x:Key="proxyIsCorrect">代理设置正确</system:String>
     <system:String x:Key="proxyConnectFailed">代理连接失败</system:String>
 
@@ -597,10 +567,6 @@
     <system:String x:Key="BecomeASponsor">成为赞助者</system:String>
     <system:String x:Key="newVersionTips">发现新版本 {0}, 请重启 Flow Launcher</system:String>
     <system:String x:Key="checkUpdatesFailed">下载更新失败，请检查您与 api.github.com 的连接状态或检查代理设置</system:String>
-    <system:String x:Key="downloadUpdatesFailed">
-        下载更新失败，请检查您与 github-cloud.s3.amazonaws.com 的连接状态或检查代理设置，
-        或访问 https://github.com/Flow-Launcher/Flow.Launcher/releases 手动下载更新
-    </system:String>
     <system:String x:Key="releaseNotes">更新说明</system:String>
     <system:String x:Key="documentation">使用技巧</system:String>
     <system:String x:Key="devtool">开发工具</system:String>
@@ -675,17 +641,13 @@
     <system:String x:Key="defaultBrowser_new_profile">新配置</system:String>
 
     <!--  Priority Setting Dialog  -->
-    <system:String x:Key="changePriorityWindow">更改优先级</system:String>
     <system:String x:Key="priority_tips">数字越大，结果排名越高。如果你想要结果比任何其他插件的低，请使用负数</system:String>
-    <system:String x:Key="invalidPriority">请提供有效的整数作为优先级设置值</system:String>
 
     <!--  Action Keyword Setting Dialog  -->
     <system:String x:Key="oldActionKeywords">旧触发关键字</system:String>
     <system:String x:Key="newActionKeywords">新触发关键字</system:String>
     <system:String x:Key="cancel">取消</system:String>
     <system:String x:Key="done">确认</system:String>
-    <system:String x:Key="cannotFindSpecifiedPlugin">找不到指定的插件</system:String>
-    <system:String x:Key="newActionKeywordsCannotBeEmpty">新触发关键字不能为空</system:String>
     <system:String x:Key="newActionKeywordsHasBeenAssigned">此触发关键字已经被指派给其他插件了，请换一个关键字</system:String>
     <system:String x:Key="newActionKeywordsSameAsOld">此触发关键字已经被指派给其他插件了，请换一个关键字</system:String>
     <system:String x:Key="success">成功</system:String>
@@ -694,7 +656,6 @@
     <system:String x:Key="actionkeyword_tips">请输入您希望用来启动插件的动作关键字，并使用空格进行分隔。若不想指定任何关键字，可直接输入*，此时插件将在未输入动作关键字的情况下被触发</system:String>
 
     <!--  Search Delay Settings Dialog  -->
-    <system:String x:Key="searchDelayTimeTitle">搜索延迟时间设置</system:String>
     <system:String x:Key="searchDelayTimeTips">请输入您希望插件使用的搜索延迟时间（单位：毫秒）。若不想指定，可留空，此时插件将采用默认的搜索延迟时间。</system:String>
 
     <!--  Search Delay Settings Dialog  -->
@@ -705,7 +666,6 @@
     <system:String x:Key="customeQueryHotkeyTitle">自定义查询热键</system:String>
     <system:String x:Key="customeQueryHotkeyTips">输入一个自定义的快捷键来打开 Flow Launcher 并自动输入指定的查询。</system:String>
     <system:String x:Key="preview">预览</system:String>
-    <system:String x:Key="hotkeyIsNotUnavailable">热键不可用，请选择一个新的热键</system:String>
     <system:String x:Key="invalidPluginHotkey">热键无效</system:String>
     <system:String x:Key="update">更新</system:String>
     <system:String x:Key="hotkeyRegTitle">绑定热键</system:String>
@@ -738,19 +698,6 @@
     <system:String x:Key="commonBackground">后台</system:String>
 
     <!--  Crash Reporter  -->
-    <system:String x:Key="reportWindow_version">版本</system:String>
-    <system:String x:Key="reportWindow_time">时间</system:String>
-    <system:String x:Key="reportWindow_reproduce">请告诉我们如何重现此问题，以便我们进行修复</system:String>
-    <system:String x:Key="reportWindow_send_report">发送报告</system:String>
-    <system:String x:Key="reportWindow_cancel">取消</system:String>
-    <system:String x:Key="reportWindow_general">通用</system:String>
-    <system:String x:Key="reportWindow_exceptions">异常信息</system:String>
-    <system:String x:Key="reportWindow_exception_type">异常类型</system:String>
-    <system:String x:Key="reportWindow_source">异常源</system:String>
-    <system:String x:Key="reportWindow_stack_trace">堆栈信息</system:String>
-    <system:String x:Key="reportWindow_sending">发送中</system:String>
-    <system:String x:Key="reportWindow_report_succeed">发送成功</system:String>
-    <system:String x:Key="reportWindow_report_failed">发送失败</system:String>
     <system:String x:Key="reportWindow_flowlauncher_got_an_error">Flow Launcher 出错啦</system:String>
     <system:String x:Key="reportWindow_please_open_issue">请打开新的问题在</system:String>
     <system:String x:Key="reportWindow_upload_log">1. 上传日志文件：{0}</system:String>
@@ -774,23 +721,14 @@
     <system:String x:Key="update_flowlauncher_already_checking">正在检查更新，请稍候。</system:String>
     <system:String x:Key="update_flowlauncher_not_squirrel">仅通过 Setup 安装程序安装的 Flow Launcher 才支持应用内更新。</system:String>
     <system:String x:Key="update_flowlauncher_already_on_latest">您当前使用的 Flow Launcher 已是最新版本</system:String>
-    <system:String x:Key="update_flowlauncher_update_found">检查到更新</system:String>
-    <system:String x:Key="update_flowlauncher_updating">更新中...</system:String>
     <system:String x:Key="update_flowlauncher_fail_moving_portable_user_profile_data">
         Flow Launcher 无法将您的用户配置文件数据移动到新的更新版本中。
         请手动将您的用户配置文件数据文件夹从 {0} 移动到 {1}
     </system:String>
     <system:String x:Key="update_flowlauncher_new_update">新的更新</system:String>
-    <system:String x:Key="update_flowlauncher_update_new_version_available">发现 Flow Launcher 新版本 V{0}</system:String>
     <system:String x:Key="update_flowlauncher_update_error">尝试安装软件更新时发生错误</system:String>
-    <system:String x:Key="update_flowlauncher_update">更新</system:String>
-    <system:String x:Key="update_flowlauncher_update_cancel">取消</system:String>
     <system:String x:Key="update_flowlauncher_fail">更新失败</system:String>
     <system:String x:Key="update_flowlauncher_check_connection">无法连接 GitHub 更新服务器（api.github.com / github.com / release-assets.githubusercontent.com），请检查网络和代理。也可到 Releases 页面下载 Setup.exe 手动安装。</system:String>
-    <system:String x:Key="update_flowlauncher_update_restart_flowlauncher_tip">此次更新需要重启 Flow Launcher</system:String>
-    <system:String x:Key="update_flowlauncher_update_update_files">下列文件会被更新</system:String>
-    <system:String x:Key="update_flowlauncher_update_files">更新文件</system:String>
-    <system:String x:Key="update_flowlauncher_update_update_description">更新日志</system:String>
 
     <!--  Plugin Update Window  -->
     <system:String x:Key="restartAfterUpdating">更新插件后重启 Flow Launcher</system:String>
@@ -803,11 +741,11 @@
     <system:String x:Key="Welcome_Page1_Text01">你好，这是你第一次运行 Flow Launcher！</system:String>
     <system:String x:Key="Welcome_Page1_Text02">在启动前，这个向导将有助于设置 Flow Launcher。如果您愿意，您可以跳过。请选择一种语言</system:String>
     <system:String x:Key="Welcome_Page2_Title">搜索并运行您PC上的文件和应用程序</system:String>
-    <system:String x:Key="Welcome_Page2_Text01">搜索所有应用程序、 文件、 书签、 YouTube、 Twitter等。所有都只需要键盘而不需要鼠标。</system:String>
+    <system:String x:Key="Welcome_Page2_Text01">只需键盘即可快速检索本机应用、本地文件与文件夹、终端命令、运行中进程以及常用系统指令。</system:String>
     <system:String x:Key="Welcome_Page2_Text02">Flow Launcher 默认使用下面的快捷键激活。 要更改它，请点击输入并按键盘上所需的热键。</system:String>
     <system:String x:Key="Welcome_Page3_Title">热键</system:String>
     <system:String x:Key="Welcome_Page4_Title">动作关键词和命令</system:String>
-    <system:String x:Key="Welcome_Page4_Text01">通过 Flow Launcher 插件搜索网站、启动应用程序或运行各种功能。某些功能使用一个动作关键词激活，如有必要，它们也可以在没有动作关键词的情况下使用。欢迎尝试以下的查询语句。</system:String>
+    <system:String x:Key="Welcome_Page4_Text01">通过内置插件快速启动应用、按扩展名筛选文件、执行终端命令、管理进程或触发系统操作。欢迎尝试以下的查询语句。</system:String>
     <system:String x:Key="Welcome_Page5_Title">开始使用 Flow Launcher</system:String>
     <system:String x:Key="Welcome_Page5_Text01">大功告成。尽情使用 Flow Launcher 吧。别忘了用热键启动 :)</system:String>
 
@@ -818,12 +756,8 @@
     <system:String x:Key="HotkeyShiftEnterDesc">打开上下文菜单</system:String>
     <system:String x:Key="HotkeyCtrlEnterDesc">打开所在目录</system:String>
     <system:String x:Key="HotkeyCtrlShiftEnterDesc">以管理员身份运行/在默认文件管理器中打开文件夹</system:String>
-    <system:String x:Key="HotkeyCtrlHDesc">查询历史</system:String>
     <system:String x:Key="HotkeyESCDesc">返回查询界面</system:String>
-    <system:String x:Key="HotkeyTabDesc">自动补全</system:String>
     <system:String x:Key="HotkeyRunDesc">打开/运行选中项目</system:String>
-    <system:String x:Key="HotkeyCtrlIDesc">打开设置窗口</system:String>
-    <system:String x:Key="HotkeyF5Desc">重新加载插件数据</system:String>
 
     <system:String x:Key="HotkeySelectFirstResult">选择第一个结果</system:String>
     <system:String x:Key="HotkeySelectLastResult">选择最后一个结果</system:String>
@@ -836,14 +770,14 @@
     <system:String x:Key="HotkeyRemoveHistoryItemDesc">删除选中历史记录</system:String>
     <system:String x:Key="HotkeyNavigateUpDirectoryDesc">返回上级目录</system:String>
 
-    <system:String x:Key="RecommendWeather">天气</system:String>
-    <system:String x:Key="RecommendWeatherDesc">谷歌天气结果</system:String>
-    <system:String x:Key="RecommendShell">&gt; ping 8.8.8.8</system:String>
-    <system:String x:Key="RecommendShellDesc">命令行命令</system:String>
-    <system:String x:Key="RecommendBluetooth">s Bluetooth</system:String>
-    <system:String x:Key="RecommendBluetoothDesc">Windows 设置中的蓝牙</system:String>
-    <system:String x:Key="RecommendAcronyms">sn</system:String>
-    <system:String x:Key="RecommendAcronymsDesc">便笺</system:String>
+    <system:String x:Key="RecommendWeather">报告 ext:pdf</system:String>
+    <system:String x:Key="RecommendWeatherDesc">按扩展名筛选本地文件</system:String>
+    <system:String x:Key="RecommendShell">&gt; ipconfig</system:String>
+    <system:String x:Key="RecommendShellDesc">运行终端命令行</system:String>
+    <system:String x:Key="RecommendBluetooth">kill</system:String>
+    <system:String x:Key="RecommendBluetoothDesc">查找并结束运行中进程</system:String>
+    <system:String x:Key="RecommendAcronyms">wx / 重启</system:String>
+    <system:String x:Key="RecommendAcronymsDesc">拼音首字母搜应用或系统指令</system:String>
 
     <!--  Preview Area  -->
     <system:String x:Key="FileSize">文件大小</system:String>

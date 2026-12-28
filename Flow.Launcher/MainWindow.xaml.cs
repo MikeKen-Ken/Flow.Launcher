@@ -87,7 +87,6 @@ namespace Flow.Launcher
         private int _initialHeight;
 
         // Window Animation
-        private const double DefaultRightMargin = 102; //* this value from base.xaml
         private bool _isClockPanelAnimating = false;
         private Storyboard _progressBarStoryboard;
 
@@ -152,6 +151,8 @@ namespace Flow.Launcher
             _hwndSource.AddHook(WndProc);
             Win32Helper.HideFromAltTab(this);
             Win32Helper.DisableControlBox(this);
+            Win32Helper.DWMSetShadowEnabledForWindow(this);
+            _theme.SyncWindowFrame(this);
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -618,6 +619,20 @@ namespace Flow.Launcher
                 return;
             }
 
+            var effectiveKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (specialKeyState.AltPressed
+                && !specialKeyState.CtrlPressed
+                && !specialKeyState.ShiftPressed
+                && !specialKeyState.WinPressed
+                && effectiveKey is Key.PageUp or Key.PageDown)
+            {
+                if (ScrollActivePreview(effectiveKey == Key.PageDown ? 1 : -1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+
             if (e.Key == Key.Escape && PreviewMarkdownScrollViewer.IsCodeBlockFocused(e.OriginalSource))
             {
                 QueryTextBox.Focus();
@@ -745,6 +760,71 @@ namespace Flow.Launcher
                 default:
                     break;
             }
+        }
+
+        private bool ScrollActivePreview(int pageDelta)
+        {
+            if (_viewModel?.InternalPreviewVisible != true || pageDelta == 0)
+            {
+                return false;
+            }
+
+            ScrollViewer viewer = null;
+            if (_viewModel.ShowCustomizedPreview == Visibility.Visible && _viewModel.CustomizedPreviewControl != null)
+            {
+                viewer = FindPreviewScrollViewer(_viewModel.CustomizedPreviewControl);
+            }
+            else if (MarkdownPreviewHost != null && MarkdownPreviewHost.Visibility == Visibility.Visible)
+            {
+                viewer = FindPreviewScrollViewer(MarkdownPreviewHost);
+            }
+
+            if (viewer == null || viewer.Visibility != Visibility.Visible)
+            {
+                return false;
+            }
+
+            var step = viewer.ViewportHeight > 0 ? viewer.ViewportHeight * 0.85 : 120.0;
+            var target = Math.Clamp(viewer.VerticalOffset + (pageDelta * step), 0, viewer.ScrollableHeight);
+            viewer.ScrollToVerticalOffset(target);
+            return true;
+        }
+
+        private static ScrollViewer FindPreviewScrollViewer(DependencyObject root)
+        {
+            if (root == null)
+            {
+                return null;
+            }
+
+            if (root is ScrollViewer direct && direct.Visibility == Visibility.Visible && direct.ScrollableHeight > 0)
+            {
+                return direct;
+            }
+
+            ScrollViewer fallback = null;
+            var count = VisualTreeHelper.GetChildrenCount(root);
+            for (var i = 0; i < count; i++)
+            {
+                var child = VisualTreeHelper.GetChild(root, i);
+                if (child is ScrollViewer sv && sv.Visibility == Visibility.Visible)
+                {
+                    if (string.Equals(sv.Name, "PreviewScrollViewer", StringComparison.Ordinal))
+                    {
+                        return sv;
+                    }
+
+                    fallback ??= sv;
+                }
+
+                var nested = FindPreviewScrollViewer(child);
+                if (nested != null)
+                {
+                    return nested;
+                }
+            }
+
+            return fallback;
         }
 
         private bool IsInFilterBar(DependencyObject source)

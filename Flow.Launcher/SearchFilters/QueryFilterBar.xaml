@@ -37,7 +37,7 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="14"
+                            CornerRadius="{DynamicResource RadiusPill}"
                             SnapsToDevicePixels="True">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
@@ -145,7 +145,7 @@
                         Padding="5 0"
                         VerticalAlignment="Center"
                         Background="{Binding Data.BadgeFill, Source={StaticResource FilterBrushes}}"
-                        CornerRadius="8"
+                        CornerRadius="{DynamicResource RadiusPill}"
                         Visibility="{Binding HasActiveCount, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock
                             FontSize="10"
@@ -212,7 +212,7 @@
                 Background="{Binding Data.PanelFill, Source={StaticResource FilterBrushes}}"
                 BorderBrush="{Binding Data.PanelStroke, Source={StaticResource FilterBrushes}}"
                 BorderThickness="1"
-                CornerRadius="10">
+                CornerRadius="{DynamicResource RadiusWindow}">
                 <Border.Effect>
                     <DropShadowEffect
                         BlurRadius="16"

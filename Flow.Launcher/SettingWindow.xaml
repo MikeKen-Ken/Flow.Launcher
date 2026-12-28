@@ -39,7 +39,7 @@
     <!--  New  -->
     <Grid>
         <Border Style="{StaticResource WindowMainPanelStyle}">
-            <Grid Background="{DynamicResource Color01B}">
+            <Grid x:Name="RootGrid" Background="{DynamicResource Color01B}">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="32" />
                     <RowDefinition />
@@ -104,13 +104,13 @@
 
                         <ui:NavigationViewItem x:Name="General" Content="{DynamicResource general}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/settings.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE713;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
                         <ui:NavigationViewItem x:Name="Plugins" Content="{DynamicResource plugins}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/plugins.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xEA86;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
@@ -119,25 +119,25 @@
                             Content="{DynamicResource pluginStore}"
                             Tag="PluginStore">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/store.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE719;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
                         <ui:NavigationViewItem x:Name="Theme" Content="{DynamicResource appearance}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/theme.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE790;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
                         <ui:NavigationViewItem x:Name="Hotkey" Content="{DynamicResource hotkeys}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/keyboard.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE765;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
                         <ui:NavigationViewItem x:Name="Proxy" Content="{DynamicResource proxy}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/proxy.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE774;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 
@@ -149,7 +149,7 @@
 
                         <ui:NavigationViewItem x:Name="About" Content="{DynamicResource about}">
                             <ui:NavigationViewItem.Icon>
-                                <ui:BitmapIcon ShowAsMonochrome="False" UriSource="/Images/info.png" />
+                                <ui:FontIcon FontSize="16" Glyph="&#xE946;" />
                             </ui:NavigationViewItem.Icon>
                         </ui:NavigationViewItem>
 

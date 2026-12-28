@@ -78,7 +78,7 @@
                     Background="{DynamicResource Color00B}"
                     BorderBrush="{DynamicResource Color03B}"
                     BorderThickness="1"
-                    CornerRadius="0 6 6 0">
+                    CornerRadius="{DynamicResource RadiusCard}">
                     <Border.Style>
                         <Style TargetType="{x:Type Border}">
                             <Setter Property="Visibility" Value="Visible" />
@@ -307,12 +307,7 @@
                     UseLayoutRounding="True">
                     <Border.Style>
                         <Style TargetType="{x:Type Border}">
-                            <Setter Property="CornerRadius" Value="6 0 0 6" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ElementName=Editor, Path=IsChecked}" Value="False">
-                                    <Setter Property="CornerRadius" Value="6" />
-                                </DataTrigger>
-                            </Style.Triggers>
+                            <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
                         </Style>
                     </Border.Style>
                     <DockPanel LastChildFill="True">
@@ -350,42 +345,54 @@
                                             <RowDefinition />
                                             <RowDefinition />
                                         </Grid.RowDefinitions>
-                                        <Border Grid.Row="0">
-                                            <TextBox
-                                                x:Name="QueryTextBox"
-                                                Height="{Binding WindowHeightSize, Mode=TwoWay}"
-                                                FontSize="{Binding QueryBoxFontSize, Mode=TwoWay}"
+                                        <Grid Grid.Row="0">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Grid.Column="0">
+                                                <TextBox
+                                                    x:Name="QueryTextBox"
+                                                    Height="{Binding WindowHeightSize, Mode=TwoWay}"
+                                                    FontSize="{Binding QueryBoxFontSize, Mode=TwoWay}"
+                                                    IsHitTestVisible="False"
+                                                    IsReadOnly="True"
+                                                    Style="{DynamicResource QueryBoxStyle}"
+                                                    Text="{DynamicResource hiThere}" />
+                                            </Border>
+                                            <StackPanel
+                                                x:Name="ClockPanel"
+                                                Grid.Column="1"
                                                 IsHitTestVisible="False"
-                                                IsReadOnly="True"
-                                                Style="{DynamicResource QueryBoxStyle}"
-                                                Text="{DynamicResource hiThere}" />
-                                        </Border>
-                                        <StackPanel
-                                            x:Name="ClockPanel"
-                                            IsHitTestVisible="False"
-                                            Style="{DynamicResource ClockPanel}"
-                                            Visibility="Visible">
-                                            <!--  Because these two textblock follow SettingWindowFont, we need to revert their font family explictly  -->
-                                            <TextBlock
-                                                x:Name="ClockBox"
-                                                FontFamily="{Binding ClockPanelFont, Mode=OneTime}"
-                                                Style="{DynamicResource ClockBox}"
-                                                Text="{Binding ClockText}"
-                                                Visibility="{Binding UseClock, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                            <TextBlock
-                                                x:Name="DateBox"
-                                                FontFamily="{Binding ClockPanelFont, Mode=OneTime}"
-                                                Style="{DynamicResource DateBox}"
-                                                Text="{Binding DateText}"
-                                                Visibility="{Binding UseDate, Converter={StaticResource BoolToVisibilityConverter}}" />
-                                        </StackPanel>
-                                        <Canvas Style="{DynamicResource SearchIconPosition}">
-                                            <Path
-                                                Margin="0"
-                                                Data="{DynamicResource SearchIconImg}"
-                                                Stretch="Fill"
-                                                Style="{DynamicResource SearchIconStyle}" />
-                                        </Canvas>
+                                                Style="{DynamicResource ClockPanel}"
+                                                Visibility="Visible">
+                                                <!--  Because these two textblock follow SettingWindowFont, we need to revert their font family explictly  -->
+                                                <TextBlock
+                                                    x:Name="ClockBox"
+                                                    FontFamily="{Binding ClockPanelFont, Mode=OneTime}"
+                                                    Style="{DynamicResource ClockBox}"
+                                                    Text="{Binding ClockText}"
+                                                    Visibility="{Binding UseClock, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                                <TextBlock
+                                                    x:Name="DateBox"
+                                                    FontFamily="{Binding ClockPanelFont, Mode=OneTime}"
+                                                    Style="{DynamicResource DateBox}"
+                                                    Text="{Binding DateText}"
+                                                    Visibility="{Binding UseDate, Converter={StaticResource BoolToVisibilityConverter}}" />
+                                            </StackPanel>
+                                            <Canvas
+                                                Grid.Column="2"
+                                                Margin="0 0 12 0"
+                                                VerticalAlignment="Center"
+                                                Style="{DynamicResource SearchIconPosition}">
+                                                <Path
+                                                    Margin="0"
+                                                    Data="{DynamicResource SearchIconImg}"
+                                                    Stretch="Fill"
+                                                    Style="{DynamicResource SearchIconStyle}" />
+                                            </Canvas>
+                                        </Grid>
 
                                         <Border Grid.Row="1" Margin="0 0 0 0">
                                             <Rectangle
@@ -409,13 +416,15 @@
                             </Border>
                             <Border
                                 Margin="0 0 0 30"
-                                Padding="8 4 8 4"
+                                Padding="10 5"
                                 HorizontalAlignment="Center"
-                                Background="#89000000"
-                                CornerRadius="4">
+                                Background="{DynamicResource Color01B}"
+                                BorderBrush="{DynamicResource Color03B}"
+                                BorderThickness="1"
+                                CornerRadius="{DynamicResource RadiusControl}">
                                 <TextBlock
-                                    FontSize="10"
-                                    Foreground="#62FFFFFF"
+                                    FontSize="11.5"
+                                    Foreground="{DynamicResource Color04B}"
                                     Text="{DynamicResource BackdropInfo}" />
                             </Border>
                         </StackPanel>
@@ -762,7 +771,7 @@
                 Background="{DynamicResource InfoBarWarningBG}"
                 BorderBrush="{DynamicResource Color03B}"
                 BorderThickness="0 1 0 0"
-                CornerRadius="5 5 5 5"
+                CornerRadius="{DynamicResource RadiusCard}"
                 Visibility="{Binding ShowWMPWarning, Converter={StaticResource BoolToVisibilityConverter}}">
                 <Grid VerticalAlignment="Center">
                     <Grid.ColumnDefinitions>

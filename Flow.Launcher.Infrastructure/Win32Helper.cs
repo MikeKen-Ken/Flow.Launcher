@@ -36,9 +36,9 @@ namespace Flow.Launcher.Infrastructure
 
         public static bool IsBackdropSupported()
         {
-            // Mica and Acrylic only supported Windows 11 22000+
+            // System backdrop (DWMWA_SYSTEMBACKDROP_TYPE) requires Windows 11 22H2 (Build 22621+)
             return RuntimeInformation.IsOSPlatform(OSPlatform.Windows) &&
-                Environment.OSVersion.Version.Build >= 22000;
+                Environment.OSVersion.Version.Build >= 22621;
         }
 
         public static unsafe bool DWMSetCloakForWindow(Window window, bool cloak)
@@ -52,29 +52,73 @@ namespace Flow.Launcher.Infrastructure
                 (uint)Marshal.SizeOf<int>()).Succeeded;
         }
 
+        private const int DWMNCRP_ENABLED = 2;
+
+        public static unsafe bool DWMSetShadowEnabledForWindow(Window window)
+        {
+            if (window == null)
+                return false;
+
+            var hwnd = GetWindowHandle(window);
+            if (hwnd == HWND.Null)
+                return false;
+
+            var policy = DWMNCRP_ENABLED;
+            return PInvoke.DwmSetWindowAttribute(
+                hwnd,
+                DWMWINDOWATTRIBUTE.DWMWA_NCRENDERING_POLICY,
+                &policy,
+                (uint)Marshal.SizeOf<int>()).Succeeded;
+        }
+
         public static unsafe bool DWMSetBackdropForWindow(Window window, BackdropTypes backdrop)
         {
+            if (window == null)
+                return false;
+
+            var hwnd = GetWindowHandle(window);
+            if (hwnd == HWND.Null)
+                return false;
+
+            var backdropSupported = IsBackdropSupported();
+            if (!backdropSupported && backdrop != BackdropTypes.None)
+                return false;
+
+            var useSystemBackdrop = backdropSupported && backdrop != BackdropTypes.None;
+
+            // Extend the client frame across the entire client area only when applying a DWM system backdrop.
+            // When backdrop is disabled (including Win10 < 22621), use minimal bottom margin (0,0,0,1) with
+            // DWMNCRP_ENABLED so native DWM drop shadow renders cleanly without transparent-client artifacts.
+            // https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmextendframeintoclientarea
+            var margins = useSystemBackdrop
+                ? new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 }
+                : new MARGINS { cxLeftWidth = 0, cxRightWidth = 0, cyTopHeight = 0, cyBottomHeight = 1 };
+
+            var extendSucceeded = PInvoke.DwmExtendFrameIntoClientArea(hwnd, in margins).Succeeded;
+
+            if (!useSystemBackdrop)
+            {
+                DWMSetShadowEnabledForWindow(window);
+            }
+
+            if (!backdropSupported)
+                return false;
+
             var backdropType = backdrop switch
             {
                 BackdropTypes.Acrylic => DWM_SYSTEMBACKDROP_TYPE.DWMSBT_TRANSIENTWINDOW,
                 BackdropTypes.Mica => DWM_SYSTEMBACKDROP_TYPE.DWMSBT_MAINWINDOW,
                 BackdropTypes.MicaAlt => DWM_SYSTEMBACKDROP_TYPE.DWMSBT_TABBEDWINDOW,
-                _ => DWM_SYSTEMBACKDROP_TYPE.DWMSBT_AUTO
+                _ => DWM_SYSTEMBACKDROP_TYPE.DWMSBT_NONE // DWMSBT_DISABLE (1)
             };
 
-            // The backdrop renders in the non-client frame area. WindowStyle=None
-            // removes that area, so we extend it across the entire client area.
-            // This is harmless when backdrop is None or blur not enabled
-            // as DWM has nothing to render in the extended area.
-            // https://learn.microsoft.com/en-us/windows/win32/api/dwmapi/nf-dwmapi-dwmextendframeintoclientarea
-            var margins = new MARGINS { cxLeftWidth = -1, cxRightWidth = -1, cyTopHeight = -1, cyBottomHeight = -1 };
-            PInvoke.DwmExtendFrameIntoClientArea(GetWindowHandle(window), in margins);
-
-            return PInvoke.DwmSetWindowAttribute(
-                GetWindowHandle(window),
+            var attrSucceeded = PInvoke.DwmSetWindowAttribute(
+                hwnd,
                 DWMWINDOWATTRIBUTE.DWMWA_SYSTEMBACKDROP_TYPE,
                 &backdropType,
                 (uint)Marshal.SizeOf<int>()).Succeeded;
+
+            return extendSucceeded && attrSucceeded;
         }
 
         public static unsafe bool DWMSetDarkModeForWindow(Window window, bool useDarkMode)
@@ -823,37 +867,39 @@ namespace Flow.Launcher.Infrastructure
             { "pt", "Noto Sans" }
         };
 
+        private static readonly Lazy<string> _cachedSystemDefaultFont =
+            new(ResolveUnifiedSystemDefaultFont, LazyThreadSafetyMode.ExecutionAndPublication);
+
         /// <summary>
-        /// Gets the system default font.
+        /// Gets the unified system default font (cached across callers).
         /// </summary>
         /// <param name="useNoto">
-        /// If true, it will try to find the Noto font for the current culture.
+        /// Retained for binary/source compatibility; MainWindow and SettingWindow share the unified font stack.
         /// </param>
         /// <returns>
         /// The name of the system default font.
         /// </returns>
-        public static string GetSystemDefaultFont(bool useNoto = true)
+        public static string GetSystemDefaultFont(bool useNoto = true) => _cachedSystemDefaultFont.Value;
+
+        private static string ResolveUnifiedSystemDefaultFont()
         {
             try
             {
-                if (useNoto)
-                {
-                    var culture = CultureInfo.CurrentCulture;
-                    var language = culture.Name; // e.g., "zh-TW"
-                    var langPrefix = language.Split('-')[0]; // e.g., "zh"
+                var culture = CultureInfo.CurrentCulture;
+                var language = culture.Name; // e.g., "zh-CN"
+                var langPrefix = language.Split('-')[0]; // e.g., "zh"
 
-                    // First, try to find by full name, and if not found, fallback to prefix
-                    if (TryGetNotoFont(language, out var notoFont) || TryGetNotoFont(langPrefix, out notoFont))
+                // First, try to find by full name, and if not found, fallback to prefix
+                if (TryGetNotoFont(language, out var notoFont) || TryGetNotoFont(langPrefix, out notoFont))
+                {
+                    // If the font is installed, return it
+                    if (Fonts.SystemFontFamilies.Any(f => f.Source.Equals(notoFont, StringComparison.OrdinalIgnoreCase)))
                     {
-                        // If the font is installed, return it
-                        if (Fonts.SystemFontFamilies.Any(f => f.Source.Equals(notoFont)))
-                        {
-                            return notoFont;
-                        }
+                        return notoFont;
                     }
                 }
 
-                // If Noto font is not found, fallback to the system default font
+                // Fallback to the system default font
                 var font = SystemFonts.MessageFontFamily;
                 if (font.FamilyNames.TryGetValue(XmlLanguage.GetLanguage("en-US"), out var englishName))
                 {

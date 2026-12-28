@@ -28,13 +28,14 @@
                             Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="1"
-                            CornerRadius="14">
+                            CornerRadius="{DynamicResource RadiusPill}">
                             <Grid>
                                 <Border
                                     x:Name="HoverOverlay"
                                     Background="Transparent"
-                                    CornerRadius="14"
-                                    IsHitTestVisible="False" />
+                                    CornerRadius="{DynamicResource RadiusPill}"
+                                    IsHitTestVisible="False"
+                                    Opacity="0.12" />
                                 <ContentPresenter
                                     Margin="{TemplateBinding Padding}"
                                     HorizontalAlignment="Center"
@@ -43,7 +44,7 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="HoverOverlay" Property="Background" Value="#22808080" />
+                                <Setter TargetName="HoverOverlay" Property="Background" Value="{Binding ChipText, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -57,7 +58,7 @@
         Background="{Binding PanelFill, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderBrush="{Binding PanelStroke, RelativeSource={RelativeSource AncestorType=UserControl}}"
         BorderThickness="1"
-        CornerRadius="10">
+        CornerRadius="{DynamicResource RadiusWindow}">
         <Border.Effect>
             <DropShadowEffect
                 BlurRadius="16"
@@ -79,7 +80,7 @@
                                         <Thumb>
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="{x:Type Thumb}">
-                                                    <Border Background="#66888888" CornerRadius="2" />
+                                                    <Border Background="{Binding ChipStroke, RelativeSource={RelativeSource AncestorType=UserControl}}" CornerRadius="{DynamicResource RadiusControl}" />
                                                 </ControlTemplate>
                                             </Thumb.Template>
                                         </Thumb>

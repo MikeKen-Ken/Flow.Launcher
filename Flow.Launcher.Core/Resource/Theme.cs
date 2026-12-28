@@ -51,6 +51,23 @@ namespace Flow.Launcher.Core.Resource
         private static string DirectoryPath => Path.Combine(Constant.ProgramDirectory, Folder);
         private static string UserDirectoryPath => Path.Combine(DataLocation.DataDirectory(), Folder);
 
+        private static readonly Dictionary<string, string> RemovedBuiltInThemeFallbacks = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["BlurBlack Darker"] = Constant.DefaultTheme,
+            ["BlurBlack"] = Constant.DefaultTheme,
+            ["BlurWhite"] = Constant.DefaultTheme,
+            ["Circle System"] = Constant.DefaultTheme,
+            ["Pink"] = Constant.DefaultTheme,
+            ["Cyan Dark"] = "Darker",
+            ["Darker Glass"] = "Darker",
+            ["Discord Dark"] = "Darker",
+            ["Gray"] = "Darker",
+            ["League"] = "Darker",
+            ["Midnight"] = "Darker",
+            ["Sublime"] = "Darker",
+            ["Ubuntu"] = "Darker",
+        };
+
         private Thickness _themeResizeBorderThickness;
 
         internal int ThemeDictionaryLoadCount { get; private set; }
@@ -159,45 +176,73 @@ namespace Flow.Launcher.Core.Resource
         /// </summary>
         private void ApplyFontSettings(ResourceDictionary dict)
         {
-            if (dict["QueryBoxStyle"] is Style queryBoxStyle &&
-                dict["QuerySuggestionBoxStyle"] is Style querySuggestionBoxStyle)
+            if (TryFindStyle(dict, "QueryBoxStyle", out _) &&
+                TryFindStyle(dict, "QuerySuggestionBoxStyle", out _))
             {
-                var fontFamily = new FontFamily(_settings.QueryBoxFont);
-                var fontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.QueryBoxFontStyle);
-                var fontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.QueryBoxFontWeight);
-                var fontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.QueryBoxFontStretch);
+                var queryFontFamily = new FontFamily(_settings.QueryBoxFont);
+                var queryFontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.QueryBoxFontStyle);
+                var queryFontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.QueryBoxFontWeight);
+                var queryFontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.QueryBoxFontStretch);
 
-                SetFontProperties(queryBoxStyle, fontFamily, fontStyle, fontWeight, fontStretch, true);
-                SetFontProperties(querySuggestionBoxStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
+                MutateStyle(dict, "QueryBoxStyle", style =>
+                    SetFontProperties(style, queryFontFamily, queryFontStyle, queryFontWeight, queryFontStretch, true));
+                MutateStyle(dict, "QuerySuggestionBoxStyle", style =>
+                    SetFontProperties(style, queryFontFamily, queryFontStyle, queryFontWeight, queryFontStretch, false));
             }
 
-            if (dict["ItemTitleStyle"] is Style resultItemStyle &&
-                dict["ItemTitleSelectedStyle"] is Style resultItemSelectedStyle &&
-                dict["ItemHotkeyStyle"] is Style resultHotkeyItemStyle &&
-                dict["ItemHotkeySelectedStyle"] is Style resultHotkeyItemSelectedStyle)
+            if (TryFindStyle(dict, "ItemTitleStyle", out _) &&
+                TryFindStyle(dict, "ItemTitleSelectedStyle", out _) &&
+                TryFindStyle(dict, "ItemHotkeyStyle", out _) &&
+                TryFindStyle(dict, "ItemHotkeySelectedStyle", out _))
             {
-                var fontFamily = new FontFamily(_settings.ResultFont);
-                var fontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultFontStyle);
-                var fontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultFontWeight);
-                var fontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultFontStretch);
+                var resultFontFamily = new FontFamily(_settings.ResultFont);
+                var resultFontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultFontStyle);
+                var resultFontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultFontWeight);
+                var resultFontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultFontStretch);
 
-                SetFontProperties(resultItemStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
-                SetFontProperties(resultItemSelectedStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
-                SetFontProperties(resultHotkeyItemStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
-                SetFontProperties(resultHotkeyItemSelectedStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
+                MutateStyle(dict, "ItemTitleStyle", style =>
+                    SetFontProperties(style, resultFontFamily, resultFontStyle, resultFontWeight, resultFontStretch, false));
+                MutateStyle(dict, "ItemTitleSelectedStyle", style =>
+                    SetFontProperties(style, resultFontFamily, resultFontStyle, resultFontWeight, resultFontStretch, false));
+                MutateStyle(dict, "ItemHotkeyStyle", style =>
+                    SetFontProperties(style, resultFontFamily, resultFontStyle, resultFontWeight, resultFontStretch, false));
+                MutateStyle(dict, "ItemHotkeySelectedStyle", style =>
+                    SetFontProperties(style, resultFontFamily, resultFontStyle, resultFontWeight, resultFontStretch, false));
             }
 
-            if (dict["ItemSubTitleStyle"] is Style resultSubItemStyle &&
-                dict["ItemSubTitleSelectedStyle"] is Style resultSubItemSelectedStyle)
+            if (TryFindStyle(dict, "ItemSubTitleStyle", out _) &&
+                TryFindStyle(dict, "ItemSubTitleSelectedStyle", out _))
             {
-                var fontFamily = new FontFamily(_settings.ResultSubFont);
-                var fontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultSubFontStyle);
-                var fontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultSubFontWeight);
-                var fontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultSubFontStretch);
+                var subFontFamily = new FontFamily(_settings.ResultSubFont);
+                var subFontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultSubFontStyle);
+                var subFontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultSubFontWeight);
+                var subFontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultSubFontStretch);
 
-                SetFontProperties(resultSubItemStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
-                SetFontProperties(resultSubItemSelectedStyle, fontFamily, fontStyle, fontWeight, fontStretch, false);
+                MutateStyle(dict, "ItemSubTitleStyle", style =>
+                    SetFontProperties(style, subFontFamily, subFontStyle, subFontWeight, subFontStretch, false));
+                MutateStyle(dict, "ItemSubTitleSelectedStyle", style =>
+                    SetFontProperties(style, subFontFamily, subFontStyle, subFontWeight, subFontStretch, false));
             }
+        }
+
+        private static void MutateStyle(ResourceDictionary dict, string key, Action<Style> mutator)
+        {
+            if (dict == null || mutator == null || !TryFindStyle(dict, key, out var style))
+                return;
+
+            if (!style.IsSealed && dict.Contains(key))
+            {
+                mutator(style);
+                return;
+            }
+
+            // Mutate the unattached clone BEFORE assigning dict[key] = clone;
+            // assigning first triggers WPF DynamicResource resolution and seals the clone immediately,
+            // and cloning when inherited from Base.xaml avoids mutating shared Base.xaml styles.
+            var clone = new Style(style.TargetType);
+            ThemeHelper.CopyStyle(style, clone);
+            mutator(clone);
+            dict[key] = clone;
         }
 
         /// <summary>
@@ -318,77 +363,60 @@ namespace Flow.Launcher.Core.Resource
         private void ApplyWindowWidthSetting(ResourceDictionary dict)
         {
             /* Ignore Theme Window Width and use setting */
-            if (dict["WindowStyle"] is Style windowStyle)
+            var width = _settings.WindowSize;
+            MutateStyle(dict, "WindowStyle", windowStyle =>
+                ThemeHelper.ReplaceSetter(windowStyle, new Setter(FrameworkElement.WidthProperty, width)));
+        }
+
+        private bool TryFindPreloadedBuiltInThemeDictionary(string theme, string resolvedThemePath, out ResourceDictionary preloadedDict)
+        {
+            preloadedDict = null;
+            if (string.IsNullOrEmpty(theme) || string.IsNullOrEmpty(resolvedThemePath))
+                return false;
+
+            // Only reuse App.xaml's preloaded pack dictionary when the resolved path is a built-in theme
+            // (not overridden by a user custom theme in UserDirectoryPath).
+            if (!string.Equals(Path.GetDirectoryName(resolvedThemePath), DirectoryPath, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            var merged = Application.Current?.Resources?.MergedDictionaries;
+            if (merged == null || merged.Count == 0)
+                return false;
+
+            var suffix = $"/{Folder}/{theme}{Extension}";
+            var exactRelative = $"{Folder}/{theme}{Extension}";
+
+            for (var i = 0; i < merged.Count; i++)
             {
-                var width = _settings.WindowSize;
-                windowStyle.Setters.Add(new Setter(FrameworkElement.WidthProperty, width));
+                var candidate = merged[i];
+                var original = candidate?.Source?.OriginalString;
+                if (string.IsNullOrEmpty(original))
+                    continue;
+
+                var normalized = original.Replace('\\', '/');
+                if (normalized.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ||
+                    normalized.Equals(exactRelative, StringComparison.OrdinalIgnoreCase))
+                {
+                    preloadedDict = candidate;
+                    return true;
+                }
             }
+
+            return false;
         }
 
         private ResourceDictionary GetResourceDictionary(string theme)
         {
             var dict = GetThemeResourceDictionary(theme);
+            ConfigureThemeDictionary(dict);
+            return dict;
+        }
 
-            if (dict["QueryBoxStyle"] is Style queryBoxStyle &&
-                dict["QuerySuggestionBoxStyle"] is Style querySuggestionBoxStyle)
-            {
-                var fontFamily = new FontFamily(_settings.QueryBoxFont);
-                var fontStyle = FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.QueryBoxFontStyle);
-                var fontWeight = FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.QueryBoxFontWeight);
-                var fontStretch = FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.QueryBoxFontStretch);
-
-                queryBoxStyle.Setters.Add(new Setter(Control.FontFamilyProperty, fontFamily));
-                queryBoxStyle.Setters.Add(new Setter(Control.FontStyleProperty, fontStyle));
-                queryBoxStyle.Setters.Add(new Setter(Control.FontWeightProperty, fontWeight));
-                queryBoxStyle.Setters.Add(new Setter(Control.FontStretchProperty, fontStretch));
-
-                var caretBrushPropertyValue = queryBoxStyle.Setters.OfType<Setter>().Any(x => x.Property.Name == "CaretBrush");
-                var foregroundPropertyValue = queryBoxStyle.Setters.OfType<Setter>().Where(x => x.Property.Name == "Foreground")
-                    .Select(x => x.Value).FirstOrDefault();
-                if (!caretBrushPropertyValue && foregroundPropertyValue != null) //otherwise BaseQueryBoxStyle will handle styling
-                    queryBoxStyle.Setters.Add(new Setter(TextBoxBase.CaretBrushProperty, foregroundPropertyValue));
-
-                // Query suggestion box's font style is aligned with query box
-                querySuggestionBoxStyle.Setters.Add(new Setter(Control.FontFamilyProperty, fontFamily));
-                querySuggestionBoxStyle.Setters.Add(new Setter(Control.FontStyleProperty, fontStyle));
-                querySuggestionBoxStyle.Setters.Add(new Setter(Control.FontWeightProperty, fontWeight));
-                querySuggestionBoxStyle.Setters.Add(new Setter(Control.FontStretchProperty, fontStretch));
-            }
-
-            if (dict["ItemTitleStyle"] is Style resultItemStyle &&
-                dict["ItemTitleSelectedStyle"] is Style resultItemSelectedStyle &&
-                dict["ItemHotkeyStyle"] is Style resultHotkeyItemStyle &&
-                dict["ItemHotkeySelectedStyle"] is Style resultHotkeyItemSelectedStyle)
-            {
-                var fontFamily = new Setter(TextBlock.FontFamilyProperty, new FontFamily(_settings.ResultFont));
-                var fontStyle = new Setter(TextBlock.FontStyleProperty, FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultFontStyle));
-                var fontWeight = new Setter(TextBlock.FontWeightProperty, FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultFontWeight));
-                var fontStretch = new Setter(TextBlock.FontStretchProperty, FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultFontStretch));
-
-                Setter[] setters = { fontFamily, fontStyle, fontWeight, fontStretch };
-                Array.ForEach(
-                    new[] { resultItemStyle, resultItemSelectedStyle, resultHotkeyItemStyle, resultHotkeyItemSelectedStyle }, o
-                    => Array.ForEach(setters, p => o.Setters.Add(p)));
-            }
-
-            if (
-                dict["ItemSubTitleStyle"] is Style resultSubItemStyle &&
-                dict["ItemSubTitleSelectedStyle"] is Style resultSubItemSelectedStyle)
-            {
-                var fontFamily = new Setter(TextBlock.FontFamilyProperty, new FontFamily(_settings.ResultSubFont));
-                var fontStyle = new Setter(TextBlock.FontStyleProperty, FontHelper.GetFontStyleFromInvariantStringOrNormal(_settings.ResultSubFontStyle));
-                var fontWeight = new Setter(TextBlock.FontWeightProperty, FontHelper.GetFontWeightFromInvariantStringOrNormal(_settings.ResultSubFontWeight));
-                var fontStretch = new Setter(TextBlock.FontStretchProperty, FontHelper.GetFontStretchFromInvariantStringOrNormal(_settings.ResultSubFontStretch));
-
-                Setter[] setters = { fontFamily, fontStyle, fontWeight, fontStretch };
-                Array.ForEach(
-                    new[] { resultSubItemStyle, resultSubItemSelectedStyle }, o
-                    => Array.ForEach(setters, p => o.Setters.Add(p)));
-            }
-
+        private void ConfigureThemeDictionary(ResourceDictionary dict)
+        {
+            ApplyFontSettings(dict);
             ApplyWindowWidthSetting(dict);
             ApplyFlattenedSelectedStateResources(dict);
-            return dict;
         }
 
         public ResourceDictionary GetCurrentResourceDictionary()
@@ -458,6 +486,13 @@ namespace Flow.Launcher.Core.Resource
         {
             var themes = GetAvailableThemes();
             var matchingTheme = themes.FirstOrDefault(t => t.FileNameWithoutExtension == _settings.Theme);
+            if (matchingTheme == null &&
+                !string.IsNullOrEmpty(_settings.Theme) &&
+                RemovedBuiltInThemeFallbacks.TryGetValue(_settings.Theme, out var fallbackTheme))
+            {
+                matchingTheme = themes.FirstOrDefault(t => t.FileNameWithoutExtension == fallbackTheme)
+                    ?? themes.FirstOrDefault(t => t.FileNameWithoutExtension == Constant.DefaultTheme);
+            }
             if (matchingTheme == null)
             {
                 _api.LogWarn(ClassName, $"No matching theme found for '{_settings.Theme}'. Falling back to the first available theme.");
@@ -485,6 +520,25 @@ namespace Flow.Launcher.Core.Resource
             if (string.IsNullOrEmpty(theme)) theme = _settings.Theme;
 
             string path = GetThemePath(theme);
+            if (string.IsNullOrEmpty(path) &&
+                !string.IsNullOrEmpty(theme) &&
+                RemovedBuiltInThemeFallbacks.TryGetValue(theme, out var fallbackTheme))
+            {
+                var fallbackPath = GetThemePath(fallbackTheme);
+                if (string.IsNullOrEmpty(fallbackPath) && !string.Equals(fallbackTheme, Constant.DefaultTheme, StringComparison.OrdinalIgnoreCase))
+                {
+                    fallbackTheme = Constant.DefaultTheme;
+                    fallbackPath = GetThemePath(fallbackTheme);
+                }
+
+                if (!string.IsNullOrEmpty(fallbackPath))
+                {
+                    _api.LogInfo(ClassName, $"Legacy built-in theme <{theme}> was removed; migrating silently to <{fallbackTheme}>.");
+                    _settings.Theme = fallbackTheme;
+                    return ChangeTheme(fallbackTheme);
+                }
+            }
+
             try
             {
                 if (string.IsNullOrEmpty(path))
@@ -498,8 +552,19 @@ namespace Flow.Launcher.Core.Resource
                     _oldTheme = Path.GetFileNameWithoutExtension(_oldResource.Source.AbsolutePath);
                 }
 
-                // Parse and configure the theme dictionary once, then reuse it in RefreshFrameCoreAsync.
-                var dict = GetResourceDictionary(theme);
+                // Parse and configure the theme dictionary once, reusing App.xaml's preloaded theme on startup when available.
+                ResourceDictionary dict;
+                if ((_oldResource == null || _cachedThemeDict == null) &&
+                    TryFindPreloadedBuiltInThemeDictionary(theme, path, out var preloadedDict))
+                {
+                    dict = preloadedDict;
+                    ConfigureThemeDictionary(dict);
+                }
+                else
+                {
+                    dict = GetResourceDictionary(theme);
+                }
+
                 CacheActiveThemeDictionary(theme, dict);
                 BlurEnabled = Win32Helper.IsBackdropSupported() && IsThemeBlurEnabled(dict);
 
@@ -683,6 +748,11 @@ namespace Flow.Launcher.Core.Resource
             if (window == null) return;
             if (WindowChrome.GetWindowChrome(window) is WindowChrome windowChrome)
             {
+                if (effectMargin != null && Application.Current?.Resources["MainWindowBorderStyle"] != null)
+                {
+                    effectMargin = null;
+                }
+
                 // Save the theme resize border thickness so that we can restore it if we change ResizeWindow setting
                 if (effectMargin == null)
                 {
@@ -727,6 +797,7 @@ namespace Flow.Launcher.Core.Resource
 
                     SetBlurForWindow(theme, backdropType, dict);
                     AutoDropShadow(useDropShadowEffect, dict);
+                    SetResizeBoarderThickness(null);
                 }
                 catch (Exception e)
                 {
@@ -736,7 +807,7 @@ namespace Flow.Launcher.Core.Resource
         }
 
         /// <summary>
-        /// Sets the blur for a window via SetWindowCompositionAttribute
+        /// Sets the blur for a window via DWM system backdrop / frame margins
         /// </summary>
         public async Task SetBlurForWindowAsync()
         {
@@ -754,12 +825,39 @@ namespace Flow.Launcher.Core.Resource
 
                     SetBlurForWindow(_settings.Theme, backdropType, dict);
                     AutoDropShadow(useDropShadowEffect, dict);
+                    SetResizeBoarderThickness(null);
                 }
                 catch (Exception e)
                 {
                     _api.LogException(ClassName, $"Failed to set blur for theme <{_settings.Theme}>", e);
                 }
             }, DispatcherPriority.Render);
+        }
+
+        /// <summary>
+        /// Synchronously initializes WindowChrome and DWM backdrop/opaque fallback for the given window
+        /// using the already-cached theme dictionary (zero extra XAML parses).
+        /// </summary>
+        public void SyncWindowFrame(Window window)
+        {
+            if (window == null)
+                return;
+
+            var dict = _cachedThemeDict;
+            if (dict == null)
+            {
+                if (WindowChrome.GetWindowChrome(window) is WindowChrome chrome)
+                {
+                    chrome.GlassFrameThickness = new Thickness(0, 0, 0, 1);
+                    SetResizeBorderThickness(chrome, _settings.KeepMaxResults);
+                }
+
+                Win32Helper.DWMSetShadowEnabledForWindow(window);
+                return;
+            }
+
+            var (backdropType, _) = GetActualValue();
+            ApplyFrameToWindow(window, backdropType, dict, updateResourcesAndNotify: false);
         }
 
         /// <summary>
@@ -790,60 +888,115 @@ namespace Flow.Launcher.Core.Resource
             var dict = preloadedDict ?? GetCachedOrLoadThemeDictionary(theme);
             if (dict == null) return;
 
-            var windowBorderStyle = dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null;
-            if (windowBorderStyle == null) return;
-
             var mainWindow = Application.Current.MainWindow;
             if (mainWindow == null) return;
+
+            ApplyFrameToWindow(mainWindow, backdropType, dict, updateResourcesAndNotify: true);
+        }
+
+        private void ApplyFrameToWindow(
+            Window mainWindow,
+            BackdropTypes backdropType,
+            ResourceDictionary dict,
+            bool updateResourcesAndNotify)
+        {
+            var windowBorderStyle = dict.Contains("WindowBorderStyle") ? dict["WindowBorderStyle"] as Style : null;
+            if (windowBorderStyle == null) return;
 
             // Always mutate a fresh unsealed clone so repeated backdrop switches (Mica/Acrylic/None)
             // never corrupt or stall on a sealed Style in the cached dictionary.
             var originalWindowBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict) ?? new Style(typeof(Border));
 
-            // Check if the theme supports blur
             var hasBlur = IsThemeBlurEnabled(dict);
-            if (BlurEnabled && hasBlur && Win32Helper.IsBackdropSupported())
+            var wantsBackdrop = BlurEnabled && hasBlur && Win32Helper.IsBackdropSupported() && backdropType != BackdropTypes.None;
+            var backdropApplied = wantsBackdrop && Win32Helper.DWMSetBackdropForWindow(mainWindow, backdropType);
+            var windowChrome = WindowChrome.GetWindowChrome(mainWindow);
+
+            if (backdropApplied)
             {
-                var blurredBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict) ?? new Style(typeof(Border));
-
-                // If the BackdropType is Mica or MicaAlt, set the windowborderstyle's background to transparent
-                if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
+                if (windowChrome != null)
                 {
-                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.BackgroundProperty, ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0))));
-                }
-                else if (backdropType == BackdropTypes.Acrylic)
-                {
-                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.BackgroundProperty, Brushes.Transparent));
+                    windowChrome.GlassFrameThickness = new Thickness(-1);
                 }
 
-                // For themes with blur enabled, the window border is rendered by the system, so it's treated as a simple rectangle regardless of thickness.
-                ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+                var backdropBrush = backdropType == BackdropTypes.Acrylic
+                    ? Brushes.Transparent
+                    : ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0));
 
-                // Apply the blur effect
-                Win32Helper.DWMSetBackdropForWindow(mainWindow, backdropType);
-                ColorizeWindowCore(theme, backdropType, dict, originalWindowBorderStyle);
+                var liveBorderStyle = BuildLiveMainWindowBorderStyle(originalWindowBorderStyle, backdropBrush);
+                ColorizeWindowCore(backdropType, dict, originalWindowBorderStyle, mainWindow, isBackdropActive: true);
+                Win32Helper.DWMSetCornerPreferenceForWindow(mainWindow, "Round");
 
-                // DWM renders rounded corners for backdrop windows
-                SetWindowCornerPreference("Round");
+                Application.Current.Resources["MainWindowBorderStyle"] = liveBorderStyle;
 
-                Application.Current.Resources["WindowBorderStyle"] = blurredBorderStyle;
+                if (updateResourcesAndNotify)
+                {
+                    var blurredBorderStyle = CloneCachedOrCurrentWindowBorderStyle(dict) ?? new Style(typeof(Border));
+                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.BackgroundProperty, backdropBrush));
+                    ThemeHelper.ReplaceSetter(blurredBorderStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+                    Application.Current.Resources["WindowBorderStyle"] = blurredBorderStyle;
+                }
 
-                // For blur themes the resize border defaults to the system thickness.
                 SetResizeBoarderThickness(null);
             }
             else
             {
-                // Apply default style when Blur is disabled, restoring the unmodified border snapshot.
                 Win32Helper.DWMSetBackdropForWindow(mainWindow, BackdropTypes.None);
-                ColorizeWindowCore(theme, backdropType, dict, originalWindowBorderStyle);
-                Application.Current.Resources["WindowBorderStyle"] = originalWindowBorderStyle;
+                if (windowChrome != null)
+                {
+                    windowChrome.GlassFrameThickness = new Thickness(0, 0, 0, 1);
+                }
 
-                // Non-blur themes use the default window corner preference
-                SetWindowCornerPreference("Default");
+                var selectedBg = ColorizeWindowCore(BackdropTypes.None, dict, originalWindowBorderStyle, mainWindow, isBackdropActive: false);
+                var opaqueBrush = ThemeHelper.GetFrozenSolidColorBrush(Color.FromRgb(selectedBg.R, selectedBg.G, selectedBg.B));
+                var liveBorderStyle = BuildLiveMainWindowBorderStyle(originalWindowBorderStyle, opaqueBrush);
+
+                Application.Current.Resources["MainWindowBorderStyle"] = liveBorderStyle;
+
+                if (updateResourcesAndNotify)
+                {
+                    Application.Current.Resources["WindowBorderStyle"] = originalWindowBorderStyle;
+                }
+
+                if (Win32Helper.IsWindows11())
+                {
+                    Win32Helper.DWMSetCornerPreferenceForWindow(mainWindow, "Round");
+                }
+                else
+                {
+                    Win32Helper.DWMSetCornerPreferenceForWindow(mainWindow, "Default");
+                    Win32Helper.DWMSetShadowEnabledForWindow(mainWindow);
+                }
+
+                SetResizeBoarderThickness(null);
             }
 
-            UpdateResourceDictionary(dict);
-            ThemeChanged?.Invoke(this, EventArgs.Empty);
+            if (updateResourcesAndNotify)
+            {
+                UpdateResourceDictionary(dict);
+                ThemeChanged?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        private static Style BuildLiveMainWindowBorderStyle(Style originalWindowBorderStyle, Brush background)
+        {
+            var liveStyle = new Style(typeof(Border));
+            if (originalWindowBorderStyle != null)
+            {
+                ThemeHelper.CopyStyle(originalWindowBorderStyle, liveStyle);
+            }
+
+            // Live MainWindow uses native DWM drop shadow and corner rounding (or Win10 DWM frame)
+            // rather than software DropShadowEffect / 32px phantom margin.
+            ThemeHelper.ReplaceSetter(liveStyle, new Setter(FrameworkElement.MarginProperty, new Thickness(0)));
+            ThemeHelper.ReplaceSetter(liveStyle, new Setter(UIElement.EffectProperty, null));
+            ThemeHelper.ReplaceSetter(liveStyle, new Setter(Border.CornerRadiusProperty, new CornerRadius(0)));
+            if (background != null)
+            {
+                ThemeHelper.ReplaceSetter(liveStyle, new Setter(Border.BackgroundProperty, background));
+            }
+
+            return liveStyle;
         }
 
         private void AutoDropShadow(bool useDropShadowEffect, ResourceDictionary preloadedDict = null)
@@ -859,15 +1012,6 @@ namespace Flow.Launcher.Core.Resource
             {
                 RemoveDropShadowEffectFromCurrentTheme(preloadedDict);
             }
-        }
-
-        private static void SetWindowCornerPreference(string cornerType)
-        {
-            Window mainWindow = Application.Current.MainWindow;
-            if (mainWindow == null)
-                return;
-
-            Win32Helper.DWMSetCornerPreferenceForWindow(mainWindow, cornerType);
         }
 
         // Get Background Color from WindowBorderStyle when there not color for BG.
@@ -952,24 +1096,24 @@ namespace Flow.Launcher.Core.Resource
             if (dict == null) return;
 
             var originalWindowBorderStyle = dict["WindowBorderStyle"] as Style;
-            ColorizeWindowCore(backdropType, dict, originalWindowBorderStyle);
+            var mainWindow = Application.Current.MainWindow;
+            var isBackdropActive = IsThemeBlurEnabled(dict) && Win32Helper.IsBackdropSupported() && backdropType != BackdropTypes.None;
+            ColorizeWindowCore(backdropType, dict, originalWindowBorderStyle, mainWindow, isBackdropActive);
         }
 
-        private void ColorizeWindowCore(string theme, BackdropTypes backdropType, ResourceDictionary dict, Style originalWindowBorderStyle) =>
-            ColorizeWindowCore(backdropType, dict, originalWindowBorderStyle);
-
-        private void ColorizeWindowCore(BackdropTypes backdropType, ResourceDictionary dict, Style originalWindowBorderStyle)
+        private Color ColorizeWindowCore(
+            BackdropTypes backdropType,
+            ResourceDictionary dict,
+            Style originalWindowBorderStyle,
+            Window mainWindow,
+            bool isBackdropActive)
         {
-            if (dict == null) return;
+            if (dict == null) return Colors.Transparent;
 
             // Refresh flattened selected-state brushes/properties on every frame colorize so OS Light/Dark/Accent switches propagate immediately.
             ApplyFlattenedSelectedStateResources(dict);
 
-            var mainWindow = Application.Current.MainWindow;
-            if (mainWindow == null) return;
-
-            // Check if the theme supports blur
-            var hasBlur = IsThemeBlurEnabled(dict);
+            if (mainWindow == null) return Colors.Transparent;
 
             // SystemBG value check (Auto, Light, Dark)
             var systemBG = dict.Contains("SystemBG") ? dict["SystemBG"] as string : "Auto"; // 기본값 Auto
@@ -1039,24 +1183,21 @@ namespace Flow.Launcher.Core.Resource
             Color selectedBG = useDarkMode ? DarkBG : LightBG;
             ApplyPreviewBackground(originalWindowBorderStyle ?? dict["WindowBorderStyle"] as Style, selectedBG);
 
-            bool isBlurAvailable = hasBlur && Win32Helper.IsBackdropSupported(); // Windows 11 미만이면 hasBlur를 강제 false
-
-            if (!isBlurAvailable)
+            if (!isBackdropActive || backdropType == BackdropTypes.None)
             {
-                mainWindow.Background = Brushes.Transparent;
+                var opaqueColor = Color.FromRgb(selectedBG.R, selectedBG.G, selectedBG.B);
+                mainWindow.Background = ThemeHelper.GetFrozenSolidColorBrush(opaqueColor);
+            }
+            else if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
+            {
+                mainWindow.Background = ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0));
             }
             else
             {
-                // Only set the background to transparent if the theme supports blur
-                if (backdropType is BackdropTypes.Mica or BackdropTypes.MicaAlt)
-                {
-                    mainWindow.Background = ThemeHelper.GetFrozenSolidColorBrush(Color.FromArgb(1, 0, 0, 0));
-                }
-                else
-                {
-                    mainWindow.Background = ThemeHelper.GetFrozenSolidColorBrush(selectedBG);
-                }
+                mainWindow.Background = Brushes.Transparent;
             }
+
+            return selectedBG;
         }
 
         private static bool IsThemeBlurEnabled(ResourceDictionary dict)

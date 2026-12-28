@@ -18,6 +18,12 @@
     mc:Ignorable="d">
     <ui:Page.Resources>
         <converters:BoolToVisibilityConverter x:Key="BoolToVisibilityConverter" />
+        <Style x:Key="SectionHeaderStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource Color05B}" />
+            <Setter Property="Margin" Value="0 20 0 8" />
+        </Style>
     </ui:Page.Resources>
     <ui:ScrollViewerEx
         FontSize="14"
@@ -32,7 +38,13 @@
                 Text="{DynamicResource general}"
                 TextAlignment="left" />
 
-            <ui:SettingsExpander Margin="0 8 0 0" Header="{DynamicResource startFlowLauncherOnSystemStartup}">
+            <!--  1. General & Window  -->
+            <TextBlock
+                Margin="0 10 0 8"
+                Style="{StaticResource SectionHeaderStyle}"
+                Text="{DynamicResource settingsSectionGeneral}" />
+
+            <ui:SettingsExpander Margin="0 4 0 0" Header="{DynamicResource startFlowLauncherOnSystemStartup}">
                 <ui:SettingsExpander.HeaderIcon>
                     <ui:FontIcon Glyph="&#xe8fc;" />
                 </ui:SettingsExpander.HeaderIcon>
@@ -49,8 +61,8 @@
                             OnContent="{DynamicResource enable}" />
                     </ui:SettingsCard>
                 </ui:SettingsExpander.Items>
-
             </ui:SettingsExpander>
+
             <ui:SettingsCard
                 Margin="0 4 0 0"
                 Description="{DynamicResource hideOnStartupToolTip}"
@@ -65,7 +77,7 @@
                     OnContent="{DynamicResource enable}" />
             </ui:SettingsCard>
 
-            <ui:SettingsCard Margin="0 12 0 0" Header="{DynamicResource hideFlowLauncherWhenLoseFocus}">
+            <ui:SettingsCard Margin="0 4 0 0" Header="{DynamicResource hideFlowLauncherWhenLoseFocus}">
                 <ui:ToggleSwitch
                     IsOn="{Binding Settings.HideWhenDeactivated}"
                     OffContent="{DynamicResource disable}"
@@ -93,7 +105,7 @@
             </ui:SettingsCard>
 
             <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 10 0 0"
                 Description="{DynamicResource showAtTopmostToolTip}"
                 Header="{DynamicResource showAtTopmost}">
                 <ui:SettingsCard.HeaderIcon>
@@ -174,7 +186,7 @@
             </ui:SettingsCard>
 
             <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 10 0 0"
                 Description="{DynamicResource ignoreHotkeysOnFullscreenToolTip}"
                 Header="{DynamicResource ignoreHotkeysOnFullscreen}">
                 <ui:SettingsCard.HeaderIcon>
@@ -188,22 +200,7 @@
             </ui:SettingsCard>
 
             <ui:SettingsCard
-                Margin="0 14 0 0"
-                Description="{Binding AlwaysPreviewToolTip}"
-                Header="{DynamicResource AlwaysPreview}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xe8a1;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.AlwaysPreview}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}"
-                    ToolTip="{Binding AlwaysPreviewToolTip}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 10 0 0"
                 Description="{DynamicResource autoUpdatesTooltip}"
                 Header="{DynamicResource autoUpdates}">
                 <ui:SettingsCard.HeaderIcon>
@@ -231,7 +228,164 @@
             </ui:SettingsCard>
 
             <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 4 0 0"
+                Description="{DynamicResource autoRestartAfterChangingToolTip}"
+                Header="{DynamicResource autoRestartAfterChanging}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xF83E;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding Settings.AutoRestartAfterChanging}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}" />
+            </ui:SettingsCard>
+
+            <ui:SettingsCard Margin="0 4 0 0" Header="{DynamicResource language}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xf2b7;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <StackPanel Orientation="Horizontal">
+                    <ui:HyperlinkButton Content="{DynamicResource HelpUsTranslateFlow}" NavigateUri="{Binding Crowdin}" />
+                    <ComboBox
+                        MaxWidth="200"
+                        Margin="10 0 0 0"
+                        DisplayMemberPath="Display"
+                        ItemsSource="{Binding Languages}"
+                        SelectedValue="{Binding Language}"
+                        SelectedValuePath="LanguageCode" />
+                </StackPanel>
+            </ui:SettingsCard>
+
+            <Border Visibility="{Binding KoreanIMERegistryKeyExists, Converter={StaticResource BoolToVisibilityConverter}}">
+                <ui:InfoBar
+                    Title="{DynamicResource KoreanImeTitle}"
+                    Margin="0 10 0 0"
+                    IsClosable="False"
+                    IsIconVisible="True"
+                    IsOpen="True"
+                    Message="{DynamicResource KoreanImeGuide}"
+                    Severity="Warning"
+                    Visibility="{Binding LegacyKoreanIMEEnabled, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverted, Mode=OneWay, UpdateSourceTrigger=PropertyChanged}" />
+            </Border>
+            <ikw:SimpleStackPanel Margin="0 10 0 0" Visibility="{Binding KoreanIMERegistryKeyExists, Converter={StaticResource BoolToVisibilityConverter}}">
+                <ui:SettingsCard Description="{DynamicResource KoreanImeRegistryTooltip}" Header="{DynamicResource KoreanImeRegistry}">
+                    <ui:SettingsCard.HeaderIcon>
+                        <ui:FontIcon Glyph="&#xe88b;" />
+                    </ui:SettingsCard.HeaderIcon>
+
+                    <ui:ToggleSwitch
+                        IsOn="{Binding LegacyKoreanIMEEnabled}"
+                        OffContent="{DynamicResource disable}"
+                        OnContent="{DynamicResource enable}" />
+                </ui:SettingsCard>
+                <ui:SettingsCard
+                    Margin="0 4 0 0"
+                    Description="{DynamicResource KoreanImeOpenLinkToolTip}"
+                    Header="{DynamicResource KoreanImeOpenLink}">
+                    <ui:SettingsCard.HeaderIcon>
+                        <ui:FontIcon Glyph="&#xe8d3;" />
+                    </ui:SettingsCard.HeaderIcon>
+
+                    <Button Command="{Binding OpenImeSettingsCommand}" Content="{DynamicResource KoreanImeOpenLinkButton}" />
+                </ui:SettingsCard>
+            </ikw:SimpleStackPanel>
+
+            <!--  2. Search & Chinese Input  -->
+            <TextBlock
+                Style="{StaticResource SectionHeaderStyle}"
+                Text="{DynamicResource settingsSectionSearchInput}" />
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{DynamicResource typingStartEnTooltip}"
+                Header="{DynamicResource typingStartEn}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xe8d3;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding Settings.AlwaysStartEn}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}" />
+            </ui:SettingsCard>
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{DynamicResource ShouldUsePinyinToolTip}"
+                Header="{DynamicResource ShouldUsePinyin}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xe98a;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding ShouldUsePinyin}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}"
+                    ToolTip="{DynamicResource ShouldUsePinyinToolTip}" />
+            </ui:SettingsCard>
+
+            <ui:SettingsExpander
+                Margin="0 4 0 0"
+                Description="{DynamicResource ShouldUseDoublePinyinToolTip}"
+                Header="{DynamicResource ShouldUseDoublePinyin}"
+                Visibility="{ext:VisibleWhen {Binding ShouldUsePinyin},
+                                             IsEqualToBool=True}">
+                <ui:SettingsExpander.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xf085;" />
+                </ui:SettingsExpander.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding UseDoublePinyin}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}"
+                    ToolTip="{DynamicResource ShouldUseDoublePinyinToolTip}" />
+
+                <ui:SettingsExpander.Items>
+                    <ui:SettingsCard Header="{DynamicResource DoublePinyinSchema}">
+                        <ComboBox
+                            DisplayMemberPath="Display"
+                            ItemsSource="{Binding DoublePinyinSchemas}"
+                            SelectedValue="{Binding Settings.DoublePinyinSchema}"
+                            SelectedValuePath="Value" />
+                    </ui:SettingsCard>
+                </ui:SettingsExpander.Items>
+            </ui:SettingsExpander>
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{DynamicResource UsePolyphonicPhraseOverridesToolTip}"
+                Header="{DynamicResource UsePolyphonicPhraseOverrides}"
+                Visibility="{ext:VisibleWhen {Binding ShouldUsePinyin},
+                                             IsEqualToBool=True}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xF87E;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding UsePolyphonicPhraseOverrides}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}"
+                    ToolTip="{DynamicResource UsePolyphonicPhraseOverridesToolTip}" />
+            </ui:SettingsCard>
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{DynamicResource ignoreAccentsToolTip}"
+                Header="{DynamicResource ignoreAccents}">
+                <ui:SettingsCard.HeaderIcon>
+                    <TextBlock Text="áé" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding IgnoreAccents}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}" />
+            </ui:SettingsCard>
+
+            <ui:SettingsCard
+                Margin="0 10 0 0"
                 Description="{DynamicResource querySearchPrecisionToolTip}"
                 Header="{DynamicResource querySearchPrecision}">
 
@@ -241,6 +395,69 @@
                     ItemsSource="{Binding SearchPrecisionScores}"
                     SelectedValue="{Binding Settings.QuerySearchPrecision}"
                     SelectedValuePath="Value" />
+            </ui:SettingsCard>
+
+            <ui:SettingsExpander
+                Margin="0 4 0 0"
+                Description="{DynamicResource searchDelayToolTip}"
+                Header="{DynamicResource searchDelay}">
+                <ui:SettingsExpander.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xE961;" />
+                </ui:SettingsExpander.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding Settings.SearchQueryResultsWithDelay}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}" />
+
+                <ui:SettingsExpander.Items>
+                    <ui:SettingsCard Description="{DynamicResource searchDelayTimeToolTip}" Header="{DynamicResource searchDelayTime}">
+                        <ui:NumberBox
+                            Width="120"
+                            MinWidth="120"
+                            Margin="0 0 0 0"
+                            Maximum="1000"
+                            Minimum="0"
+                            SmallChange="10"
+                            SpinButtonPlacementMode="Compact"
+                            ValidationMode="InvalidInputOverwritten"
+                            Value="{Binding SearchDelayTimeValue}" />
+                    </ui:SettingsCard>
+                </ui:SettingsExpander.Items>
+            </ui:SettingsExpander>
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{DynamicResource homePageToolTip}"
+                Header="{DynamicResource homePage}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xE80F;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding Settings.ShowHomePage}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}" />
+            </ui:SettingsCard>
+
+            <!--  3. History & Interaction  -->
+            <TextBlock
+                Style="{StaticResource SectionHeaderStyle}"
+                Text="{DynamicResource settingsSectionHistoryInteraction}" />
+
+            <ui:SettingsCard
+                Margin="0 4 0 0"
+                Description="{Binding AlwaysPreviewToolTip}"
+                Header="{DynamicResource AlwaysPreview}">
+                <ui:SettingsCard.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xe8a1;" />
+                </ui:SettingsCard.HeaderIcon>
+
+                <ui:ToggleSwitch
+                    IsOn="{Binding Settings.AlwaysPreview}"
+                    OffContent="{DynamicResource disable}"
+                    OnContent="{DynamicResource enable}"
+                    ToolTip="{Binding AlwaysPreviewToolTip}" />
             </ui:SettingsCard>
 
             <ui:SettingsCard
@@ -256,7 +473,7 @@
             </ui:SettingsCard>
 
             <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 4 0 0"
                 Description="{DynamicResource historyStyleTooltip}"
                 Header="{DynamicResource historyStyle}">
                 <ui:SettingsCard.HeaderIcon>
@@ -271,50 +488,44 @@
                     SelectedValuePath="Value" />
             </ui:SettingsCard>
 
-            <ui:SettingsCard
-                Margin="0 14 0 0"
-                Description="{DynamicResource autoRestartAfterChangingToolTip}"
-                Header="{DynamicResource autoRestartAfterChanging}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xF83E;" />
-                </ui:SettingsCard.HeaderIcon>
+            <ui:SettingsExpander Margin="0 4 0 0" Header="{DynamicResource historyResultsForHomePage}">
+                <ui:SettingsExpander.HeaderIcon>
+                    <ui:FontIcon Glyph="&#xE81C;" />
+                </ui:SettingsExpander.HeaderIcon>
 
                 <ui:ToggleSwitch
-                    IsOn="{Binding Settings.AutoRestartAfterChanging}"
+                    IsOn="{Binding Settings.ShowHistoryResultsForHomePage}"
                     OffContent="{DynamicResource disable}"
                     OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
 
-            <ui:SettingsCard
-                Margin="0 4 0 0"
-                Description="{DynamicResource showUnknownSourceWarningToolTip}"
-                Header="{DynamicResource showUnknownSourceWarning}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xE7BA;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.ShowUnknownSourceWarning}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsCard
-                Margin="0 4 0 0"
-                Description="{DynamicResource autoUpdatePluginsToolTip}"
-                Header="{DynamicResource autoUpdatePlugins}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xecc5;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.AutoUpdatePlugins}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
+                <ui:SettingsExpander.Items>
+                    <ui:SettingsCard Header="{DynamicResource historyResultsCountForHomePage}">
+                        <ui:NumberBox
+                            Width="120"
+                            MinWidth="120"
+                            Margin="0 0 0 0"
+                            Maximum="100"
+                            Minimum="0"
+                            SmallChange="5"
+                            SpinButtonPlacementMode="Compact"
+                            ValidationMode="InvalidInputOverwritten"
+                            Value="{Binding MaxHistoryResultsToShowValue}" />
+                    </ui:SettingsCard>
+                    <ui:SettingsCard
+                        Description="{DynamicResource historySortOrderForHomePageTooltip}"
+                        Header="{DynamicResource historySortOrderForHomePage}">
+                        <ComboBox
+                            MinWidth="210"
+                            DisplayMemberPath="Display"
+                            ItemsSource="{Binding HistorySortOrders}"
+                            SelectedValue="{Binding Settings.HistorySortOrderForHomePage}"
+                            SelectedValuePath="Value" />
+                    </ui:SettingsCard>
+                </ui:SettingsExpander.Items>
+            </ui:SettingsExpander>
 
             <ui:SettingsExpander
-                Margin="0 14 0 0"
+                Margin="0 10 0 0"
                 Description="{DynamicResource dialogJumpToolTip}"
                 Header="{DynamicResource dialogJump}">
                 <ui:SettingsExpander.HeaderIcon>
@@ -389,87 +600,8 @@
                     OnContent="{DynamicResource enable}" />
             </ui:SettingsCard>
 
-            <ui:SettingsExpander
-                Margin="0 14 0 0"
-                Description="{DynamicResource searchDelayToolTip}"
-                Header="{DynamicResource searchDelay}">
-                <ui:SettingsExpander.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xE961;" />
-                </ui:SettingsExpander.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.SearchQueryResultsWithDelay}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-
-                <ui:SettingsExpander.Items>
-                    <ui:SettingsCard Description="{DynamicResource searchDelayTimeToolTip}" Header="{DynamicResource searchDelayTime}">
-                        <ui:NumberBox
-                            Width="120"
-                            MinWidth="120"
-                            Margin="0 0 0 0"
-                            Maximum="1000"
-                            Minimum="0"
-                            SmallChange="10"
-                            SpinButtonPlacementMode="Compact"
-                            ValidationMode="InvalidInputOverwritten"
-                            Value="{Binding SearchDelayTimeValue}" />
-                    </ui:SettingsCard>
-                </ui:SettingsExpander.Items>
-            </ui:SettingsExpander>
-
             <ui:SettingsCard
-                Margin="0 14 0 0"
-                Description="{DynamicResource homePageToolTip}"
-                Header="{DynamicResource homePage}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xE80F;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.ShowHomePage}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsExpander Margin="0 4 0 0" Header="{DynamicResource historyResultsForHomePage}">
-                <ui:SettingsExpander.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xE81C;" />
-                </ui:SettingsExpander.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.ShowHistoryResultsForHomePage}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-
-                <ui:SettingsExpander.Items>
-                    <ui:SettingsCard Header="{DynamicResource historyResultsCountForHomePage}">
-                        <ui:NumberBox
-                            Width="120"
-                            MinWidth="120"
-                            Margin="0 0 0 0"
-                            Maximum="100"
-                            Minimum="0"
-                            SmallChange="5"
-                            SpinButtonPlacementMode="Compact"
-                            ValidationMode="InvalidInputOverwritten"
-                            Value="{Binding MaxHistoryResultsToShowValue}" />
-                    </ui:SettingsCard>
-                    <ui:SettingsCard
-                        Description="{DynamicResource historySortOrderForHomePageTooltip}"
-                        Header="{DynamicResource historySortOrderForHomePage}">
-                        <ComboBox
-                            MinWidth="210"
-                            DisplayMemberPath="Display"
-                            ItemsSource="{Binding HistorySortOrders}"
-                            SelectedValue="{Binding Settings.HistorySortOrderForHomePage}"
-                            SelectedValuePath="Value" />
-                    </ui:SettingsCard>
-                </ui:SettingsExpander.Items>
-            </ui:SettingsExpander>
-
-            <ui:SettingsCard
-                Margin="0 14 0 0"
+                Margin="0 10 0 0"
                 Description="{DynamicResource defaultFileManagerToolTip}"
                 Header="{DynamicResource defaultFileManager}">
                 <ui:SettingsCard.HeaderIcon>
@@ -500,170 +632,87 @@
                     Content="{Binding Settings.CustomBrowser.DisplayName}" />
             </ui:SettingsCard>
 
-            <ui:SettingsCard Margin="0 14 0 0" Header="{DynamicResource pythonFilePath}">
-                <StackPanel Orientation="Horizontal">
-                    <TextBox
-                        Width="300"
-                        Height="34"
-                        Text="{Binding Settings.PluginSettings.PythonExecutablePath, TargetNullValue='None'}" />
-                    <Button
-                        Height="34"
-                        Margin="10 0 0 0"
-                        Command="{Binding SelectPythonCommand}"
-                        Content="{DynamicResource select}" />
-                </StackPanel>
-            </ui:SettingsCard>
+            <!--  4. Advanced & External Runtimes  -->
+            <TextBlock
+                Style="{StaticResource SectionHeaderStyle}"
+                Text="{DynamicResource settingsSectionAdvancedExternal}" />
 
-            <ui:SettingsCard Margin="0 4 0 0" Header="{DynamicResource nodeFilePath}">
-                <StackPanel Orientation="Horizontal">
-                    <TextBox
-                        Width="300"
-                        Height="34"
-                        Text="{Binding Settings.PluginSettings.NodeExecutablePath, TargetNullValue='None'}" />
-                    <Button
-                        Height="34"
-                        Margin="10 0 0 0"
-                        Command="{Binding SelectNodeCommand}"
-                        Content="{DynamicResource select}" />
-                </StackPanel>
-            </ui:SettingsCard>
-
-            <ui:SettingsCard
-                Margin="0 14 0 0"
-                Description="{DynamicResource typingStartEnTooltip}"
-                Header="{DynamicResource typingStartEn}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xe8d3;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding Settings.AlwaysStartEn}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsCard
-                Margin="0 14 0 0"
-                Description="{DynamicResource ShouldUsePinyinToolTip}"
-                Header="{DynamicResource ShouldUsePinyin}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xe98a;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <ui:ToggleSwitch
-                    IsOn="{Binding ShouldUsePinyin}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}"
-                    ToolTip="{DynamicResource ShouldUsePinyinToolTip}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsExpander
+            <Expander
                 Margin="0 4 0 0"
-                Description="{DynamicResource ShouldUseDoublePinyinToolTip}"
-                Header="{DynamicResource ShouldUseDoublePinyin}"
-                Visibility="{ext:VisibleWhen {Binding ShouldUsePinyin},
-                                             IsEqualToBool=True}">
-                <ui:SettingsExpander.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xf085;" />
-                </ui:SettingsExpander.HeaderIcon>
+                Padding="0 4 0 0"
+                HorizontalAlignment="Stretch"
+                IsExpanded="False">
+                <Expander.Header>
+                    <StackPanel Orientation="Vertical">
+                        <TextBlock
+                            FontSize="14"
+                            FontWeight="SemiBold"
+                            Foreground="{DynamicResource Color05B}"
+                            Text="{DynamicResource settingsSectionAdvancedExternal}" />
+                        <TextBlock
+                            FontSize="12"
+                            Foreground="{DynamicResource Color04B}"
+                            Text="{DynamicResource settingsAdvancedExternalTip}" />
+                    </StackPanel>
+                </Expander.Header>
+                <StackPanel Margin="0 8 0 0">
+                    <ui:SettingsCard
+                        Margin="0 4 0 0"
+                        Description="{DynamicResource showUnknownSourceWarningToolTip}"
+                        Header="{DynamicResource showUnknownSourceWarning}">
+                        <ui:SettingsCard.HeaderIcon>
+                            <ui:FontIcon Glyph="&#xE7BA;" />
+                        </ui:SettingsCard.HeaderIcon>
 
-                <ui:ToggleSwitch
-                    IsOn="{Binding UseDoublePinyin}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}"
-                    ToolTip="{DynamicResource ShouldUseDoublePinyinToolTip}" />
-
-                <ui:SettingsExpander.Items>
-                    <ui:SettingsCard Header="{DynamicResource DoublePinyinSchema}">
-                        <ComboBox
-                            DisplayMemberPath="Display"
-                            ItemsSource="{Binding DoublePinyinSchemas}"
-                            SelectedValue="{Binding Settings.DoublePinyinSchema}"
-                            SelectedValuePath="Value" />
+                        <ui:ToggleSwitch
+                            IsOn="{Binding Settings.ShowUnknownSourceWarning}"
+                            OffContent="{DynamicResource disable}"
+                            OnContent="{DynamicResource enable}" />
                     </ui:SettingsCard>
-                </ui:SettingsExpander.Items>
-            </ui:SettingsExpander>
 
-            <ui:SettingsCard
-                Margin="0 4 0 0"
-                Description="{DynamicResource UsePolyphonicPhraseOverridesToolTip}"
-                Header="{DynamicResource UsePolyphonicPhraseOverrides}"
-                Visibility="{ext:VisibleWhen {Binding ShouldUsePinyin},
-                                             IsEqualToBool=True}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xF87E;" />
-                </ui:SettingsCard.HeaderIcon>
+                    <ui:SettingsCard
+                        Margin="0 4 0 0"
+                        Description="{DynamicResource autoUpdatePluginsToolTip}"
+                        Header="{DynamicResource autoUpdatePlugins}">
+                        <ui:SettingsCard.HeaderIcon>
+                            <ui:FontIcon Glyph="&#xecc5;" />
+                        </ui:SettingsCard.HeaderIcon>
 
-                <ui:ToggleSwitch
-                    IsOn="{Binding UsePolyphonicPhraseOverrides}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}"
-                    ToolTip="{DynamicResource UsePolyphonicPhraseOverridesToolTip}" />
-            </ui:SettingsCard>
+                        <ui:ToggleSwitch
+                            IsOn="{Binding Settings.AutoUpdatePlugins}"
+                            OffContent="{DynamicResource disable}"
+                            OnContent="{DynamicResource enable}" />
+                    </ui:SettingsCard>
 
-            <ui:SettingsCard
-                Margin="0 4 0 0"
-                Description="{DynamicResource ignoreAccentsToolTip}"
-                Header="{DynamicResource ignoreAccents}">
-                <ui:SettingsCard.HeaderIcon>
-                    <TextBlock Text="áé" />
-                </ui:SettingsCard.HeaderIcon>
+                    <ui:SettingsCard Margin="0 4 0 0" Header="{DynamicResource pythonFilePath}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox
+                                Width="300"
+                                Height="34"
+                                Text="{Binding Settings.PluginSettings.PythonExecutablePath, TargetNullValue='None'}" />
+                            <Button
+                                Height="34"
+                                Margin="10 0 0 0"
+                                Command="{Binding SelectPythonCommand}"
+                                Content="{DynamicResource select}" />
+                        </StackPanel>
+                    </ui:SettingsCard>
 
-                <ui:ToggleSwitch
-                    IsOn="{Binding IgnoreAccents}"
-                    OffContent="{DynamicResource disable}"
-                    OnContent="{DynamicResource enable}" />
-            </ui:SettingsCard>
-
-            <ui:SettingsCard Margin="0 14 0 0" Header="{DynamicResource language}">
-                <ui:SettingsCard.HeaderIcon>
-                    <ui:FontIcon Glyph="&#xf2b7;" />
-                </ui:SettingsCard.HeaderIcon>
-
-                <StackPanel Orientation="Horizontal">
-                    <ui:HyperlinkButton Content="{DynamicResource HelpUsTranslateFlow}" NavigateUri="{Binding Crowdin}" />
-                    <ComboBox
-                        MaxWidth="200"
-                        Margin="10 0 0 0"
-                        DisplayMemberPath="Display"
-                        ItemsSource="{Binding Languages}"
-                        SelectedValue="{Binding Language}"
-                        SelectedValuePath="LanguageCode" />
+                    <ui:SettingsCard Margin="0 4 0 0" Header="{DynamicResource nodeFilePath}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox
+                                Width="300"
+                                Height="34"
+                                Text="{Binding Settings.PluginSettings.NodeExecutablePath, TargetNullValue='None'}" />
+                            <Button
+                                Height="34"
+                                Margin="10 0 0 0"
+                                Command="{Binding SelectNodeCommand}"
+                                Content="{DynamicResource select}" />
+                        </StackPanel>
+                    </ui:SettingsCard>
                 </StackPanel>
-            </ui:SettingsCard>
-            <Border Visibility="{Binding KoreanIMERegistryKeyExists, Converter={StaticResource BoolToVisibilityConverter}}">
-                <ui:InfoBar
-                    Title="{DynamicResource KoreanImeTitle}"
-                    Margin="0 14 0 0"
-                    IsClosable="False"
-                    IsIconVisible="True"
-                    IsOpen="True"
-                    Message="{DynamicResource KoreanImeGuide}"
-                    Severity="Warning"
-                    Visibility="{Binding LegacyKoreanIMEEnabled, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverted, Mode=OneWay, UpdateSourceTrigger=PropertyChanged}" />
-            </Border>
-            <ikw:SimpleStackPanel Margin="0 14 0 0" Visibility="{Binding KoreanIMERegistryKeyExists, Converter={StaticResource BoolToVisibilityConverter}}">
-                <ui:SettingsCard Description="{DynamicResource KoreanImeRegistryTooltip}" Header="{DynamicResource KoreanImeRegistry}">
-                    <ui:SettingsCard.HeaderIcon>
-                        <ui:FontIcon Glyph="&#xe88b;" />
-                    </ui:SettingsCard.HeaderIcon>
-
-                    <ui:ToggleSwitch
-                        IsOn="{Binding LegacyKoreanIMEEnabled}"
-                        OffContent="{DynamicResource disable}"
-                        OnContent="{DynamicResource enable}" />
-                </ui:SettingsCard>
-                <ui:SettingsCard
-                    Margin="0 4 0 0"
-                    Description="{DynamicResource KoreanImeOpenLinkToolTip}"
-                    Header="{DynamicResource KoreanImeOpenLink}">
-                    <ui:SettingsCard.HeaderIcon>
-                        <ui:FontIcon Glyph="&#xe8d3;" />
-                    </ui:SettingsCard.HeaderIcon>
-
-                    <Button Command="{Binding OpenImeSettingsCommand}" Content="{DynamicResource KoreanImeOpenLinkButton}" />
-                </ui:SettingsCard>
-            </ikw:SimpleStackPanel>
+            </Expander>
         </VirtualizingStackPanel>
     </ui:ScrollViewerEx>
 </ui:Page>

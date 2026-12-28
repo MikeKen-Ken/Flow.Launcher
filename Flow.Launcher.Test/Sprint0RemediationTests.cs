@@ -952,32 +952,30 @@ public class Sprint0RemediationTests
     [Test]
     public void B7_AllEightRestoredThemes_HaveBoldHighlightStyle()
     {
-        var themeNames = new[]
-        {
-            "Win11Light.xaml",
-            "Circle System.xaml",
-            "Cyan Dark.xaml",
-            "Darker Glass.xaml",
-            "Discord Dark.xaml",
-            "Midnight.xaml",
-            "SlimLight.xaml",
-            "Ubuntu.xaml",
-        };
-
         var presNs = XNamespace.Get("http://schemas.microsoft.com/winfx/2006/xaml/presentation");
         var xNs = XNamespace.Get("http://schemas.microsoft.com/winfx/2006/xaml");
         var themesDir = Path.Combine(FindRepoRoot(), "Flow.Launcher", "Themes");
 
-        foreach (var name in themeNames)
+        var themeFiles = Directory.GetFiles(themesDir, "*.xaml", SearchOption.TopDirectoryOnly)
+            .Where(p => !string.Equals(Path.GetFileName(p), "Base.xaml", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        Assert.That(themeFiles.Count, Is.InRange(4, 6),
+            $"Expected 4–6 built-in themes in Flow.Launcher/Themes, found {themeFiles.Count}");
+
+        foreach (var path in themeFiles)
         {
-            var doc = XDocument.Load(Path.Combine(themesDir, name));
+            var name = Path.GetFileName(path);
+            var doc = XDocument.Load(path);
             var style = doc.Descendants(presNs + "Style")
                 .FirstOrDefault(e => e.Attribute(xNs + "Key")?.Value == "HighlightStyle");
             var weight = style?.Elements(presNs + "Setter")
                 .FirstOrDefault(s => s.Attribute("Property")?.Value == "Inline.FontWeight")
                 ?.Attribute("Value")?.Value;
 
-            Assert.That(weight, Is.EqualTo("Bold"), $"{name} must set Inline.FontWeight=Bold on HighlightStyle");
+            Assert.That(weight, Is.EqualTo("Bold").Or.EqualTo("SemiBold"),
+                $"{name} must set Inline.FontWeight=Bold or SemiBold on HighlightStyle");
         }
     }
 

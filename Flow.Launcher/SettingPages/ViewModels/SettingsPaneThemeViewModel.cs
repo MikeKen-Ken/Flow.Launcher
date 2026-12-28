@@ -515,15 +515,15 @@ public partial class SettingsPaneThemeViewModel : BaseModel, IDisposable
     {
         SelectedQueryBoxFont = new FontFamily(DefaultFont);
         SelectedQueryBoxFontFaces = new FamilyTypeface { Stretch = FontStretches.Normal, Weight = FontWeights.Normal, Style = FontStyles.Normal };
-        QueryBoxFontSize = 16;
+        QueryBoxFontSize = 18;
 
         SelectedResultFont = new FontFamily(DefaultFont);
         SelectedResultFontFaces = new FamilyTypeface { Stretch = FontStretches.Normal, Weight = FontWeights.Normal, Style = FontStyles.Normal };
-        ResultItemFontSize = 16;
+        ResultItemFontSize = 15;
 
         SelectedResultSubFont = new FontFamily(DefaultFont);
         SelectedResultSubFontFaces = new FamilyTypeface { Stretch = FontStretches.Normal, Weight = FontWeights.Normal, Style = FontStyles.Normal };
-        ResultSubItemFontSize = 13;
+        ResultSubItemFontSize = 12.5;
 
         WindowHeightSize = 42;
         ItemHeightSize = 58;

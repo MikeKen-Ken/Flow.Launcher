@@ -1,36 +1,96 @@
-﻿<ResourceDictionary
+﻿<!--
+    Name: Darker
+    IsDark: True
+    HasBlur: False
+-->
+<ResourceDictionary
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:system="clr-namespace:System;assembly=mscorlib">
     <ResourceDictionary.MergedDictionaries>
         <ResourceDictionary Source="pack://application:,,,/Themes/Base.xaml" />
     </ResourceDictionary.MergedDictionaries>
+    <system:Boolean x:Key="ThemeBlurEnabled">False</system:Boolean>
+    <system:String x:Key="SystemBG">Dark</system:String>
+    <Color x:Key="LightBG">#FF242427</Color>
+    <Color x:Key="DarkBG">#FF242427</Color>
+
+    <!--  Theme-scoped semantic tokens (isolated from OS ColorScheme)  -->
+    <SolidColorBrush x:Key="SurfaceChromeBrush" Color="#242427" />
+    <SolidColorBrush x:Key="SurfaceElevationBrush" Color="#2E2E33" />
+    <SolidColorBrush x:Key="ControlFillBrush" Color="#38383E" />
+    <SolidColorBrush x:Key="ControlHoverBrush" Color="#45454D" />
+    <SolidColorBrush x:Key="ControlPressedBrush" Color="#53535C" />
+    <SolidColorBrush x:Key="BorderSubtleBrush" Color="#3E3E44" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#F4F4F6" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#B6BAC4" />
+    <SolidColorBrush x:Key="TextTertiaryBrush" Color="#B6BAC4" />
+    <SolidColorBrush x:Key="AccentFillBrush" Color="#5CAEFF" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#141416" />
+    <SolidColorBrush x:Key="DeleteHistoryButtonForeground" Color="#B6BAC4" />
+    <SolidColorBrush x:Key="DeleteHistoryHoverBackground" Color="#45454D" />
+    <SolidColorBrush x:Key="DeleteHistoryPressedBackground" Color="#53535C" />
+    <SolidColorBrush x:Key="ResultItemHoverBackground" Color="#2F2F34" />
+    <SolidColorBrush x:Key="ScrollBarThumbBrush" Color="#787B85" />
+    <SolidColorBrush x:Key="HistoryDestructiveBackground" Color="#433519" />
+    <SolidColorBrush x:Key="HistoryDestructiveForeground" Color="#FFD166" />
+    <SolidColorBrush x:Key="HistoryExecuteBackground" Color="#123B5D" />
+    <SolidColorBrush x:Key="HistoryExecuteForeground" Color="#8CCBFF" />
+    <SolidColorBrush x:Key="HistoryCommandForeground" Color="#8CCBFF" />
+    <SolidColorBrush x:Key="MarkdownBodyForeground" Color="#D4D6DC" />
+    <SolidColorBrush x:Key="MarkdownHeadingForeground" Color="#F4F4F6" />
+    <SolidColorBrush x:Key="MarkdownCodeBackground" Color="#1B1B1E" />
+    <SolidColorBrush x:Key="MarkdownCodeForeground" Color="#E6E8EE" />
+    <SolidColorBrush x:Key="MarkdownCodeBorderBrush" Color="#3E3E44" />
+    <SolidColorBrush x:Key="MarkdownAccentBrush" Color="#8CCBFF" />
+    <SolidColorBrush x:Key="ItemTitleSelectedForeground" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ItemSubTitleSelectedForeground" Color="#CFD3DC" />
+    <SolidColorBrush x:Key="ItemGlyphSelectedForeground" Color="#F4F4F6" />
+    <SolidColorBrush x:Key="ItemHotkeySelectedForeground" Color="#CFD3DC" />
+    <SolidColorBrush x:Key="ItemHotkeyBGSelectedBackground" Color="#38383E" />
+
     <Thickness x:Key="ResultMargin">0 0 0 8</Thickness>
+    <CornerRadius x:Key="ItemRadius">4</CornerRadius>
+    <system:Double x:Key="ResultItemHeight">58</system:Double>
     <Style
         x:Key="ItemGlyph"
         BasedOn="{StaticResource BaseGlyphStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#ffffff" />
+        <Setter Property="Foreground" Value="#F4F4F6" />
+    </Style>
+    <Style
+        x:Key="ItemGlyphSelectedStyle"
+        BasedOn="{StaticResource BaseGlyphSelectedStyle}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#F4F4F6" />
     </Style>
     <Style
         x:Key="QueryBoxStyle"
         BasedOn="{StaticResource BaseQueryBoxStyle}"
         TargetType="{x:Type TextBox}">
-        <Setter Property="SelectionBrush" Value="#6e6e6e" />
-        <Setter Property="SelectionBrush" Value="#4D4D4D" />
+        <Setter Property="SelectionBrush" Value="#5A5D66" />
+        <Setter Property="Foreground" Value="#F4F4F6" />
+        <Setter Property="CaretBrush" Value="#F4F4F6" />
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="Height" Value="42" />
     </Style>
 
     <Style
         x:Key="QuerySuggestionBoxStyle"
         BasedOn="{StaticResource BaseQuerySuggestionBoxStyle}"
         TargetType="{x:Type TextBox}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="#B6BAC4" />
+        <Setter Property="FontSize" Value="18" />
+        <Setter Property="Height" Value="42" />
     </Style>
     <Style
         x:Key="WindowBorderStyle"
         BasedOn="{StaticResource BaseWindowBorderStyle}"
         TargetType="{x:Type Border}">
-        <Setter Property="Background" Value="#2F2F2F" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="#3E3E44" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusWindow}" />
+        <Setter Property="Background" Value="#242427" />
     </Style>
 
     <Style
@@ -43,36 +103,59 @@
         BasedOn="{StaticResource BasePendingLineStyle}"
         TargetType="{x:Type Line}" />
 
+    <Style x:Key="HighlightStyle">
+        <Setter Property="Inline.FontWeight" Value="Bold" />
+    </Style>
+
     <!--  Item Style  -->
     <Style
         x:Key="ItemTitleStyle"
         BasedOn="{StaticResource BaseItemTitleStyle}"
-        TargetType="{x:Type TextBlock}" />
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#F4F4F6" />
+        <Setter Property="FontSize" Value="15" />
+    </Style>
     <Style
         x:Key="ItemSubTitleStyle"
         BasedOn="{StaticResource BaseItemSubTitleStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="#B6BAC4" />
+        <Setter Property="FontSize" Value="12.5" />
     </Style>
     <Style
         x:Key="ItemTitleSelectedStyle"
         BasedOn="{StaticResource BaseItemTitleSelectedStyle}"
         TargetType="{x:Type TextBlock}">
         <Setter Property="Cursor" Value="Arrow" />
+        <Setter Property="Foreground" Value="#FFFFFF" />
+        <Setter Property="FontSize" Value="15" />
     </Style>
     <Style
         x:Key="ItemSubTitleSelectedStyle"
         BasedOn="{StaticResource BaseItemSubTitleSelectedStyle}"
         TargetType="{x:Type TextBlock}">
-        <Setter Property="Foreground" Value="#8f8f8f" />
+        <Setter Property="Foreground" Value="#CFD3DC" />
+        <Setter Property="FontSize" Value="12.5" />
         <Setter Property="Cursor" Value="Arrow" />
     </Style>
-    <SolidColorBrush x:Key="ItemSelectedBackgroundColor">#4d4d4d</SolidColorBrush>
+    <SolidColorBrush x:Key="ItemSelectedBackgroundColor">#3A3C42</SolidColorBrush>
     <Style
         x:Key="ItemImageSelectedStyle"
         BasedOn="{StaticResource BaseItemImageSelectedStyle}"
         TargetType="{x:Type Image}">
         <Setter Property="Cursor" Value="Arrow" />
+    </Style>
+    <Style
+        x:Key="ItemHotkeyStyle"
+        BasedOn="{StaticResource BaseItemHotkeyStyle}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#B6BAC4" />
+    </Style>
+    <Style
+        x:Key="ItemHotkeySelectedStyle"
+        BasedOn="{StaticResource BaseItemHotkeySelectedStyle}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#CFD3DC" />
     </Style>
 
     <!--  button style in the middle of the scrollbar  -->
@@ -97,7 +180,7 @@
         x:Key="SeparatorStyle"
         BasedOn="{StaticResource BaseSeparatorStyle}"
         TargetType="{x:Type Rectangle}">
-        <Setter Property="Fill" Value="#3b3b3b" />
+        <Setter Property="Fill" Value="#3E3E44" />
         <Setter Property="Height" Value="1" />
         <Setter Property="Margin" Value="8 0 8 8" />
     </Style>
@@ -105,6 +188,24 @@
         x:Key="PreviewBorderStyle"
         BasedOn="{StaticResource BasePreviewBorderStyle}"
         TargetType="{x:Type Border}">
-        <Setter Property="BorderBrush" Value="#3b3b3b" />
+        <Setter Property="BorderBrush" Value="#3E3E44" />
+    </Style>
+    <Style
+        x:Key="PreviewItemTitleStyle"
+        BasedOn="{StaticResource BasePreviewItemTitleStyle}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#F4F4F6" />
+    </Style>
+    <Style
+        x:Key="PreviewItemSubTitleStyle"
+        BasedOn="{StaticResource BasePreviewItemSubTitleStyle}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#B6BAC4" />
+    </Style>
+    <Style
+        x:Key="PreviewGlyph"
+        BasedOn="{StaticResource BasePreviewGlyph}"
+        TargetType="{x:Type TextBlock}">
+        <Setter Property="Foreground" Value="#F4F4F6" />
     </Style>
 </ResourceDictionary>

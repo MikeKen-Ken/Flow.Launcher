@@ -149,9 +149,9 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         /* Appearance Settings. It should be separated from the setting later.*/
         public double WindowHeightSize { get; set; } = 42;
         public double ItemHeightSize { get; set; } = 58;
-        public double QueryBoxFontSize { get; set; } = 16;
-        public double ResultItemFontSize { get; set; } = 16;
-        public double ResultSubItemFontSize { get; set; } = 13;
+        public double QueryBoxFontSize { get; set; } = 18;
+        public double ResultItemFontSize { get; set; } = 15;
+        public double ResultSubItemFontSize { get; set; } = 12.5;
         public string QueryBoxFont { get; set; } = Win32Helper.GetSystemDefaultFont();
         public string QueryBoxFontStyle { get; set; }
         public string QueryBoxFontWeight { get; set; }
@@ -183,7 +183,7 @@ namespace Flow.Launcher.Infrastructure.UserSettings
         public bool ShowBadges { get; set; } = true;
         public bool ShowBadgesGlobalOnly { get; set; } = false;
 
-        private string _settingWindowFont { get; set; } = Win32Helper.GetSystemDefaultFont(false);
+        private string _settingWindowFont { get; set; } = Win32Helper.GetSystemDefaultFont();
         public string SettingWindowFont
         {
             get => _settingWindowFont;
@@ -289,7 +289,7 @@ namespace Flow.Launcher.Infrastructure.UserSettings
 
         public bool AutoRestartAfterChanging { get; set; } = false;
         public bool ShowUnknownSourceWarning { get; set; } = true;
-        public bool AutoUpdatePlugins { get; set; } = true;
+        public bool AutoUpdatePlugins { get; set; } = false;
 
         public int CustomExplorerIndex { get; set; } = 0;
 
@@ -614,9 +614,6 @@ namespace Flow.Launcher.Infrastructure.UserSettings
             new BuiltinShortcutModel("{active_explorer_path}", "shortcut_active_explorer_path", FileExplorerHelper.GetActiveExplorerPath)
         };
 
-        public bool DontPromptUpdateMsg { get; set; }
-        public bool EnableUpdateLog { get; set; }
-
         public bool StartFlowLauncherOnSystemStartup { get; set; } = false;
         public bool UseLogonTaskForStartup { get; set; } = false;
         public bool HideOnStartup { get; set; } = true;
@@ -633,7 +630,6 @@ namespace Flow.Launcher.Infrastructure.UserSettings
                 }
             }
         }
-        public bool LeaveCmdOpen { get; set; }
         public bool HideWhenDeactivated { get; set; } = true;
         public bool ShowTaskbarWhenInvoked { get; set; } = false;
 
@@ -758,6 +754,8 @@ namespace Flow.Launcher.Infrastructure.UserSettings
                 new("F5", "ReloadPluginHotkey"),
                 new("Alt+Home", "HotkeySelectFirstResult"),
                 new("Alt+End", "HotkeySelectLastResult"),
+                new("Alt+PageUp", "PreviewScrollUpHotkey"),
+                new("Alt+PageDown", "PreviewScrollDownHotkey"),
                 new("Ctrl+R", "HotkeyRequery"),
                 new("Ctrl+OemCloseBrackets", "QuickWidthHotkey"),
                 new("Ctrl+OemOpenBrackets", "QuickWidthHotkey"),

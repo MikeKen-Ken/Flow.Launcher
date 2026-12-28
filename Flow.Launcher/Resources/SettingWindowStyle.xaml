@@ -37,7 +37,7 @@
         <Setter Property="Background" Value="{DynamicResource Color00B}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Color03B}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
         <Setter Property="Margin" Value="0 5 0 0" />
         <Setter Property="Padding" Value="0 15 0 15" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -110,13 +110,13 @@
                         Background="{DynamicResource Color12B}"
                         BorderBrush="{DynamicResource Color03B}"
                         BorderThickness="1 1 1 0"
-                        CornerRadius="4"
+                        CornerRadius="{DynamicResource RadiusControl}"
                         SnapsToDevicePixels="true">
                         <Border
                             x:Name="Bd2"
                             BorderBrush="{DynamicResource Color14B}"
                             BorderThickness="0 0 0 2"
-                            CornerRadius="4">
+                            CornerRadius="{DynamicResource RadiusControl}">
                             <ContentPresenter
                                 HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                 VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
@@ -159,7 +159,7 @@
                         Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="5"
+                        CornerRadius="{DynamicResource RadiusCard}"
                         UseLayoutRounding="True">
                         <ContentPresenter
                             HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
@@ -176,7 +176,7 @@
                             </MultiTrigger.Conditions>
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Color07B}" />
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Color03B}" />
-                            <Setter TargetName="Bd" Property="CornerRadius" Value="5" />
+                            <Setter TargetName="Bd" Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
                         </MultiTrigger>
                         <MultiTrigger>
                             <MultiTrigger.Conditions>
@@ -194,7 +194,7 @@
                             </MultiTrigger.Conditions>
                             <Setter TargetName="Bd" Property="Background" Value="{DynamicResource Color00B}" />
                             <Setter TargetName="Bd" Property="BorderBrush" Value="{DynamicResource Color03B}" />
-                            <Setter TargetName="Bd" Property="CornerRadius" Value="5" />
+                            <Setter TargetName="Bd" Property="CornerRadius" Value="{DynamicResource RadiusCard}" />
                             <Setter TargetName="Bd" Property="Margin" Value="0 0 0 0" />
                         </MultiTrigger>
                         <Trigger Property="IsEnabled" Value="False">
@@ -212,7 +212,7 @@
         BasedOn="{StaticResource DefaultListBoxStyle}"
         TargetType="{x:Type ListBox}">
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Background" Value="{DynamicResource Color01B}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="0 0 0 0" />
         <Setter Property="Template">
             <Setter.Value>
@@ -272,7 +272,7 @@
                         Background="{TemplateBinding Background}"
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
-                        CornerRadius="5"
+                        CornerRadius="{DynamicResource RadiusCard}"
                         SnapsToDevicePixels="True"
                         UseLayoutRounding="True">
                         <ContentPresenter
@@ -293,7 +293,7 @@
         BasedOn="{StaticResource DefaultListBoxStyle}"
         TargetType="{x:Type ListBox}">
         <Setter Property="BorderBrush" Value="Transparent" />
-        <Setter Property="Background" Value="{DynamicResource Color01B}" />
+        <Setter Property="Background" Value="Transparent" />
         <Setter Property="Padding" Value="0 0 0 0" />
         <Setter Property="Template">
             <Setter.Value>
