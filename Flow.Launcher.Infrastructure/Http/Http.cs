@@ -42,10 +42,9 @@ namespace Flow.Launcher.Infrastructure.Http
 
         static Http()
         {
-            // need to be added so it would work on a win10 machine
+            // Delegate TLS protocol selection to the OS/SChannel defaults (TLS 1.2/1.3) and never enable deprecated TLS 1.0/1.1.
             ServicePointManager.Expect100Continue = true;
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls
-                | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls12;
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.SystemDefault;
 
             client.DefaultRequestHeaders.Add("User-Agent", UserAgent);
         }

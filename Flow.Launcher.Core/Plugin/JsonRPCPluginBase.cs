@@ -112,6 +112,8 @@ namespace Flow.Launcher.Core.Plugin
             nameof(IPublicAPI.OpenSettingDialog),
         };
 
+        internal static IReadOnlySet<string> AllowedApiMethods => AllowedPublicApiMethods;
+
         protected void ExecuteFlowLauncherAPI(string method, object[] parameters)
         {
             if (string.IsNullOrWhiteSpace(method) || !AllowedPublicApiMethods.Contains(method))

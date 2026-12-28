@@ -1,3 +1,8 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Flow.Launcher.Plugin.Explorer;
 using Flow.Launcher.Plugin.Explorer.Search.DirectoryInfo;
 using Flow.Launcher.Plugin.Explorer.Search.Everything;
@@ -87,6 +92,8 @@ public class EverythingUpdateServiceTest
     }
 
     [TestCase(@"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\winget.exe", true)]
+    [TestCase(@"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\SubDir\winget.exe", false)]
+    [TestCase(@"C:\Users\Alice\AppData\Local\Microsoft\WindowsApps\a\b\winget.exe", false)]
     [TestCase(@"C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_1.0_x64\winget.exe", true)]
     [TestCase(@"C:\Windows\System32\winget.exe", true)]
     [TestCase(@"C:\Users\Alice\Downloads\winget.exe", false)]
@@ -128,5 +135,44 @@ public class EverythingUpdateServiceTest
     public void IsUpgradePackageIdAllowed_AllowsOnlyKnownVoidtoolsPackages(string packageId, bool expected)
     {
         Assert.That(EverythingUpdateService.IsUpgradePackageIdAllowed(packageId), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void RunWingetCommandAsync_WhenProcessHangs_ThrowsTimeoutExceptionAndKillsProcess()
+    {
+        var cmdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        var sw = Stopwatch.StartNew();
+
+        var ex = Assert.ThrowsAsync<TimeoutException>(async () =>
+            await EverythingUpdateService.RunWingetCommandAsync(
+                cmdPath,
+                "/c ping -n 30 127.0.0.1 >nul",
+                CancellationToken.None,
+                TimeSpan.FromMilliseconds(200)));
+
+        sw.Stop();
+        Assert.Multiple(() =>
+        {
+            Assert.That(ex, Is.Not.Null);
+            Assert.That(sw.ElapsedMilliseconds, Is.LessThan(3000));
+        });
+    }
+
+    [Test]
+    public void RunWingetCommandAsync_WhenCallerTokenCancelled_ThrowsOperationCanceledException()
+    {
+        var cmdPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe");
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        var sw = Stopwatch.StartNew();
+
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await EverythingUpdateService.RunWingetCommandAsync(
+                cmdPath,
+                "/c ping -n 30 127.0.0.1 >nul",
+                cts.Token,
+                TimeSpan.FromSeconds(30)));
+
+        sw.Stop();
+        Assert.That(sw.ElapsedMilliseconds, Is.LessThan(3000));
     }
 }

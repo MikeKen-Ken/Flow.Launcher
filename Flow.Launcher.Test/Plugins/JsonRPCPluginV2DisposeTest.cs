@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Core.Plugin;
+using Flow.Launcher.Core.Plugin.JsonRPCV2Models;
 using Flow.Launcher.Plugin;
 using Moq;
 using NUnit.Framework;
@@ -82,6 +83,55 @@ public class JsonRPCPluginV2DisposeTest
                 Assert.That(sw.ElapsedMilliseconds, Is.LessThan(2000), "DisposeJsonRPCAsync must time out hung close RPC.");
                 Assert.That(clientRpc.IsDisposed, Is.True);
                 Assert.That(rpcField, Is.Null);
+            });
+        }
+        finally
+        {
+            listener.Stop();
+        }
+    }
+
+    [Test]
+    public async Task JsonRPCPublicAPI_LiveStreamJsonRpc_RejectsPrivilegedMethodsAndAllowsSafeMethodsAsync()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            var acceptTask = listener.AcceptTcpClientAsync();
+            using var client = new TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, port);
+            using var server = await acceptTask;
+
+            await using var clientStream = client.GetStream();
+            await using var serverStream = server.GetStream();
+
+            var apiMock = new Mock<IPublicAPI>();
+            using var serverRpc = new JsonRpc(serverStream, serverStream, new JsonRPCPublicAPI(apiMock.Object));
+            serverRpc.StartListening();
+
+            using var clientRpc = new JsonRpc(clientStream, clientStream);
+            clientRpc.StartListening();
+
+            Assert.ThrowsAsync<RemoteMethodNotFoundException>(async () =>
+                await clientRpc.InvokeAsync("ShellRun", "calc.exe", "cmd.exe"));
+            Assert.ThrowsAsync<RemoteMethodNotFoundException>(async () =>
+                await clientRpc.InvokeAsync("UninstallPluginAsync", new object[] { null, false }));
+            Assert.ThrowsAsync<RemoteMethodNotFoundException>(async () =>
+                await clientRpc.InvokeAsync("OpenUrl", "https://example.com"));
+
+            await clientRpc.InvokeAsync("ChangeQuery", "search-term", true);
+            await clientRpc.InvokeAsync("ShowMsgError", "Title", "Detail");
+            await clientRpc.InvokeAsync("ShowMsg", "MsgTitle", "MsgSub", "", true);
+
+            Assert.Multiple(() =>
+            {
+                apiMock.Verify(a => a.ShellRun(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+                apiMock.Verify(a => a.OpenUrl(It.IsAny<string>(), It.IsAny<bool?>()), Times.Never);
+                apiMock.Verify(a => a.ChangeQuery("search-term", true), Times.Once);
+                apiMock.Verify(a => a.ShowMsgError("Title", "Detail"), Times.Once);
+                apiMock.Verify(a => a.ShowMsg("MsgTitle", "MsgSub", "", true), Times.Once);
             });
         }
         finally

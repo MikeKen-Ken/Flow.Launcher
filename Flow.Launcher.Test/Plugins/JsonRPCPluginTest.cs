@@ -1,9 +1,12 @@
 ﻿using NUnit.Framework;
 using NUnit.Framework.Legacy;
 using Flow.Launcher.Core.Plugin;
+using Flow.Launcher.Core.Plugin.JsonRPCV2Models;
 using Flow.Launcher.Plugin;
+using Moq;
 using System.Threading.Tasks;
 using System.IO;
+using System.Reflection;
 using System.Threading;
 using System.Text;
 using System.Text.Json;
@@ -205,6 +208,70 @@ namespace Flow.Launcher.Test.Plugins
 
             ClassicAssert.AreEqual("game-id", contextData[0].GetString());
             ClassicAssert.AreEqual(42, contextData[1].GetInt32());
+        }
+
+        [Test]
+        public void JsonRPCPublicAPI_ExposesOnlyAllowlistedMethodsAndBlocksPrivilegedMethods()
+        {
+            var publicMethods = typeof(JsonRPCPublicAPI)
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+
+            var disallowedOnV2 = publicMethods
+                .Select(m => m.Name)
+                .Where(name => !JsonRPCPluginBase.AllowedApiMethods.Contains(name))
+                .Distinct()
+                .ToList();
+
+            var forbiddenNames = new[]
+            {
+                nameof(IPublicAPI.ShellRun),
+                nameof(IPublicAPI.UninstallPluginAsync),
+                nameof(IPublicAPI.InstallPlugin),
+                nameof(IPublicAPI.UpdatePluginAsync),
+                nameof(IPublicAPI.OpenUrl),
+                nameof(IPublicAPI.OpenWebUrl),
+                nameof(IPublicAPI.OpenAppUri),
+                nameof(IPublicAPI.OpenDirectory),
+                nameof(IPublicAPI.RestartApp),
+                nameof(IPublicAPI.SaveAppAllSettings),
+                nameof(IPublicAPI.ReloadAllPluginData),
+                "ReloadAllPluginDataAsync",
+                nameof(IPublicAPI.HttpDownloadAsync),
+                nameof(IPublicAPI.HttpGetStringAsync),
+                nameof(IPublicAPI.HttpGetStreamAsync),
+                nameof(IPublicAPI.AddActionKeyword),
+                nameof(IPublicAPI.RemoveActionKeyword),
+                nameof(IPublicAPI.OpenPluginSettingsWindow),
+                nameof(IPublicAPI.GetAllPlugins),
+                nameof(IPublicAPI.SavePluginCaches)
+            };
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(disallowedOnV2, Is.Empty, "JsonRPCPublicAPI must not expose methods outside AllowedApiMethods.");
+                foreach (var forbidden in forbiddenNames)
+                {
+                    Assert.That(
+                        typeof(JsonRPCPublicAPI).GetMethod(forbidden, BindingFlags.Public | BindingFlags.Instance),
+                        Is.Null,
+                        $"Forbidden method '{forbidden}' must not be exposed on JsonRPCPublicAPI.");
+                }
+                Assert.That(publicMethods.Count(m => m.Name == nameof(JsonRPCPublicAPI.ShowMsg)), Is.EqualTo(1));
+            });
+        }
+
+        [Test]
+        public void ExecuteFlowLauncherAPI_BlocksPrivilegedMethodAndAllowsSafeMethod()
+        {
+            var apiMock = new Mock<IPublicAPI>();
+            Context = new PluginInitContext(new PluginMetadata { Name = "TestV1Plugin" }, apiMock.Object);
+
+            ExecuteFlowLauncherAPI(nameof(IPublicAPI.ShellRun), new object[] { "calc.exe", "cmd.exe" });
+            ExecuteFlowLauncherAPI(nameof(IPublicAPI.ChangeQuery), new object[] { "hello", true });
+
+            apiMock.Verify(a => a.ShellRun(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
+            apiMock.Verify(a => a.LogWarn(nameof(JsonRPCPluginBase), It.IsAny<string>(), It.IsAny<string>()), Times.Once);
+            apiMock.Verify(a => a.ChangeQuery("hello", true), Times.Once);
         }
     }
 }

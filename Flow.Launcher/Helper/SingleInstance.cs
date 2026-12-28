@@ -51,6 +51,10 @@ namespace Flow.Launcher.Helper
         /// </summary>
         internal static Mutex SingleInstanceMutex { get; set; }
 
+        private static readonly object _lifecycleLock = new();
+        private static CancellationTokenSource _serverCts;
+        internal static Task RemoteServiceTask { get; private set; }
+
         #endregion
 
         #region Public Methods
@@ -70,26 +74,63 @@ namespace Flow.Launcher.Helper
             // Create mutex based on unique application Id to check if this is the first instance of the application.
             // Explorer launches a normal-integrity process. An elevated Flow must still be openable by that process.
             bool firstInstance;
+            Mutex mutex = null;
             try
             {
-                SingleInstanceMutex = new Mutex(true, applicationIdentifier, out firstInstance);
+                mutex = new Mutex(true, applicationIdentifier, out firstInstance);
                 if (firstInstance)
-                    SingleInstanceNativeMethods.AllowMediumIntegrityClients(SingleInstanceMutex.SafeWaitHandle);
+                {
+                    SingleInstanceNativeMethods.AllowMediumIntegrityClients(mutex.SafeWaitHandle);
+                }
+                else
+                {
+                    mutex.Dispose();
+                    mutex = null;
+                }
             }
             catch (UnauthorizedAccessException)
             {
                 // The running instance was started elevated before its mutex allowed medium-integrity clients.
+                mutex?.Dispose();
+                mutex = null;
                 firstInstance = false;
             }
 
             if (firstInstance)
             {
-                _ = CreateRemoteServiceAsync(channelName);
+                StartRemoteService(channelName, mutex);
                 return true;
             }
 
+            lock (_lifecycleLock)
+            {
+                SingleInstanceMutex = null;
+            }
             SignalFirstInstance(channelName, Environment.GetCommandLineArgs());
             return false;
+        }
+
+        internal static Task StartRemoteService(string channelName, Mutex mutex = null)
+        {
+            CancellationTokenSource previousCts;
+            Task remoteTask;
+            lock (_lifecycleLock)
+            {
+                if (mutex != null)
+                {
+                    SingleInstanceMutex = mutex;
+                }
+
+                previousCts = _serverCts;
+                var cts = new CancellationTokenSource();
+                var serverToken = cts.Token;
+                _serverCts = cts;
+                remoteTask = CreateRemoteServiceAsync(channelName, serverToken);
+                RemoteServiceTask = remoteTask;
+            }
+
+            DisposeCancellationTokenSource(previousCts);
+            return remoteTask;
         }
 
         /// <summary>
@@ -97,7 +138,54 @@ namespace Flow.Launcher.Helper
         /// </summary>
         public static void Cleanup()
         {
-            SingleInstanceMutex?.ReleaseMutex();
+            CancellationTokenSource cts;
+            Mutex mutex;
+            lock (_lifecycleLock)
+            {
+                cts = _serverCts;
+                _serverCts = null;
+                mutex = SingleInstanceMutex;
+                SingleInstanceMutex = null;
+            }
+
+            DisposeCancellationTokenSource(cts);
+
+            if (mutex != null)
+            {
+                try
+                {
+                    mutex.ReleaseMutex();
+                }
+                catch (ApplicationException)
+                {
+                    // Cleanup may run from a non-owning thread (e.g. ProcessExit or shutdown worker).
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                finally
+                {
+                    mutex.Dispose();
+                }
+            }
+        }
+
+        private static void DisposeCancellationTokenSource(CancellationTokenSource cts)
+        {
+            if (cts == null)
+                return;
+
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
         }
 
         #endregion
@@ -109,46 +197,68 @@ namespace Flow.Launcher.Helper
         /// Once receives signal from client, will activate first instance.
         /// </summary>
         /// <param name="channelName">Application's IPC channel name.</param>
-        private static async Task CreateRemoteServiceAsync(string channelName)
+        internal static async Task CreateRemoteServiceAsync(string channelName, CancellationToken cancellationToken = default)
         {
-            while (true)
+            while (!cancellationToken.IsCancellationRequested)
             {
                 try
                 {
-                    await ServeConnectionAsync(channelName);
+                    await ServeConnectionAsync(channelName, cancellationToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                {
+                    break;
                 }
                 catch (Exception)
                 {
                     // Keep the activation channel available after transient pipe or dispatcher failures.
-                    await Task.Delay(ServerRetryDelayMs);
+                    try
+                    {
+                        await Task.Delay(ServerRetryDelayMs, cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
                 }
             }
         }
 
-        private static async Task ServeConnectionAsync(string channelName)
+        private static async Task ServeConnectionAsync(string channelName, CancellationToken cancellationToken)
         {
             // Created with a medium integrity label. An elevated instance would otherwise stamp a
             // high label, and Explorer's normal-integrity launch is denied before it can ask this
             // instance to show the window.
             using NamedPipeServerStream pipeServer = SingleInstanceNativeMethods.CreateInboundPipe(channelName);
 
-            await pipeServer.WaitForConnectionAsync();
+            await pipeServer.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
 
             string[] args = [];
             try
             {
                 using var timeout = new CancellationTokenSource(PayloadReadTimeoutMs);
-                args = await ReadArgsAsync(pipeServer, timeout.Token);
+                using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+                args = await ReadArgsAsync(pipeServer, linkedCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                return;
             }
             catch (Exception)
             {
                 // Still activate the first instance if the payload is invalid or incomplete.
             }
 
+            if (cancellationToken.IsCancellationRequested)
+                return;
+
             var capturedArgs = args;
             var application = Application.Current;
-            if (application != null)
-                await application.Dispatcher.InvokeAsync(() => ActivateFirstInstance(capturedArgs));
+            var dispatcher = application?.Dispatcher;
+            if (dispatcher != null && !dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            {
+                await dispatcher.InvokeAsync(() => ActivateFirstInstance(capturedArgs));
+            }
         }
 
         /// <summary>

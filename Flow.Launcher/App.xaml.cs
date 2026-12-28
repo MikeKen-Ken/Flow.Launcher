@@ -155,38 +155,45 @@ namespace Flow.Launcher
             {
                 try
                 {
-                    ImportExportPendingApply.ApplyIfNeeded();
-                }
-                catch (Exception e)
-                {
-                    Log.Error(nameof(App), $"Failed to apply pending import package: {e.Message}");
-                }
+                    try
+                    {
+                        ImportExportPendingApply.ApplyIfNeeded();
+                    }
+                    catch (Exception e)
+                    {
+                        Log.Error(nameof(App), $"Failed to apply pending import package: {e.Message}");
+                    }
 
-                // Initialize settings so that we can get language code
-                try
-                {
-                    var storage = new FlowLauncherJsonStorage<Settings>();
-                    _settings = storage.Load();
-                    _settings.SetStorage(storage);
-                }
-                catch (Exception e)
-                {
-                    ShowErrorMsgBoxAndFailFast("Cannot load setting storage, please check local data directory", e);
-                    return;
-                }
+                    // Initialize settings so that we can get language code
+                    try
+                    {
+                        var storage = new FlowLauncherJsonStorage<Settings>();
+                        _settings = storage.Load();
+                        _settings.SetStorage(storage);
+                    }
+                    catch (Exception e)
+                    {
+                        ShowErrorMsgBoxAndFailFast("Cannot load setting storage, please check local data directory", e);
+                        return;
+                    }
 
-                // Initialize system language before changing culture info
-                Internationalization.InitSystemLanguageCode();
+                    // Initialize system language before changing culture info
+                    Internationalization.InitSystemLanguageCode();
 
-                // Change culture info before application creation to localize WinForm windows
-                if (_settings.Language != Constant.SystemLanguageCode)
-                {
-                    Internationalization.ChangeCultureInfo(_settings.Language);
+                    // Change culture info before application creation to localize WinForm windows
+                    if (_settings.Language != Constant.SystemLanguageCode)
+                    {
+                        Internationalization.ChangeCultureInfo(_settings.Language);
+                    }
+
+                    using var application = new App();
+                    application.InitializeComponent();
+                    application.Run();
                 }
-
-                using var application = new App();
-                application.InitializeComponent();
-                application.Run();
+                finally
+                {
+                    SingleInstance<App>.Cleanup();
+                }
             }
         }
 
@@ -865,6 +872,8 @@ namespace Flow.Launcher
 
                 if (disposing)
                 {
+                    SingleInstance<App>.Cleanup();
+
                     if (_autoUpdateTarget != null &&
                         !string.IsNullOrEmpty(_autoUpdateTarget.PendingRestartVersion) &&
                         !_autoUpdateTarget.IsPortableDataSyncedForPendingRestart)

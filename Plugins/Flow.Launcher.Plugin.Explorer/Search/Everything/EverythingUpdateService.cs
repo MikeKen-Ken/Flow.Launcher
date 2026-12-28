@@ -35,6 +35,9 @@ public sealed class EverythingUpdateService : IDisposable
     public const string WingetBeta15PackageId = "voidtools.Everything.Beta";
     public const string WingetAlpha15PackageId = "voidtools.Everything.Alpha";
 
+    internal static readonly TimeSpan DefaultQueryCommandTimeout = TimeSpan.FromSeconds(60);
+    internal static readonly TimeSpan DefaultInstallCommandTimeout = TimeSpan.FromMinutes(10);
+
     private static readonly Regex WingetVersionLineRegex = new(
         @"^\s*(?:Version|版本)\s*:\s*(?<ver>[^\s]+)\s*$",
         RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -201,7 +204,7 @@ public sealed class EverythingUpdateService : IDisposable
             return false;
 
         if (!string.IsNullOrEmpty(localAppData)
-            && IsSameOrUnderDirectory(candidateDir, Path.Combine(localAppData, "Microsoft", "WindowsApps")))
+            && IsExactDirectory(candidateDir, Path.Combine(localAppData, "Microsoft", "WindowsApps")))
             return true;
 
         if (!string.IsNullOrEmpty(programFiles)
@@ -213,6 +216,23 @@ public sealed class EverythingUpdateService : IDisposable
             return true;
 
         return false;
+    }
+
+    private static bool IsExactDirectory(string candidateDir, string trustedDir)
+    {
+        string fullCandidate;
+        string fullTrusted;
+        try
+        {
+            fullCandidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidateDir));
+            fullTrusted = Path.TrimEndingDirectorySeparator(Path.GetFullPath(trustedDir));
+        }
+        catch
+        {
+            return false;
+        }
+
+        return string.Equals(fullCandidate, fullTrusted, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsSameOrUnderDirectory(string candidateDir, string trustedRoot)
@@ -608,11 +628,16 @@ public sealed class EverythingUpdateService : IDisposable
         return (numbers, suffixBuilder.ToString());
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunWingetCommandAsync(
+    internal static async Task<(int ExitCode, string Stdout, string Stderr)> RunWingetCommandAsync(
         string wingetPath,
         string arguments,
-        CancellationToken token)
+        CancellationToken token,
+        TimeSpan? timeout = null)
     {
+        var effectiveTimeout = timeout ?? DefaultQueryCommandTimeout;
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, timeoutCts.Token);
+
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -629,44 +654,79 @@ public sealed class EverythingUpdateService : IDisposable
         };
 
         process.Start();
+        Task<string>? stdoutTask = null;
+        Task<string>? stderrTask = null;
         try
         {
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(token);
-            var stderrTask = process.StandardError.ReadToEndAsync(token);
-            await process.WaitForExitAsync(token).ConfigureAwait(false);
-            return (process.ExitCode, await stdoutTask.ConfigureAwait(false), await stderrTask.ConfigureAwait(false));
+            stdoutTask = process.StandardOutput.ReadToEndAsync(linkedCts.Token);
+            stderrTask = process.StandardError.ReadToEndAsync(linkedCts.Token);
+            await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
+            var stdout = await stdoutTask.ConfigureAwait(false);
+            var stderr = await stderrTask.ConfigureAwait(false);
+            return (process.ExitCode, stdout, stderr);
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Winget command timed out after {effectiveTimeout.TotalSeconds:0.##} seconds.");
         }
         finally
         {
-            if (token.IsCancellationRequested && !process.HasExited)
+            if (linkedCts.IsCancellationRequested)
             {
                 try
                 {
-                    process.Kill(entireProcessTree: true);
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
                 }
                 catch
                 {
-                    // Best-effort cleanup when cancelled.
+                    // Best-effort cleanup when cancelled or timed out.
                 }
             }
+
+            await Task.WhenAll(
+                ObserveOutputTaskAsync(stdoutTask),
+                ObserveOutputTaskAsync(stderrTask)).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task ObserveOutputTaskAsync(Task<string>? task)
+    {
+        if (task is null)
+            return;
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch
+        {
+            // Safely observe canceled/aborted stream read tasks so no UnobservedTaskException leaks.
         }
     }
 
     private static async Task<int> ExecuteElevatedWingetInstallAsync(
         string wingetPath,
         string packageId,
-        CancellationToken token)
+        CancellationToken token,
+        TimeSpan? timeout = null)
     {
         if (!IsUpgradePackageIdAllowed(packageId))
             throw new ArgumentException("Invalid package ID.", nameof(packageId));
 
+        var effectiveTimeout = timeout ?? DefaultInstallCommandTimeout;
         var installArgs = $"install --id {packageId} --exact --silent --accept-package-agreements --accept-source-agreements";
 
         if (IsCurrentProcessAdministrator())
         {
-            var (exitCode, _, _) = await RunWingetCommandAsync(wingetPath, installArgs, token).ConfigureAwait(false);
+            var (exitCode, _, _) = await RunWingetCommandAsync(wingetPath, installArgs, token, effectiveTimeout).ConfigureAwait(false);
             return exitCode;
         }
+
+        using var timeoutCts = new CancellationTokenSource(effectiveTimeout);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(token, timeoutCts.Token);
 
         using var process = new Process
         {
@@ -682,16 +742,23 @@ public sealed class EverythingUpdateService : IDisposable
         process.Start();
         try
         {
-            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            await process.WaitForExitAsync(linkedCts.Token).ConfigureAwait(false);
             return process.ExitCode;
+        }
+        catch (OperationCanceledException) when (timeoutCts.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Winget elevated install timed out after {effectiveTimeout.TotalSeconds:0.##} seconds.");
         }
         finally
         {
-            if (token.IsCancellationRequested && !process.HasExited)
+            if (linkedCts.IsCancellationRequested)
             {
                 try
                 {
-                    process.Kill(entireProcessTree: true);
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
                 }
                 catch
                 {
