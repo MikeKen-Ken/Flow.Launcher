@@ -175,12 +175,12 @@ namespace Flow.Launcher.ViewModel
                 long lastFlush = 0;
 
                 // it is not supposed to be false because it won't be complete
-                while (await channelReader.WaitToReadAsync())
+                while (await channelReader.WaitToReadAsync().ConfigureAwait(false))
                 {
                     var sinceLastFlush = lastFlush == 0
                         ? TimeSpan.MaxValue
                         : System.Diagnostics.Stopwatch.GetElapsedTime(lastFlush);
-                    await Task.Delay(ResultBatchWindow.DelayAfter(sinceLastFlush));
+                    await ResultBatchWindow.WaitForNextBatchAsync(sinceLastFlush).ConfigureAwait(false);
                     while (channelReader.TryRead(out var item))
                     {
                         if (!item.Token.IsCancellationRequested)
@@ -208,9 +208,12 @@ namespace Flow.Launcher.ViewModel
                         }
                     }
 
-                    UpdateResultView(queue.Values);
-                    queue.Clear();
-                    lastFlush = System.Diagnostics.Stopwatch.GetTimestamp();
+                    if (queue.Count > 0)
+                    {
+                        UpdateResultView(queue.Values);
+                        queue.Clear();
+                        lastFlush = System.Diagnostics.Stopwatch.GetTimestamp();
+                    }
                 }
 
                 if (!_disposed)

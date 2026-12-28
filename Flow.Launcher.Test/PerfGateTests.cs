@@ -159,8 +159,10 @@ public class PerfGateTests
         var batchDelayBefore = GC.GetAllocatedBytesForCurrentThread();
         for (var i = 0; i < 1000; i++)
         {
-            var delay = ResultBatchWindow.DelayAfter(TimeSpan.FromMilliseconds((i & 1) == 0 ? 10 : 200));
-            if (delay <= TimeSpan.Zero) Assert.Fail("Expected positive batch delay.");
+            var isBurst = (i & 1) == 0;
+            var delay = ResultBatchWindow.DelayAfter(TimeSpan.FromMilliseconds(isBurst ? 10 : 200));
+            if (isBurst && delay <= TimeSpan.Zero) Assert.Fail("Expected positive burst batch delay.");
+            if (!isBurst && delay != TimeSpan.Zero) Assert.Fail("Expected zero first-batch delay after idle gap.");
         }
         var batchDelayAlloc = GC.GetAllocatedBytesForCurrentThread() - batchDelayBefore;
 
@@ -298,6 +300,9 @@ public class PerfGateTests
         var flushCount = 0;
         var totalDrained = 0;
         long consumerDrainAllocBytes = 0;
+
+        // Warmup one-time ImageLoader.LoadingImage static init so standalone --filter runs measure steady-state drain alloc.
+        _ = new ResultViewModel(new Result(), new Settings());
 
         ForceFullGc();
         var gen2Before = GC.CollectionCount(2);
