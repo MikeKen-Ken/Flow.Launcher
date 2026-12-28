@@ -189,10 +189,13 @@ function Publish-Self-Contained ($p) {
 
     $csproj  = Join-Path "$p" "Flow.Launcher/Flow.Launcher.csproj" -Resolve
     $profile = Join-Path "$p" "Flow.Launcher/Properties/PublishProfiles/Net9.0-SelfContained.pubxml" -Resolve
+    $noLockPath = Join-Path ([System.IO.Path]::GetTempPath()) ("flowlauncher-publish-nolock-{0}.lock.json" -f [guid]::NewGuid().ToString("N"))
 
     # we call dotnet publish on the main project.
     # Retain implicit restore for win-x64 RID, while keeping committed packages.lock.json untouched.
-    dotnet publish -c Release $csproj /p:PublishProfile=$profile /p:RestorePackagesWithLockFile=false
+    # NuGet errors with NU1005 when RestorePackagesWithLockFile=false and $(NuGetLockFilePath) exists on disk,
+    # so redirect NuGetLockFilePath to a non-existent temp path for this publish restore.
+    dotnet publish -c Release $csproj /p:PublishProfile=$profile /p:RestorePackagesWithLockFile=false "/p:NuGetLockFilePath=$noLockPath"
     if ($LASTEXITCODE -ne 0) {
         throw "dotnet publish failed with exit code $LASTEXITCODE."
     }

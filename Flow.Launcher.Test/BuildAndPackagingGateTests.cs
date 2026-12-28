@@ -134,9 +134,24 @@ public class BuildAndPackagingGateTests
         Assert.That(targetFramework, Is.EqualTo("net9.0-windows"),
             "Net9.0-SelfContained.pubxml must target net9.0-windows so WinRT stays isolated in Program plugin.");
 
-        // 3. Verify Scripts exist
-        Assert.That(File.Exists(Path.Combine(repoRoot, "Scripts", "post_build.ps1")), Is.True);
+        // 3. Verify Scripts exist and post_build.ps1 guards against NU1005 when disabling lockfile restore
+        var postBuildPath = Path.Combine(repoRoot, "Scripts", "post_build.ps1");
+        Assert.That(File.Exists(postBuildPath), Is.True);
         Assert.That(File.Exists(Path.Combine(repoRoot, "Scripts", "verify_release_output.ps1")), Is.True);
+
+        var postBuildActiveContent = string.Join("\n", File.ReadAllLines(postBuildPath)
+            .Where(line => !line.TrimStart().StartsWith('#')));
+        var normalizedPostBuild = Regex.Replace(postBuildActiveContent, @"`\r?\n", " ");
+        foreach (var line in normalizedPostBuild.Split('\n'))
+        {
+            if (Regex.IsMatch(line, @"RestorePackagesWithLockFile\s*=\s*false", RegexOptions.IgnoreCase))
+            {
+                Assert.That(line, Does.Match(@"(?i)(/|-)?p:NuGetLockFilePath\s*="),
+                    "Scripts/post_build.ps1 must redirect NuGetLockFilePath when passing RestorePackagesWithLockFile=false to avoid NU1005.");
+                Assert.That(line, Does.Not.Match(@"(?i)NuGetLockFilePath\s*=\s*[""']?packages\.lock\.json"),
+                    "Scripts/post_build.ps1 must not point NuGetLockFilePath at committed packages.lock.json.");
+            }
+        }
 
         // 4. Verify .github/workflows/dotnet.yml permissions, NuGet cache, lockfiles, single build, and 5 gate steps
         var workflowPath = Path.Combine(repoRoot, ".github", "workflows", "dotnet.yml");
