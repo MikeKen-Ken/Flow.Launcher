@@ -1,16 +1,7 @@
 {
   "version": 1,
   "dependencies": {
-    "net9.0-windows10.0.19041": {
-      "Droplex": {
-        "type": "Direct",
-        "requested": "[1.7.0, )",
-        "resolved": "1.7.0",
-        "contentHash": "wutfIus/Ufw/9TDsp86R1ycnIH+wWrj4UhcmrzAHWjsdyC2iM07WEQ9+APTB7pQynsDnYH1r2i58XgAJ3lxUXA==",
-        "dependencies": {
-          "YamlDotNet": "9.1.0"
-        }
-      },
+    "net9.0-windows7.0": {
       "Flow.Launcher.Localization": {
         "type": "Direct",
         "requested": "[0.0.6, )",
@@ -60,6 +51,12 @@
           "Newtonsoft.Json": "13.0.3",
           "System.IO.Pipelines": "8.0.0"
         }
+      },
+      "YamlDotNet": {
+        "type": "Direct",
+        "requested": "[9.1.0, )",
+        "resolved": "9.1.0",
+        "contentHash": "fuvGXU4Ec5HrsmEc+BiFTNPCRf1cGBI2kh/3RzMWgddM2M4ALhbSPoI3X3mhXZUD1qqQd9oSkFAtWjpz8z9eRg=="
       },
       "Ben.Demystifier": {
         "type": "Transitive",
@@ -1154,11 +1151,6 @@
         "type": "Transitive",
         "resolved": "3.1.0.3",
         "contentHash": "VKcf8sUq/+LyY99WgLhOu7Q32ROEyR30/2xCCj9ADRi45wVC7kpXrYCf9vH1qirkmrIfpL8inoxAbrqAlfXxsQ=="
-      },
-      "YamlDotNet": {
-        "type": "Transitive",
-        "resolved": "9.1.0",
-        "contentHash": "fuvGXU4Ec5HrsmEc+BiFTNPCRf1cGBI2kh/3RzMWgddM2M4ALhbSPoI3X3mhXZUD1qqQd9oSkFAtWjpz8z9eRg=="
       },
       "flow.launcher.infrastructure": {
         "type": "Project",

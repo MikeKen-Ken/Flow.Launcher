@@ -420,7 +420,7 @@ public partial class SettingsPaneAboutViewModel : BaseModel
     [RelayCommand]
     private void ResetSettingWindowFont()
     {
-        SettingWindowFont = Win32Helper.GetSystemDefaultFont(false);
+        SettingWindowFont = Win32Helper.GetSystemDefaultFont();
     }
 
     [RelayCommand]

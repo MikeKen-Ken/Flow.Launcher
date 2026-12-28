@@ -243,12 +243,12 @@ namespace Flow.Launcher.Core.Resource
             if (_settings.ShouldUsePinyin)
                 return false;
 
-            if (languageToSet != AvailableLanguages.Chinese && languageToSet != AvailableLanguages.Chinese_TW)
+            if (languageToSet != AvailableLanguages.Chinese)
                 return false;
 
             // No other languages should show the following text so just make it hard-coded
             // "Do you want to search with pinyin?"
-            string text = languageToSet == AvailableLanguages.Chinese ? "是否启用拼音搜索？" : "是否啓用拼音搜索？";
+            const string text = "是否启用拼音搜索？";
 
             if (PublicApi.Instance.ShowMsgBox(text, string.Empty, MessageBoxButton.YesNo) == MessageBoxResult.No)
                 return false;
@@ -258,38 +258,12 @@ namespace Flow.Launcher.Core.Resource
 
         public bool PromptShouldIgnoreAccents(string languageCodeToSet)
         {
-            var languageToSet = GetLanguageByLanguageCode(languageCodeToSet);
-
             if (_settings.IgnoreAccents)
                 return false;
 
-            // Languages that commonly use diacritics / accents
-            var languagesWithDiacritics = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                AvailableLanguages.French.LanguageCode,
-                AvailableLanguages.Polish.LanguageCode,
-                AvailableLanguages.Slovak.LanguageCode,
-                AvailableLanguages.Czech.LanguageCode,
-                AvailableLanguages.Portuguese_Portugal.LanguageCode,
-                AvailableLanguages.Portuguese_Brazil.LanguageCode,
-                AvailableLanguages.Spanish.LanguageCode,
-                AvailableLanguages.Spanish_LatinAmerica.LanguageCode,
-                AvailableLanguages.Turkish.LanguageCode,
-                AvailableLanguages.Dutch.LanguageCode,
-                AvailableLanguages.German.LanguageCode,
-                AvailableLanguages.Serbian.LanguageCode,
-                AvailableLanguages.Italian.LanguageCode,
-                AvailableLanguages.Danish.LanguageCode,
-                AvailableLanguages.Norwegian_Bokmal.LanguageCode
-            };
-
-            if (!languagesWithDiacritics.Contains(languageToSet.LanguageCode))
-                return false;
-
-            if (PublicApi.Instance.ShowMsgBox(Localize.promptIgnoreAccents(), string.Empty, MessageBoxButton.YesNo) == MessageBoxResult.No)
-                return false;
-
-            return true;
+            // Bilingual build (en / zh-cn) has no languages that prompt for diacritics / accents.
+            _ = GetLanguageByLanguageCode(languageCodeToSet);
+            return false;
         }
 
         #endregion
