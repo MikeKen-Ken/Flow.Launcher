@@ -607,7 +607,7 @@
                         Visibility="{Binding InternalPreviewVisible, Converter={StaticResource BoolToVisibilityConverter}}">
                         <Border
                             d:DataContext="{d:DesignInstance vm:ResultViewModel}"
-                            DataContext="{Binding PreviewSelectedItem, Mode=OneWay}"
+                            DataContext="{Binding ActivePreviewItem, Mode=OneWay}"
                             Visibility="{Binding ShowDefaultPreview}">
                             <Grid
                                 Margin="0 0 10 5"
@@ -664,19 +664,40 @@
                                         TextAlignment="Center"
                                         TextWrapping="Wrap" />
                                 </Grid>
-                                <controls:PreviewMarkdownScrollViewer
+                                <ContentControl
+                                    x:Name="MarkdownPreviewHost"
                                     Grid.Row="0"
                                     Grid.RowSpan="2"
-                                    Margin="8 10 0 10"
-                                    HorizontalScrollBarVisibility="Disabled"
-                                    Markdown="{Binding PreviewDescription}"
-                                    MarkdownStyle="{DynamicResource PreviewMarkdownStyle}"
-                                    VerticalScrollBarVisibility="Auto"
+                                    Focusable="False"
                                     Visibility="{Binding IsMarkdownPreview, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <FrameworkElement.Resources>
-                                        <Style TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource BaseScrollBarStyle}" />
-                                    </FrameworkElement.Resources>
-                                </controls:PreviewMarkdownScrollViewer>
+                                    <ContentControl.Style>
+                                        <Style TargetType="{x:Type ContentControl}">
+                                            <Setter Property="Content" Value="{x:Null}" />
+                                            <Setter Property="ContentTemplate" Value="{x:Null}" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsMarkdownPreview}" Value="True">
+                                                    <Setter Property="Content" Value="{Binding}" />
+                                                    <Setter Property="ContentTemplate">
+                                                        <Setter.Value>
+                                                            <DataTemplate DataType="{x:Type vm:ResultViewModel}">
+                                                                <controls:PreviewMarkdownScrollViewer
+                                                                    Margin="8 10 0 10"
+                                                                    HorizontalScrollBarVisibility="Disabled"
+                                                                    Markdown="{Binding PreviewDescription}"
+                                                                    MarkdownStyle="{DynamicResource PreviewMarkdownStyle}"
+                                                                    VerticalScrollBarVisibility="Auto">
+                                                                    <FrameworkElement.Resources>
+                                                                        <Style BasedOn="{StaticResource BaseScrollBarStyle}" TargetType="{x:Type ScrollBar}" />
+                                                                    </FrameworkElement.Resources>
+                                                                </controls:PreviewMarkdownScrollViewer>
+                                                            </DataTemplate>
+                                                        </Setter.Value>
+                                                    </Setter>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ContentControl.Style>
+                                </ContentControl>
                                 <StackPanel Grid.Row="1" Visibility="{Binding IsMarkdownPreview, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverted}">
                                     <StackPanel.Style>
                                         <Style TargetType="{x:Type StackPanel}">

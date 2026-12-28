@@ -1458,9 +1458,12 @@ namespace Flow.Launcher.ViewModel
             {
                 _previewSelectedItem = value;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(ActivePreviewItem));
                 InvalidateCustomizedPreview();
             }
         }
+
+        public ResultViewModel ActivePreviewItem => InternalPreviewVisible ? PreviewSelectedItem : null;
 
         public bool InternalPreviewVisible
         {
@@ -1492,6 +1495,7 @@ namespace Flow.Launcher.ViewModel
                 _resultAreaColumn = value;
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(InternalPreviewVisible));
+                OnPropertyChanged(nameof(ActivePreviewItem));
                 InvalidateCustomizedPreview();
             }
         }
@@ -1576,12 +1580,18 @@ namespace Flow.Launcher.ViewModel
         private void ShowInternalPreview()
         {
             ResultAreaColumn = ResultAreaColumnPreviewShown;
+            if (Results is not null) Results.IsPreviewOn = true;
+            if (History is not null) History.IsPreviewOn = true;
+            if (ContextMenu is not null) ContextMenu.IsPreviewOn = true;
             PreviewSelectedItem?.LoadPreviewImage();
         }
 
         private void HideInternalPreview()
         {
             ResultAreaColumn = ResultAreaColumnPreviewHidden;
+            if (Results is not null) Results.IsPreviewOn = false;
+            if (History is not null) History.IsPreviewOn = false;
+            if (ContextMenu is not null) ContextMenu.IsPreviewOn = false;
         }
 
         // Determines whether the preview pane should be visible.

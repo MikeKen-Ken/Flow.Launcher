@@ -272,6 +272,9 @@ namespace Flow.Launcher.ViewModel
             {
                 if (!_badgeImageLoaded)
                 {
+                    if (ShowBadge != Visibility.Visible)
+                        return _badgeImage;
+
                     _badgeImageLoaded = true;
                     _ = LoadBadgeImageAsync();
                 }
@@ -287,6 +290,9 @@ namespace Flow.Launcher.ViewModel
             {
                 if (!_previewImageLoaded)
                 {
+                    if (IsMarkdownPreview || ShowDefaultPreview != Visibility.Visible || ShowPreviewImage != Visibility.Visible)
+                        return _previewImage;
+
                     _previewImageLoaded = true;
                     _ = LoadPreviewImageAsync();
                 }
@@ -369,7 +375,7 @@ namespace Flow.Launcher.ViewModel
 
         public void LoadPreviewImage()
         {
-            if (ShowDefaultPreview == Visibility.Visible && !_previewImageLoaded && ShowPreviewImage == Visibility.Visible)
+            if (!IsMarkdownPreview && ShowDefaultPreview == Visibility.Visible && !_previewImageLoaded && ShowPreviewImage == Visibility.Visible)
             {
                 _previewImageLoaded = true;
                 _ = LoadPreviewImageAsync();

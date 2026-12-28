@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Windows;
 using System.Windows.Documents;
 using System.Windows.Input;
@@ -22,8 +24,19 @@ public class PreviewMarkdownScrollViewer : MarkdownScrollViewer
 
     internal static CodeHighlightTheme ActiveTheme { get; private set; } = CodeHighlightTheme.VSCodeDarkPlus;
 
+    private static int _ahkHighlightingRegistered;
+    private static volatile bool _hasAnyInstance;
+
+    internal static bool HasAnyInstance => _hasAnyInstance;
+
     // Track in-flight BeginInvoke so rapid Markdown changes don't pile up traversals.
     private DispatcherOperation _pendingFixOperation;
+
+    public PreviewMarkdownScrollViewer()
+    {
+        _hasAnyInstance = true;
+        EnsureAhkHighlightingRegistered();
+    }
 
     /// <summary>
     /// Name of the code-highlight theme currently applied to embedded code blocks.
@@ -43,6 +56,17 @@ public class PreviewMarkdownScrollViewer : MarkdownScrollViewer
     /// event) sits inside one of the code blocks embedded in a markdown preview.
     /// </summary>
     public static bool IsCodeBlockFocused(object source)
+    {
+        if (!_hasAnyInstance || source is null)
+        {
+            return false;
+        }
+
+        return IsCodeBlockFocusedCore(source);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static bool IsCodeBlockFocusedCore(object source)
     {
         var element = source as DependencyObject;
         while (element is not null)
@@ -76,8 +100,13 @@ public class PreviewMarkdownScrollViewer : MarkdownScrollViewer
             or Key.Home or Key.End;
     }
 
-    static PreviewMarkdownScrollViewer()
+    private static void EnsureAhkHighlightingRegistered()
     {
+        if (Interlocked.Exchange(ref _ahkHighlightingRegistered, 1) != 0)
+        {
+            return;
+        }
+
         // AvalonEdit ships no AHK highlighter; map AHK language tags to the C++ definition so
         // MdXaml fenced blocks tagged ```ahk / ```autohotkey get C-style coloring instead of plain text.
         var cpp = HighlightingManager.Instance.GetDefinition("C++");
@@ -106,6 +135,7 @@ public class PreviewMarkdownScrollViewer : MarkdownScrollViewer
 
     protected override void OnInitialized(EventArgs e)
     {
+        EnsureAhkHighlightingRegistered();
         base.OnInitialized(e);
         CommandBindings.Add(new CommandBinding(NavigationCommands.GoToPage, OpenHyperlink));
         UpdateDocumentPageWidth(ActualWidth);
