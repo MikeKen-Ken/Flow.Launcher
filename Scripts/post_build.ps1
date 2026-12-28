@@ -3,6 +3,7 @@ param(
     [string]$solution = (Join-Path $PSScriptRoot ".." -Resolve),
     [switch]$PrintPackageVersion
 )
+$ErrorActionPreference = "Stop"
 Write-Host "Config: $config"
 
 function ConvertTo-PackageVersion ([string]$version) {
@@ -80,22 +81,58 @@ function Copy-Resources ($path) {
 }
 
 function Delete-Unused ($path, $config) {
-    $target = "$path\Output\$config"
-    $included = Get-ChildItem $target -Filter "*.dll"
-    foreach ($i in $included){
-        $deleteList = Get-ChildItem $target\Plugins -Include $i -Recurse | Where { $_.VersionInfo.FileVersion -eq $i.VersionInfo.FileVersion -And $_.Name -eq "$i" }
-        $deleteList | ForEach-Object{ Write-Host Deleting duplicated $_.Name with version $_.VersionInfo.FileVersion at location $_.Directory.FullName }
-        $deleteList | Remove-Item
+    $target = Join-Path $path "Output\$config"
+    $pluginsDir = Join-Path $target "Plugins"
+    if (Test-Path $pluginsDir) {
+        $included = Get-ChildItem -Path $target -Filter "*.dll" -File
+        foreach ($i in $included) {
+            $deleteList = Get-ChildItem -Path $pluginsDir -Filter $i.Name -Recurse -File | Where-Object {
+                $_.VersionInfo.FileVersion -eq $i.VersionInfo.FileVersion -and $_.Name -eq $i.Name
+            }
+            $deleteList | ForEach-Object {
+                Write-Host "Deleting duplicated $($_.Name) with version $($_.VersionInfo.FileVersion) at location $($_.Directory.FullName)"
+            }
+            if ($deleteList) {
+                $deleteList | Remove-Item -Force
+            }
+        }
     }
-    Remove-Item -Path $target -Include "*.xml" -Recurse
+
+    $xmlFiles = Get-ChildItem -Path $target -Filter "*.xml" -Recurse -File
+    if ($xmlFiles) {
+        $xmlFiles | Remove-Item -Force
+    }
 }
 
 function Remove-CreateDumpExe ($path, $config) {
-    $target = "$path\Output\$config"
+    $target = Join-Path $path "Output\$config"
+    $depsPath = Join-Path $target "Flow.Launcher.deps.json"
+    if (Test-Path $depsPath) {
+        $depjson = [System.IO.File]::ReadAllText($depsPath)
+        $updatedJson = [regex]::Replace(
+            $depjson,
+            '(?s),\s*"(?:[^"\\]|\\.)*createdump\.exe"\s*:\s*\{(?:[^{}]|(?<o>\{)|(?<-o>\}))*(?(o)(?!))\}',
+            ''
+        )
+        $updatedJson = [regex]::Replace(
+            $updatedJson,
+            '(?s)"(?:[^"\\]|\\.)*createdump\.exe"\s*:\s*\{(?:[^{}]|(?<o>\{)|(?<-o>\}))*(?(o)(?!))\}\s*,',
+            ''
+        )
+        $updatedJson = [regex]::Replace(
+            $updatedJson,
+            '(?s)"(?:[^"\\]|\\.)*createdump\.exe"\s*:\s*\{(?:[^{}]|(?<o>\{)|(?<-o>\}))*(?(o)(?!))\}',
+            ''
+        )
+        $null = $updatedJson | ConvertFrom-Json
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($depsPath, $updatedJson, $utf8NoBom)
+    }
 
-    $depjson = Get-Content $target\Flow.Launcher.deps.json -raw
-    $depjson -replace '(?s)(.createdump.exe": {.*?}.*?\n)\s*', "" | Out-File $target\Flow.Launcher.deps.json -Encoding UTF8
-    Remove-Item -Path $target -Include "*createdump.exe" -Recurse
+    $dumpFiles = Get-ChildItem -Path $target -Filter "*createdump.exe" -Recurse -File
+    if ($dumpFiles) {
+        $dumpFiles | Remove-Item -Force
+    }
 }
 
 
@@ -116,6 +153,9 @@ function Pack-Squirrel-Installer ($path, $version, $output) {
 
     # dotnet pack is not used because ran into issues, need to test installation and starting up if to use it.
     nuget pack $spec -Version $version -BasePath $input -OutputDirectory $output -Properties Configuration=Release
+    if ($LASTEXITCODE -ne 0) {
+        throw "nuget pack failed with exit code $LASTEXITCODE."
+    }
 
     $nupkg = "$output\FlowLauncher.$version.nupkg"
     Write-Host "nupkg path: $nupkg"
@@ -126,10 +166,16 @@ function Pack-Squirrel-Installer ($path, $version, $output) {
     # why we need Write-Output: https://github.com/Squirrel/Squirrel.Windows/issues/489#issuecomment-156039327
     # directory of releaseDir in squirrel can't be same as directory ($nupkg) in releasify
     $temp = "$output\Temp"
+    if (Test-Path $temp) {
+        Remove-Item -Path $temp -Recurse -Force
+    }
 
     Squirrel --releasify $nupkg --releaseDir $temp --setupIcon $icon --no-msi | Write-Output
-    Move-Item $temp\* $output -Force
-    Remove-Item $temp
+    if ($LASTEXITCODE -ne 0) {
+        throw "Squirrel --releasify failed with exit code $LASTEXITCODE."
+    }
+    Move-Item -Path "$temp\*" -Destination $output -Force
+    Remove-Item -Path $temp -Recurse -Force
 
     $file = "$output\Flow-Launcher-Setup.exe"
     Write-Host "Filename: $file"
@@ -144,16 +190,41 @@ function Publish-Self-Contained ($p) {
     $csproj  = Join-Path "$p" "Flow.Launcher/Flow.Launcher.csproj" -Resolve
     $profile = Join-Path "$p" "Flow.Launcher/Properties/PublishProfiles/Net9.0-SelfContained.pubxml" -Resolve
 
-    # we call dotnet publish on the main project. 
-    # The other projects should have been built in Release at this point.
-    dotnet publish -c Release $csproj /p:PublishProfile=$profile
+    # we call dotnet publish on the main project.
+    # Retain implicit restore for win-x64 RID, while keeping committed packages.lock.json untouched.
+    dotnet publish -c Release $csproj /p:PublishProfile=$profile /p:RestorePackagesWithLockFile=false
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish failed with exit code $LASTEXITCODE."
+    }
 }
 
 function Publish-Portable ($outputLocation, $version) {
+    $localAppDir = Join-Path $env:LocalAppData "FlowLauncher"
+    if (Test-Path $localAppDir) {
+        Get-Process -Name "Flow.Launcher" -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and $_.Path.StartsWith($localAppDir, [System.StringComparison]::OrdinalIgnoreCase)
+        } | Stop-Process -Force
 
-    & $outputLocation\Flow-Launcher-Setup.exe --silent | Out-Null
-    mkdir "$env:LocalAppData\FlowLauncher\app-$version\UserData"
-    Compress-Archive -Path $env:LocalAppData\FlowLauncher -DestinationPath $outputLocation\Flow-Launcher-Portable.zip
+        $staleAppDir = Join-Path $localAppDir "app-$version"
+        if (Test-Path $staleAppDir) {
+            Remove-Item -Path $staleAppDir -Recurse -Force
+        }
+    }
+
+    $portableZip = Join-Path $outputLocation "Flow-Launcher-Portable.zip"
+    if (Test-Path $portableZip) {
+        Remove-Item -Path $portableZip -Force
+    }
+
+    $setupExe = Join-Path $outputLocation "Flow-Launcher-Setup.exe"
+    & $setupExe --silent | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        throw "Setup installer failed with exit code $LASTEXITCODE."
+    }
+
+    $userDataDir = Join-Path $localAppDir "app-$version\UserData"
+    New-Item -ItemType Directory -Force -Path $userDataDir | Out-Null
+    Compress-Archive -Path $localAppDir -DestinationPath $portableZip -Force
 }
 
 function Main {
@@ -164,14 +235,14 @@ function Main {
     if ($config -eq "Release"){
         $v = Build-Version
 
-        Delete-Unused $p $config
-
         Publish-Self-Contained $p
+
+        Delete-Unused $p $config
 
         Remove-CreateDumpExe $p $config
 
         $o = "$p\Output\Packages"
-        Validate-Directory $o
+        Validate-Directory $o | Out-Null
         Pack-Squirrel-Installer $p $v $o
 
         Publish-Portable $o $v

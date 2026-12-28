@@ -65,12 +65,12 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 9.0.x
-#          cache: true
-#          cache-dependency-path: |
-#            Flow.Launcher/packages.lock.json
-#            Flow.Launcher.Core/packages.lock.json            
-#            Flow.Launcher.Infrastructure/packages.lock.json
-#            Flow.Launcher.Plugin/packages.lock.json
+          cache: true
+          cache-dependency-path: |
+            Flow.Launcher/packages.lock.json
+            Flow.Launcher.Core/packages.lock.json
+            Flow.Launcher.Infrastructure/packages.lock.json
+            Flow.Launcher.Plugin/packages.lock.json
       - name: Restore dependencies
         run: nuget restore
       - name: Build
@@ -79,11 +79,28 @@ jobs:
         run: |
           sc config WSearch start= auto # Starts Windows Search service- Needed for running ExplorerTest
           net start WSearch
-      - name: Test
-        run: dotnet test --no-build --verbosity normal -c Release
+      - name: Gate 1 - PerfGate
+        run: dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build -c Release --filter "Category=PerfGate" --verbosity normal
+      - name: Gate 2 - KeyboardFlowGate
+        run: dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build -c Release --filter "Category=KeyboardFlowGate" --verbosity normal
+      - name: Gate 3 - ThemeContrastGate
+        run: dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build -c Release --filter "Category=ThemeContrastGate" --verbosity normal
+      - name: Gate 4 - ReliabilityGate
+        run: dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build -c Release --filter "Category=ReliabilityGate" --verbosity normal
+      - name: Gate 5 - Build & Packaging Gate (Build Output)
+        shell: powershell
+        run: |
+          dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build -c Release --filter "Category=BuildGate" --verbosity normal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\Scripts\verify_release_output.ps1 -Mode Build
+      - name: Test (Remaining Suite)
+        run: dotnet test Flow.Launcher.Test/Flow.Launcher.Test.csproj --no-build --verbosity normal -c Release --filter "Category!=PerfGate&Category!=KeyboardFlowGate&Category!=ThemeContrastGate&Category!=ReliabilityGate&Category!=BuildGate"
       - name: Perform post_build tasks
         shell: powershell
         run: .\Scripts\post_build.ps1
+      - name: Verify Packaged Artifacts
+        shell: powershell
+        run: .\Scripts\verify_release_output.ps1 -Mode Package
       - name: Upload Plugin Nupkg
         uses: actions/upload-artifact@v7
         with:
