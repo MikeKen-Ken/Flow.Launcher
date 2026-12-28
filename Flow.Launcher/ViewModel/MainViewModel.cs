@@ -140,6 +140,9 @@ namespace Flow.Launcher.ViewModel
             Results.Results.CollectionChanged += HandleResultsCollectionChanged;
             History.Results.CollectionChanged += HandleResultsCollectionChanged;
             ContextMenu.Results.CollectionChanged += HandleResultsCollectionChanged;
+            Results.BatchUpdateCompleted += NotifyUiStatusChanged;
+            History.BatchUpdateCompleted += NotifyUiStatusChanged;
+            ContextMenu.BatchUpdateCompleted += NotifyUiStatusChanged;
 
             RegisterViewUpdate();
             _ = RegisterClockAndDateUpdateAsync();
@@ -1379,6 +1382,9 @@ namespace Flow.Launcher.ViewModel
 
         private void HandleResultsCollectionChanged(object sender, NotifyCollectionChangedEventArgs e)
         {
+            if (sender is ResultsViewModel.ResultCollection { IsBatchUpdating: true })
+                return;
+
             NotifyUiStatusChanged();
         }
 
@@ -3008,6 +3014,9 @@ namespace Flow.Launcher.ViewModel
                     Results.Results.CollectionChanged -= HandleResultsCollectionChanged;
                     History.Results.CollectionChanged -= HandleResultsCollectionChanged;
                     ContextMenu.Results.CollectionChanged -= HandleResultsCollectionChanged;
+                    Results.BatchUpdateCompleted -= NotifyUiStatusChanged;
+                    History.BatchUpdateCompleted -= NotifyUiStatusChanged;
+                    ContextMenu.BatchUpdateCompleted -= NotifyUiStatusChanged;
                     Results.Dispose();
                     History.Dispose();
                     ContextMenu.Dispose();

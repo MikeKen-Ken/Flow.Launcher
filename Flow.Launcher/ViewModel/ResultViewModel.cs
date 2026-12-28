@@ -195,6 +195,30 @@ namespace Flow.Launcher.ViewModel
             ? Visibility.Collapsed
             : Visibility.Visible;
 
+        public bool IsHistoryPresentation => _historyPresentation != null;
+
+        public int SlotIndex { get; private set; } = -1;
+
+        public int Ordinal => SlotIndex is >= 0 and < 10 ? (SlotIndex == 9 ? 0 : SlotIndex + 1) : 0;
+
+        public Visibility HotkeyVisibility => SlotIndex is >= 0 and < 10 ? Visibility.Visible : Visibility.Collapsed;
+
+        internal void SetSlotIndex(int index)
+        {
+            if (SlotIndex == index)
+                return;
+
+            var oldOrdinal = Ordinal;
+            var oldHotkeyVisibility = HotkeyVisibility;
+            SlotIndex = index;
+
+            if (Ordinal != oldOrdinal)
+                OnPropertyChanged(nameof(Ordinal));
+
+            if (HotkeyVisibility != oldHotkeyVisibility)
+                OnPropertyChanged(nameof(HotkeyVisibility));
+        }
+
         public Visibility ShowDeleteHistoryButton => Result is LastOpenedHistoryResult { SourceHistoryItem: not null }
             ? Visibility.Visible
             : Visibility.Collapsed;

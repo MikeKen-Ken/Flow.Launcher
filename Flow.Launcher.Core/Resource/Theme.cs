@@ -141,6 +141,7 @@ namespace Flow.Launcher.Core.Resource
                 // Apply font settings and window width to the theme resource.
                 ApplyFontSettings(dict);
                 ApplyWindowWidthSetting(dict);
+                ApplyFlattenedSelectedStateResources(dict);
                 CacheActiveThemeDictionary(theme, dict);
                 UpdateResourceDictionary(dict);
 
@@ -386,6 +387,7 @@ namespace Flow.Launcher.Core.Resource
             }
 
             ApplyWindowWidthSetting(dict);
+            ApplyFlattenedSelectedStateResources(dict);
             return dict;
         }
 
@@ -960,6 +962,9 @@ namespace Flow.Launcher.Core.Resource
         {
             if (dict == null) return;
 
+            // Refresh flattened selected-state brushes/properties on every frame colorize so OS Light/Dark/Accent switches propagate immediately.
+            ApplyFlattenedSelectedStateResources(dict);
+
             var mainWindow = Application.Current.MainWindow;
             if (mainWindow == null) return;
 
@@ -1057,6 +1062,193 @@ namespace Flow.Launcher.Core.Resource
         private static bool IsThemeBlurEnabled(ResourceDictionary dict)
         {
             return dict.Contains("ThemeBlurEnabled") && dict["ThemeBlurEnabled"] is bool enabled && enabled;
+        }
+
+        private static void ApplyFlattenedSelectedStateResources(ResourceDictionary dict)
+        {
+            if (dict == null)
+                return;
+
+            if (TryFindStyle(dict, "ItemTitleSelectedStyle", out var titleSelectedStyle) &&
+                TryGetStyleSetterValue(titleSelectedStyle, TextBlock.ForegroundProperty, out var titleFgRaw))
+            {
+                var titleFg = ResolveBrush(dict, titleFgRaw);
+                if (titleFg != null)
+                    dict["ItemTitleSelectedForeground"] = titleFg;
+            }
+
+            if (TryFindStyle(dict, "ItemSubTitleSelectedStyle", out var subTitleSelectedStyle))
+            {
+                if (TryGetStyleSetterValue(subTitleSelectedStyle, TextBlock.ForegroundProperty, out var subTitleFgRaw))
+                {
+                    var subTitleFg = ResolveBrush(dict, subTitleFgRaw);
+                    if (subTitleFg != null)
+                        dict["ItemSubTitleSelectedForeground"] = subTitleFg;
+                }
+
+                dict["ItemSubTitleSelectedOpacity"] =
+                    TryGetStyleSetterValue(subTitleSelectedStyle, UIElement.OpacityProperty, out var subOpacity) &&
+                    subOpacity is double subOpacityVal
+                        ? subOpacityVal
+                        : 1.0;
+            }
+
+            if (TryFindStyle(dict, "ItemBulletSelectedStyle", out var bulletSelectedStyle))
+            {
+                if (TryGetStyleSetterValue(bulletSelectedStyle, Border.BackgroundProperty, out var bulletBgRaw))
+                {
+                    var bulletBg = ResolveBrush(dict, bulletBgRaw);
+                    if (bulletBg != null)
+                        dict["ItemBulletSelectedBackground"] = bulletBg;
+                }
+                else
+                {
+                    dict["ItemBulletSelectedBackground"] = Brushes.Transparent;
+                }
+
+                dict["ItemBulletSelectedCornerRadius"] =
+                    TryGetStyleSetterValue(bulletSelectedStyle, Border.CornerRadiusProperty, out var bulletRadius) &&
+                    bulletRadius is CornerRadius cornerRadius
+                        ? cornerRadius
+                        : new CornerRadius(0);
+            }
+
+            if (TryFindStyle(dict, "ItemGlyphSelectedStyle", out var glyphSelectedStyle) &&
+                TryGetStyleSetterValue(glyphSelectedStyle, TextBlock.ForegroundProperty, out var glyphFgRaw))
+            {
+                var glyphFg = ResolveBrush(dict, glyphFgRaw);
+                if (glyphFg != null)
+                    dict["ItemGlyphSelectedForeground"] = glyphFg;
+            }
+
+            if (TryFindStyle(dict, "ItemHotkeySelectedStyle", out var hotkeySelectedStyle))
+            {
+                if (TryGetStyleSetterValue(hotkeySelectedStyle, TextBlock.ForegroundProperty, out var hotkeyFgRaw))
+                {
+                    var hotkeyFg = ResolveBrush(dict, hotkeyFgRaw);
+                    if (hotkeyFg != null)
+                        dict["ItemHotkeySelectedForeground"] = hotkeyFg;
+                }
+
+                dict["ItemHotkeySelectedOpacity"] =
+                    TryGetStyleSetterValue(hotkeySelectedStyle, UIElement.OpacityProperty, out var hotkeyOpacity) &&
+                    hotkeyOpacity is double hotkeyOpacityVal
+                        ? hotkeyOpacityVal
+                        : 1.0;
+            }
+
+            if (TryFindStyle(dict, "ItemHotkeyBGSelectedStyle", out var hotkeyBgSelectedStyle) &&
+                TryGetStyleSetterValue(hotkeyBgSelectedStyle, Border.BackgroundProperty, out var hotkeyBgRaw))
+            {
+                var hotkeyBg = ResolveBrush(dict, hotkeyBgRaw);
+                if (hotkeyBg != null)
+                    dict["ItemHotkeyBGSelectedBackground"] = hotkeyBg;
+            }
+        }
+
+        private static bool TryFindStyle(ResourceDictionary dict, string key, out Style style)
+        {
+            if (TryFindInDictionary(dict, key, out var value) && value is Style found)
+            {
+                style = found;
+                return true;
+            }
+
+            style = null;
+            return false;
+        }
+
+        private static bool TryFindInDictionary(ResourceDictionary dict, object key, out object value)
+        {
+            if (dict == null || key == null)
+            {
+                value = null;
+                return false;
+            }
+
+            if (dict.Contains(key))
+            {
+                value = dict[key];
+                return true;
+            }
+
+            for (var i = dict.MergedDictionaries.Count - 1; i >= 0; i--)
+            {
+                if (TryFindInDictionary(dict.MergedDictionaries[i], key, out value))
+                    return true;
+            }
+
+            value = null;
+            return false;
+        }
+
+        private static bool TryGetStyleSetterValue(Style style, DependencyProperty property, out object value)
+        {
+            for (var current = style; current != null; current = current.BasedOn)
+            {
+                for (var i = current.Setters.Count - 1; i >= 0; i--)
+                {
+                    if (current.Setters[i] is Setter setter && setter.Property == property)
+                    {
+                        value = setter.Value;
+                        return true;
+                    }
+                }
+            }
+
+            value = null;
+            return false;
+        }
+
+        private static Brush ResolveBrush(ResourceDictionary dict, object rawValue)
+        {
+            var current = rawValue;
+            for (var depth = 0; current != null && depth < 8; depth++)
+            {
+                if (current is Brush brush)
+                    return brush;
+
+                if (current is Color color)
+                    return ThemeHelper.GetFrozenSolidColorBrush(color);
+
+                var resourceKey = current is DynamicResourceExtension dyn
+                    ? dyn.ResourceKey
+                    : TryGetResourceReferenceKey(current);
+
+                if (resourceKey == null)
+                    break;
+
+                if (TryFindInDictionary(dict, resourceKey, out var inDict))
+                {
+                    current = inDict;
+                    continue;
+                }
+
+                var inApp = Application.Current?.TryFindResource(resourceKey);
+                if (inApp != null)
+                {
+                    current = inApp;
+                    continue;
+                }
+
+                break;
+            }
+
+            return null;
+        }
+
+        private static object TryGetResourceReferenceKey(object value)
+        {
+            if (value == null)
+                return null;
+
+            var type = value.GetType();
+            if (type.Name == "ResourceReferenceExpression")
+            {
+                return type.GetProperty("ResourceKey")?.GetValue(value);
+            }
+
+            return null;
         }
 
         #endregion

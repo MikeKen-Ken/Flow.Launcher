@@ -5,11 +5,13 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Documents;
 using System.Windows.Input;
+using System.Windows.Threading;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin;
 
@@ -23,7 +25,10 @@ namespace Flow.Launcher.ViewModel
 
         public ResultCollection Results { get; }
 
+        internal event Action BatchUpdateCompleted;
+
         private readonly object _collectionLock = new();
+        private readonly Dispatcher _uiDispatcher;
         private readonly Settings _settings;
         private readonly MainViewModel _mainVM;
         private bool _disposed;
@@ -33,6 +38,19 @@ namespace Flow.Launcher.ViewModel
         {
             Results = new ResultCollection();
             BindingOperations.EnableCollectionSynchronization(Results, _collectionLock);
+
+            if (SynchronizationContext.Current is DispatcherSynchronizationContext)
+            {
+                var currentDispatcher = Dispatcher.FromThread(Thread.CurrentThread);
+                if (currentDispatcher is { HasShutdownStarted: false, HasShutdownFinished: false })
+                {
+                    _uiDispatcher = currentDispatcher;
+                }
+            }
+            else if (Application.Current is App { Dispatcher: { HasShutdownStarted: false, HasShutdownFinished: false } appDispatcher })
+            {
+                _uiDispatcher = appDispatcher;
+            }
         }
 
         public ResultsViewModel(Settings settings, MainViewModel mainVM) : this()
@@ -179,22 +197,93 @@ namespace Flow.Launcher.ViewModel
             }
         }
 
+        private bool ShouldDispatchToUiThread(out Dispatcher dispatcher)
+        {
+            dispatcher = _uiDispatcher;
+            return dispatcher != null &&
+                   !dispatcher.CheckAccess() &&
+                   !dispatcher.HasShutdownStarted &&
+                   !dispatcher.HasShutdownFinished &&
+                   dispatcher.Thread.IsAlive;
+        }
+
+        private void DispatchToUiThreadLocked(Dispatcher dispatcher, Action action)
+        {
+            try
+            {
+                dispatcher.Invoke(() =>
+                {
+                    lock (_collectionLock)
+                    {
+                        action();
+                    }
+                });
+            }
+            catch (TaskCanceledException) when (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            {
+            }
+        }
+
         public void Clear()
         {
+            if (ShouldDispatchToUiThread(out var dispatcher))
+            {
+                DispatchToUiThreadLocked(dispatcher, ClearLocked);
+                return;
+            }
+
             lock (_collectionLock)
-                Results.RemoveAll();
+            {
+                ClearLocked();
+            }
+        }
+
+        private void ClearLocked()
+        {
+            if (Results.RemoveAllBatch())
+                BatchUpdateCompleted?.Invoke();
         }
 
         public void KeepResultsFor(PluginMetadata metadata)
         {
+            if (ShouldDispatchToUiThread(out var dispatcher))
+            {
+                DispatchToUiThreadLocked(dispatcher, () => KeepResultsForLocked(metadata));
+                return;
+            }
+
             lock (_collectionLock)
-                Results.Update(Results.Where(r => r?.Result != null && r.Result.PluginID == metadata.ID).ToList());
+            {
+                KeepResultsForLocked(metadata);
+            }
+        }
+
+        private void KeepResultsForLocked(PluginMetadata metadata)
+        {
+            var filtered = Results.Where(r => r?.Result != null && r.Result.PluginID == metadata.ID).ToList();
+            if (Results.UpdateBatch(filtered))
+                BatchUpdateCompleted?.Invoke();
         }
 
         public void KeepResultsExcept(PluginMetadata metadata)
         {
+            if (ShouldDispatchToUiThread(out var dispatcher))
+            {
+                DispatchToUiThreadLocked(dispatcher, () => KeepResultsExceptLocked(metadata));
+                return;
+            }
+
             lock (_collectionLock)
-                Results.Update(Results.Where(r => r?.Result != null && r.Result.PluginID != metadata.ID).ToList());
+            {
+                KeepResultsExceptLocked(metadata);
+            }
+        }
+
+        private void KeepResultsExceptLocked(PluginMetadata metadata)
+        {
+            var filtered = Results.Where(r => r?.Result != null && r.Result.PluginID != metadata.ID).ToList();
+            if (Results.UpdateBatch(filtered))
+                BatchUpdateCompleted?.Invoke();
         }
 
         /// <summary>
@@ -220,33 +309,57 @@ namespace Flow.Launcher.ViewModel
 
         private void UpdateResults(List<ResultViewModel> newResults, bool reselect = true, CancellationToken token = default)
         {
+            if (ShouldDispatchToUiThread(out var dispatcher))
+            {
+                DispatchToUiThreadLocked(dispatcher, () => UpdateResultsLocked(newResults, reselect, token));
+                return;
+            }
+
             lock (_collectionLock)
             {
-                // update UI in one run, so it can avoid UI flickering
-                Results.Update(newResults, token);
-                if (reselect && Results.Any())
-                    SelectedItem = Results[0];
-
-                if (token.IsCancellationRequested)
-                    return;
-
-                // Keep initial selection and visibility in the refresh transaction,
-                // so they cannot overwrite a page selection made after the refresh.
-                switch (Visibility)
-                {
-                    case Visibility.Collapsed when Results.Count > 0:
-                        if (_mainVM == null || // The results are for preview only in appearance page
-                            _mainVM.ResultsSelected(this)) // The results are selected
-                        {
-                            SelectedIndex = 0;
-                            Visibility = Visibility.Visible;
-                        }
-                        break;
-                    case Visibility.Visible when Results.Count == 0:
-                        Visibility = Visibility.Collapsed;
-                        break;
-                }
+                UpdateResultsLocked(newResults, reselect, token);
             }
+        }
+
+        private void UpdateResultsLocked(List<ResultViewModel> newResults, bool reselect, CancellationToken token)
+        {
+            // update UI in one run, so it can avoid UI flickering
+            var changed = Results.UpdateBatch(newResults, token);
+            if (token.IsCancellationRequested)
+            {
+                if (changed)
+                    BatchUpdateCompleted?.Invoke();
+                return;
+            }
+
+            if (reselect && Results.Count > 0)
+            {
+                if (SelectedIndex != 0)
+                    SelectedIndex = 0;
+
+                if (!ReferenceEquals(SelectedItem, Results[0]))
+                    SelectedItem = Results[0];
+            }
+
+            // Keep initial selection and visibility in the refresh transaction,
+            // so they cannot overwrite a page selection made after the refresh.
+            switch (Visibility)
+            {
+                case Visibility.Collapsed when Results.Count > 0:
+                    if (_mainVM == null || // The results are for preview only in appearance page
+                        _mainVM.ResultsSelected(this)) // The results are selected
+                    {
+                        SelectedIndex = 0;
+                        Visibility = Visibility.Visible;
+                    }
+                    break;
+                case Visibility.Visible when Results.Count == 0:
+                    Visibility = Visibility.Collapsed;
+                    break;
+            }
+
+            if (changed)
+                BatchUpdateCompleted?.Invoke();
         }
 
         private sealed class ScoreDescendingStableComparer : IComparer<(int Score, int Index, ResultViewModel Item)>
@@ -503,59 +616,141 @@ namespace Flow.Launcher.ViewModel
         {
             public event NotifyCollectionChangedEventHandler CollectionChanged;
 
+            internal bool IsBatchUpdating { get; private set; }
+
             protected void OnCollectionChanged(NotifyCollectionChangedEventArgs e)
             {
                 CollectionChanged?.Invoke(this, e);
             }
 
-            private void BulkAddAll(List<ResultViewModel> resultViews, CancellationToken token = default)
+            public void RemoveAll(int Capacity = 512) => _ = RemoveAllCore(Capacity);
+
+            internal bool RemoveAllBatch(int capacity = 512)
             {
-                AddRange(resultViews);
-
-                // Do not leave rows from a cancelled query in the list; the view is notified below either way.
-                if (token.IsCancellationRequested)
-                    Clear();
-
-                // manually update event
-                // wpf use DirectX / double buffered already, so just reset all won't cause ui flickering
-                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                IsBatchUpdating = true;
+                try
+                {
+                    return RemoveAllCore(capacity);
+                }
+                finally
+                {
+                    IsBatchUpdating = false;
+                }
             }
 
-            public void RemoveAll(int Capacity = 512)
+            private bool RemoveAllCore(int capacity)
             {
+                var hadItems = Count > 0;
                 Clear();
-                if (this.Capacity > 8000 && Capacity < this.Capacity)
-                    this.Capacity = Capacity;
+                if (Capacity > 8000 && capacity < Capacity)
+                    Capacity = capacity;
 
-                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                if (CollectionChanged != null)
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+
+                return hadItems;
             }
 
             /// <summary>
-            /// Update the results collection with new results, try to keep identical results
+            /// Update the results collection with new results in-place to preserve recycled UI containers
             /// </summary>
             /// <param name="newItems"></param>
-            public void Update(List<ResultViewModel> newItems, CancellationToken token = default)
+            /// <param name="token"></param>
+            public void Update(List<ResultViewModel> newItems, CancellationToken token = default) => _ = UpdateCore(newItems, token);
+
+            internal bool UpdateBatch(List<ResultViewModel> newItems, CancellationToken token = default)
             {
-                // Since NewResults may need to clear existing results, so we cannot check token cancellation here
-                if (Count == 0 && newItems.Count == 0)
-                    return;
+                IsBatchUpdating = true;
+                try
+                {
+                    return UpdateCore(newItems, token);
+                }
+                finally
+                {
+                    IsBatchUpdating = false;
+                }
+            }
 
-                Clear();
+            private bool UpdateCore(List<ResultViewModel> newItems, CancellationToken token)
+            {
+                var newCount = newItems?.Count ?? 0;
 
-                // After results are removed, we need to check the token cancellation
-                // so that we will not add new items from the cancelled queries.
-                // The view still has to learn that the old rows are gone.
+                // Since NewResults may need to clear existing results, we cannot check token cancellation before checking empty state.
+                if (Count == 0 && newCount == 0)
+                    return false;
+
+                // After results are invalidated, check token cancellation so cancelled query items are not added,
+                // while still notifying the view that old rows are gone.
                 if (token.IsCancellationRequested)
                 {
-                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
-                    return;
+                    var hadItems = Count > 0;
+                    Clear();
+                    if (CollectionChanged != null)
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                    return hadItems;
                 }
 
-                BulkAddAll(newItems, token);
-                if (Capacity > 8000 && newItems.Count < 3000)
+                // Update slot ordinals before emitting collection change notifications so bindings see final values immediately.
+                for (var i = 0; i < newCount; i++)
                 {
-                    Capacity = newItems.Count;
+                    newItems[i]?.SetSlotIndex(i);
                 }
+
+                var changed = false;
+                var oldCount = Count;
+                var overlap = Math.Min(oldCount, newCount);
+                for (var i = 0; i < overlap; i++)
+                {
+                    var oldItem = this[i];
+                    var newItem = newItems[i];
+                    if (!ReferenceEquals(oldItem, newItem))
+                    {
+                        this[i] = newItem;
+                        changed = true;
+                        if (CollectionChanged != null)
+                            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Replace, newItem, oldItem, i));
+                    }
+                }
+
+                if (oldCount > newCount)
+                {
+                    changed = true;
+                    if (newCount == 0 && oldCount > 32)
+                    {
+                        Clear();
+                        if (CollectionChanged != null)
+                            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                    }
+                    else
+                    {
+                        for (var i = oldCount - 1; i >= newCount; i--)
+                        {
+                            var removed = this[i];
+                            RemoveAt(i);
+                            if (CollectionChanged != null)
+                                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, removed, i));
+                        }
+                    }
+                }
+                else if (newCount > oldCount)
+                {
+                    changed = true;
+                    EnsureCapacity(newCount);
+                    for (var i = oldCount; i < newCount; i++)
+                    {
+                        var added = newItems[i];
+                        Add(added);
+                        if (CollectionChanged != null)
+                            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, added, i));
+                    }
+                }
+
+                if (Capacity > 8000 && newCount < 3000)
+                {
+                    Capacity = newCount;
+                }
+
+                return changed;
             }
         }
     }

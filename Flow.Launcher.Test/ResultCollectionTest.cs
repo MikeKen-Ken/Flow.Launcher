@@ -30,19 +30,81 @@ public class ResultCollectionTest
     }
 
     [Test]
-    public void Update_ReplacesItemsWithASingleReset()
+    public void Update_ReplacesItemsInPlaceWithoutReset()
     {
         var collection = new ResultsViewModel.ResultCollection { Item("old") };
         var resets = 0;
+        var replaces = 0;
+        var adds = 0;
+        collection.CollectionChanged += (_, e) =>
+        {
+            switch (e.Action)
+            {
+                case NotifyCollectionChangedAction.Reset:
+                    resets++;
+                    break;
+                case NotifyCollectionChangedAction.Replace:
+                    replaces++;
+                    break;
+                case NotifyCollectionChangedAction.Add:
+                    adds++;
+                    break;
+            }
+        };
+
+        var a = Item("a");
+        var b = Item("b");
+        collection.Update(new List<ResultViewModel> { a, b });
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(collection.Count, Is.EqualTo(2));
+            Assert.That(resets, Is.EqualTo(0));
+            Assert.That(replaces, Is.EqualTo(1));
+            Assert.That(adds, Is.EqualTo(1));
+            Assert.That(a.SlotIndex, Is.EqualTo(0));
+            Assert.That(a.Ordinal, Is.EqualTo(1));
+            Assert.That(a.HotkeyVisibility, Is.EqualTo(System.Windows.Visibility.Visible));
+            Assert.That(b.SlotIndex, Is.EqualTo(1));
+            Assert.That(b.Ordinal, Is.EqualTo(2));
+        });
+    }
+
+    [Test]
+    public void Update_ShrinksTailWithoutResetForSmallListsAndUpdatesSlotVisibility()
+    {
+        var items = Enumerable.Range(0, 12).Select(i => Item($"item-{i}")).ToList();
+        var collection = new ResultsViewModel.ResultCollection();
+        collection.Update(items);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(items[9].Ordinal, Is.EqualTo(0));
+            Assert.That(items[9].HotkeyVisibility, Is.EqualTo(System.Windows.Visibility.Visible));
+            Assert.That(items[10].HotkeyVisibility, Is.EqualTo(System.Windows.Visibility.Collapsed));
+            Assert.That(items[11].HotkeyVisibility, Is.EqualTo(System.Windows.Visibility.Collapsed));
+        });
+
+        var resets = 0;
+        var removes = 0;
         collection.CollectionChanged += (_, e) =>
         {
             if (e.Action == NotifyCollectionChangedAction.Reset) resets++;
+            if (e.Action == NotifyCollectionChangedAction.Remove) removes++;
         };
 
-        collection.Update(new List<ResultViewModel> { Item("a"), Item("b") });
+        // Keep item[10] moved to slot 0 and shrink from 12 down to 3.
+        collection.Update(new List<ResultViewModel> { items[10], items[1], items[2] });
 
-        Assert.That(collection.Count, Is.EqualTo(2));
-        Assert.That(resets, Is.EqualTo(1));
+        Assert.Multiple(() =>
+        {
+            Assert.That(collection.Count, Is.EqualTo(3));
+            Assert.That(resets, Is.EqualTo(0));
+            Assert.That(removes, Is.EqualTo(9));
+            Assert.That(items[10].SlotIndex, Is.EqualTo(0));
+            Assert.That(items[10].Ordinal, Is.EqualTo(1));
+            Assert.That(items[10].HotkeyVisibility, Is.EqualTo(System.Windows.Visibility.Visible));
+        });
     }
 
     [Test]

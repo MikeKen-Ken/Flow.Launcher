@@ -12,6 +12,17 @@
 
     <system:Double x:Key="ResultItemHeight">52</system:Double>
 
+    <!--  Flattened selected-state properties (refreshed per-theme in Theme.cs to avoid Style swapping in ResultListBox)  -->
+    <SolidColorBrush x:Key="ItemTitleSelectedForeground" Color="#FFFFF8" />
+    <SolidColorBrush x:Key="ItemSubTitleSelectedForeground" Color="#D9D9D4" />
+    <system:Double x:Key="ItemSubTitleSelectedOpacity">1.0</system:Double>
+    <SolidColorBrush x:Key="ItemBulletSelectedBackground" Color="Transparent" />
+    <CornerRadius x:Key="ItemBulletSelectedCornerRadius">0</CornerRadius>
+    <SolidColorBrush x:Key="ItemGlyphSelectedForeground" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="ItemHotkeySelectedForeground" Color="#8f8f8f" />
+    <system:Double x:Key="ItemHotkeySelectedOpacity">0.5</system:Double>
+    <SolidColorBrush x:Key="ItemHotkeyBGSelectedBackground" Color="#138A8A8A" />
+
     <Style x:Key="BaseBulletStyle" TargetType="{x:Type Border}" />
     <Style
         x:Key="BulletStyle"
