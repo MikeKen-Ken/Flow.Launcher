@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -382,8 +383,15 @@ namespace Flow.Launcher.Plugin.Program
             {
                 _ = Task.Run(async () =>
                 {
-                    await IndexProgramsAsync().ConfigureAwait(false);
-                    WatchProgramUpdate();
+                    try
+                    {
+                        await IndexProgramsAsync().ConfigureAwait(false);
+                        WatchProgramUpdate();
+                    }
+                    catch (Exception e)
+                    {
+                        Context?.API?.LogError(ClassName, $"Failed to index programs during initialization: {e}");
+                    }
                 });
             }
             else
@@ -435,7 +443,7 @@ namespace Flow.Launcher.Plugin.Program
             }
             catch (Exception e)
             {
-                Context.API.LogException(ClassName, "Failed to index Win32 programs", e);
+                Context?.API?.LogError(ClassName, $"Failed to index Win32 programs: {e}");
             }
             finally
             {
@@ -466,7 +474,7 @@ namespace Flow.Launcher.Plugin.Program
             }
             catch (Exception e)
             {
-                Context.API.LogException(ClassName, "Failed to index Uwp programs", e);
+                Context?.API?.LogError(ClassName, $"Failed to index Uwp programs: {e}");
             }
             finally
             {
@@ -509,7 +517,7 @@ namespace Flow.Launcher.Plugin.Program
                     }
                     catch (Exception e)
                     {
-                        Context?.API?.LogException(ClassName, "Failed to dispose old program cache", e);
+                        Context?.API?.LogError(ClassName, $"Failed to dispose old program cache: {e}");
                     }
                 });
             }
@@ -569,7 +577,7 @@ namespace Flow.Launcher.Plugin.Program
                             }
                             catch (Exception e)
                             {
-                                Context.API.LogException(ClassName, "Failed to disable program", e);
+                                Context?.API?.LogError(ClassName, $"Failed to disable program: {e}");
                             }
                         });
                         return false;
@@ -633,9 +641,12 @@ namespace Flow.Launcher.Plugin.Program
         /// If it is gone, an error message is shown immediately and false is returned, so the caller can
         /// avoid hiding and resetting the main window for a launch that can never succeed.
         /// </summary>
+        internal static Func<string, bool, bool> ProgramExistsChecker { get; set; } =
+            static (path, isDirectory) => isDirectory ? Directory.Exists(path) : File.Exists(path);
+
         public static bool EnsureProgramExists(string path, bool isDirectory = false)
         {
-            if (!string.IsNullOrEmpty(path) && (isDirectory ? Directory.Exists(path) : File.Exists(path)))
+            if (!string.IsNullOrEmpty(path) && ProgramExistsChecker(path, isDirectory))
             {
                 return true;
             }
@@ -652,12 +663,21 @@ namespace Flow.Launcher.Plugin.Program
             {
                 using var _ = runProcess(info);
             }
-            catch (Exception)
+            catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
-                var title = Context.API.GetTranslation("flowlauncher_plugin_program_disable_dlgtitle_error");
-                var message = string.Format(Context.API.GetTranslation("flowlauncher_plugin_program_run_failed"),
-                    info.FileName);
-                Context.API.ShowMsgError(title, message);
+                // ERROR_CANCELLED: the user dismissed the UAC prompt.
+            }
+            catch (Exception e)
+            {
+                var api = Context?.API;
+                if (api != null)
+                {
+                    var title = api.GetTranslation("flowlauncher_plugin_program_disable_dlgtitle_error");
+                    var message = string.Format(api.GetTranslation("flowlauncher_plugin_program_run_failed"),
+                        info?.FileName);
+                    api.ShowMsgError(title, message);
+                    api.LogError(ClassName, $"Failed to start program '{info?.FileName}': {e}");
+                }
             }
         }
 

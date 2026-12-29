@@ -21,11 +21,20 @@ namespace Flow.Launcher
             if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
                 return;
 
-            dispatcher.Invoke(() =>
+            void ShowCore()
             {
                 var msg = new Msg();
                 msg.Show(title, subTitle, iconPath);
-            });
+            }
+
+            if (dispatcher.CheckAccess())
+            {
+                ShowCore();
+            }
+            else
+            {
+                _ = dispatcher.BeginInvoke(ShowCore);
+            }
         }
 
         public static void ShowWithButton(string title, string buttonText, Action buttonAction, string subTitle, string iconPath = null)
@@ -34,11 +43,20 @@ namespace Flow.Launcher
             if (dispatcher == null || dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
                 return;
 
-            dispatcher.Invoke(() =>
+            void ShowCore()
             {
                 var msg = new MsgWithButton();
                 msg.Show(title, buttonText, buttonAction, subTitle, iconPath);
-            });
+            }
+
+            if (dispatcher.CheckAccess())
+            {
+                ShowCore();
+            }
+            else
+            {
+                _ = dispatcher.BeginInvoke(ShowCore);
+            }
         }
     }
 }

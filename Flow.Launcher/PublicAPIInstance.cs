@@ -103,7 +103,7 @@ namespace Flow.Launcher
             }
             catch (Exception ex)
             {
-                LogException(ClassName, "Failed to schedule Squirrel RestartAppWhenExited", ex);
+                LogBackgroundException("Failed to schedule Squirrel RestartAppWhenExited", ex);
                 return;
             }
 
@@ -121,7 +121,7 @@ namespace Flow.Launcher
             }
             catch (Exception ex)
             {
-                LogException(ClassName, "Failed to shut down application for restart", ex);
+                LogBackgroundException("Failed to shut down application for restart", ex);
             }
         }
 
@@ -213,7 +213,24 @@ namespace Flow.Launcher
             var args = filename == "cmd.exe" ? $"/C {cmd}" : $"{cmd}";
 
             var startInfo = ShellCommand.SetProcessStartInfo(filename, arguments: args, createNoWindow: true);
-            ShellCommand.Execute(startInfo);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    ShellCommand.Execute(startInfo);
+                }
+                catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (Exception e)
+                {
+                    ShowMsgError(
+                        Localize.errorTitle(),
+                        string.IsNullOrWhiteSpace(e.Message) ? $"Failed to run shell command: {filename}" : e.Message);
+                    LogBackgroundException($"Failed to run shell command: {filename}", e);
+                }
+            });
         }
 
         [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "VSTHRD100:Avoid async void methods", Justification = "<Pending>")]
@@ -378,140 +395,177 @@ namespace Flow.Launcher
 
         public void OpenDirectory(string directoryPath, string fileNameOrFilePath = null)
         {
-            try
-            {
-                var explorerInfo = _settings.CustomExplorer;
-                var explorerPath = explorerInfo.Path.Trim().ToLowerInvariant();
-                var targetPath = fileNameOrFilePath is null
-                    ? directoryPath
-                    : Path.IsPathRooted(fileNameOrFilePath)
-                        ? fileNameOrFilePath
-                        : Path.Combine(directoryPath, fileNameOrFilePath);
+            var explorerInfo = _settings?.CustomExplorer;
+            var rawExplorerPath = explorerInfo?.Path;
+            var directoryArgument = explorerInfo?.DirectoryArgument ?? "\"%d\"";
+            var fileArgument = explorerInfo?.FileArgument ?? "\"%d\"";
+            var explorerPath = rawExplorerPath?.Trim().ToLowerInvariant() ?? string.Empty;
+            var targetPath = fileNameOrFilePath is null
+                ? directoryPath
+                : Path.IsPathRooted(fileNameOrFilePath)
+                    ? fileNameOrFilePath
+                    : Path.Combine(directoryPath, fileNameOrFilePath);
 
-                if (Path.GetFileNameWithoutExtension(explorerPath) == "explorer")
+            var useWindowsExplorer = string.IsNullOrWhiteSpace(explorerPath)
+                || Path.GetFileNameWithoutExtension(explorerPath) == "explorer";
+
+            void OpenDirectoryCore()
+            {
+                try
                 {
-                    // Windows File Manager
-                    if (fileNameOrFilePath is null)
+                    if (useWindowsExplorer)
                     {
-                        // Only Open the directory
-                        using var explorer = new Process();
-                        explorer.StartInfo = new ProcessStartInfo
+                        // Windows File Manager
+                        if (fileNameOrFilePath is null)
                         {
-                            FileName = directoryPath,
-                            UseShellExecute = true
-                        };
-                        explorer.Start();
+                            // Only Open the directory
+                            using var explorer = new Process();
+                            explorer.StartInfo = new ProcessStartInfo
+                            {
+                                FileName = directoryPath,
+                                UseShellExecute = true
+                            };
+                            explorer.Start();
+                        }
+                        else
+                        {
+                            // Open the directory and select the file
+                            Win32Helper.OpenFolderAndSelectFile(targetPath);
+                        }
                     }
                     else
                     {
-                        // Open the directory and select the file
-                        Win32Helper.OpenFolderAndSelectFile(targetPath);
+                        // Custom File Manager
+                        using var explorer = new Process();
+                        explorer.StartInfo = new ProcessStartInfo
+                        {
+                            FileName = rawExplorerPath!.Replace("%d", directoryPath),
+                            UseShellExecute = true,
+                            Arguments = fileNameOrFilePath is null
+                                ? directoryArgument.Replace("%d", directoryPath)
+                                : fileArgument
+                                    .Replace("%d", directoryPath)
+                                    .Replace("%f", targetPath)
+                        };
+                        explorer.Start();
                     }
                 }
-                else
+                catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80004004))
                 {
-                    // Custom File Manager
-                    using var explorer = new Process();
-                    explorer.StartInfo = new ProcessStartInfo
-                    {
-                        FileName = explorerInfo.Path.Replace("%d", directoryPath),
-                        UseShellExecute = true,
-                        Arguments = fileNameOrFilePath is null
-                            ? explorerInfo.DirectoryArgument.Replace("%d", directoryPath)
-                            : explorerInfo.FileArgument
-                                .Replace("%d", directoryPath)
-                                .Replace("%f", targetPath)
-                    };
-                    explorer.Start();
+                    /*
+                     * The COMException with HResult 0x80004004 is E_ABORT (operation aborted).
+                     * Shell APIs often return this when the operation is canceled or the shell cannot complete it cleanly.
+                     * It most likely comes from Win32Helper.OpenFolderAndSelectFile(targetPath).
+                     * Typical triggers:
+                     * The target file/folder was deleted/moved between computing targetPath and the shell call.
+                     * The folder is on an offline network/removable drive.
+                     * Explorer is restarting/busy and aborts the request.
+                     * A selection request to a new/closing Explorer window is canceled.
+                     * Because it is commonly user- or environment-driven and not actionable,
+                     * we should treat it as expected noise and ignore it to avoid bothering users.
+                     */
+                }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 2)
+                {
+                    ShowMsgError(
+                        Localize.fileManagerNotFoundTitle(),
+                        Localize.fileManagerNotFound()
+                    );
+                    LogBackgroundException("File Manager not found", ex);
+                }
+                catch (Exception ex)
+                {
+                    ShowMsgError(
+                        Localize.errorTitle(),
+                        Localize.folderOpenError()
+                    );
+                    LogBackgroundException("Failed to open folder", ex);
                 }
             }
-            catch (COMException ex) when (ex.ErrorCode == unchecked((int)0x80004004))
+
+            if (useWindowsExplorer && fileNameOrFilePath is not null)
             {
-                /*
-                 * The COMException with HResult 0x80004004 is E_ABORT (operation aborted).
-                 * Shell APIs often return this when the operation is canceled or the shell cannot complete it cleanly.
-                 * It most likely comes from Win32Helper.OpenFolderAndSelectFile(targetPath).
-                 * Typical triggers:
-                 * The target file/folder was deleted/moved between computing targetPath and the shell call.
-                 * The folder is on an offline network/removable drive.
-                 * Explorer is restarting/busy and aborts the request.
-                 * A selection request to a new/closing Explorer window is canceled.
-                 * Because it is commonly user- or environment-driven and not actionable,
-                 * we should treat it as expected noise and ignore it to avoid bothering users.
-                 */
+                _ = Win32Helper.StartSTATaskAsync(OpenDirectoryCore);
             }
-            catch (Win32Exception ex) when (ex.NativeErrorCode == 2)
+            else
             {
-                LogException(ClassName, "File Manager not found", ex);
-                ShowMsgError(
-                    Localize.fileManagerNotFoundTitle(),
-                    Localize.fileManagerNotFound()
-                );
-            }
-            catch (Exception ex)
-            {
-                LogException(ClassName, "Failed to open folder", ex);
-                ShowMsgError(
-                    Localize.errorTitle(),
-                    Localize.folderOpenError()
-                );
+                _ = Task.Run(OpenDirectoryCore);
             }
         }
 
         private void OpenUri(Uri uri, bool? inPrivate = null, bool forceBrowser = false)
         {
-            if (uri.IsFile && !FilesFolders.FileOrLocationExists(uri.LocalPath))
+            var browserInfo = _settings?.CustomBrowser;
+            var rawBrowserPath = browserInfo?.Path;
+            var path = rawBrowserPath == "*" || string.IsNullOrEmpty(rawBrowserPath) ? "" : rawBrowserPath;
+            var openInTab = browserInfo?.OpenInTab ?? true;
+            var enablePrivate = inPrivate ?? browserInfo?.EnablePrivate ?? false;
+            var privateArg = browserInfo?.PrivateArg ?? string.Empty;
+            var extraArgs = browserInfo?.ExtraArgs ?? string.Empty;
+
+            _ = Task.Run(() =>
             {
-                ShowMsgError(Localize.errorTitle(), Localize.fileNotFoundError(uri.LocalPath));
-                return;
-            }
-
-            if (forceBrowser || uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
-            {
-                var browserInfo = _settings.CustomBrowser;
-
-                var path = browserInfo.Path == "*" ? "" : browserInfo.Path;
-
-                try
+                if (uri.IsFile && !FilesFolders.FileOrLocationExists(uri.LocalPath))
                 {
-                    if (browserInfo.OpenInTab)
+                    ShowMsgError(Localize.errorTitle(), Localize.fileNotFoundError(uri.LocalPath));
+                    return;
+                }
+
+                if (forceBrowser || uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps)
+                {
+                    try
                     {
-                        uri.AbsoluteUri.OpenInBrowserTab(path, inPrivate ?? browserInfo.EnablePrivate, browserInfo.PrivateArg, browserInfo.ExtraArgs);
+                        if (openInTab)
+                        {
+                            uri.AbsoluteUri.OpenInBrowserTab(path, enablePrivate, privateArg, extraArgs);
+                        }
+                        else
+                        {
+                            uri.AbsoluteUri.OpenInBrowserWindow(path, enablePrivate, privateArg, extraArgs);
+                        }
                     }
-                    else
+                    catch (Win32Exception e) when (e.NativeErrorCode == 1223)
                     {
-                        uri.AbsoluteUri.OpenInBrowserWindow(path, inPrivate ?? browserInfo.EnablePrivate, browserInfo.PrivateArg, browserInfo.ExtraArgs);
+                        // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                    }
+                    catch (Exception e)
+                    {
+                        var tabOrWindow = openInTab ? "tab" : "window";
+                        var includesExtraArgs = string.IsNullOrWhiteSpace(extraArgs)
+                            ? ""
+                            : ", [including omitted Extra Args]";
+                        ShowMsgError(
+                            Localize.errorTitle(),
+                            Localize.browserOpenError()
+                        );
+                        LogBackgroundException($"Failed to open URL in browser {tabOrWindow}: {path}, {enablePrivate}, {privateArg}{includesExtraArgs}", e);
                     }
                 }
-                catch (Exception e)
+                else
                 {
-                    var tabOrWindow = browserInfo.OpenInTab ? "tab" : "window";
-                    var includesExtraArgs = string.IsNullOrWhiteSpace(browserInfo.ExtraArgs) 
-                        ? "" 
-                        : ", [including omitted Extra Args]";
-                    LogException(ClassName, $"Failed to open URL in browser {tabOrWindow}: {path}, {inPrivate ?? browserInfo.EnablePrivate}, {browserInfo.PrivateArg}{includesExtraArgs}", e);
-                    ShowMsgError(
-                        Localize.errorTitle(),
-                        Localize.browserOpenError()
-                    );
-                }
-            }
-            else
-            {
-                try
-                {
-                    Process.Start(new ProcessStartInfo()
+                    try
                     {
-                        FileName = uri.AbsoluteUri,
-                        UseShellExecute = true
-                    })?.Dispose();
+                        Process.Start(new ProcessStartInfo()
+                        {
+                            FileName = uri.AbsoluteUri,
+                            UseShellExecute = true
+                        })?.Dispose();
+                    }
+                    catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                    {
+                        // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                    }
+                    catch (Exception e)
+                    {
+                        ShowMsgError(Localize.errorTitle(), e.Message);
+                        LogBackgroundException($"Failed to open: {uri.AbsoluteUri}", e);
+                    }
                 }
-                catch (Exception e)
-                {
-                    LogException(ClassName, $"Failed to open: {uri.AbsoluteUri}", e);
-                    ShowMsgError(Localize.errorTitle(), e.Message);
-                }
-            }
+            });
         }
 
         public void OpenWebUrl(string url, bool? inPrivate = null)
@@ -728,6 +782,15 @@ namespace Flow.Launcher
             }
 
             return continueHook;
+        }
+
+        private void LogBackgroundException(string message, Exception e, [CallerMemberName] string methodName = "")
+        {
+#if DEBUG
+            LogError(ClassName, $"{message}: {e.Demystify()}", methodName);
+#else
+            LogException(ClassName, message, e, methodName);
+#endif
         }
 
         #endregion

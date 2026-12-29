@@ -17,6 +17,14 @@ namespace Flow.Launcher.Plugin.ProcessKiller
 
         private readonly ProcessHelper processHelper = new();
 
+        internal Func<int, string, long?, (bool Success, string Error)> KillProcessInvoker { get; set; } = DefaultKillProcess;
+
+        private static (bool Success, string Error) DefaultKillProcess(int pid, string name, long? startTicks)
+        {
+            var ok = ProcessHelper.TryKill(pid, name, startTicks, out var error);
+            return (ok, error);
+        }
+
         private SettingsViewModel _viewModel;
 
         public Task InitAsync(PluginInitContext context)
@@ -80,10 +88,10 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                         Kind = HistoryActionKind.Destructive,
                         ReplayMode = HistoryReplayMode.ShowQuery
                     },
-                    Action = _ =>
+                    AsyncAction = async _ =>
                     {
-                        var killedAll = KillProcesses(similarProcesses);
-                        Context.API.ReQuery();
+                        var killedAll = await Task.Run(() => KillProcesses(similarProcesses));
+                        Context?.API?.ReQuery();
                         return killedAll;
                     },
                     IcoPath = processPath
@@ -208,11 +216,11 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                         Kind = HistoryActionKind.Destructive,
                         ReplayMode = HistoryReplayMode.ShowQuery
                     },
-                    Action = (c) =>
+                    AsyncAction = async _ =>
                     {
-                        var killed = KillProcesses([p]);
+                        var killed = await Task.Run(() => KillProcesses([p]));
                         // Re-query to refresh process list
-                        Context.API.ReQuery();
+                        Context?.API?.ReQuery();
                         return killed;
                     }
                 });
@@ -239,11 +247,12 @@ namespace Flow.Launcher.Plugin.ProcessKiller
                         Kind = HistoryActionKind.Destructive,
                         ReplayMode = HistoryReplayMode.ShowQuery
                     },
-                    Action = (c) =>
+                    AsyncAction = async _ =>
                     {
-                        var killedAll = KillProcesses(processlist.Select(x => x.Process));
+                        var targets = processlist.Select(x => x.Process).ToList();
+                        var killedAll = await Task.Run(() => KillProcesses(targets));
                         // Re-query to refresh process list
-                        Context.API.ReQuery();
+                        Context?.API?.ReQuery();
                         return killedAll;
                     }
                 });
@@ -257,23 +266,37 @@ namespace Flow.Launcher.Plugin.ProcessKiller
             string firstError = null;
             var failedCount = 0;
 
-            foreach (var target in targets)
+            try
             {
-                if (!ProcessHelper.TryKill(target.Id, target.Name, target.StartTimeUtcTicks, out var error))
+                var invoker = KillProcessInvoker;
+                foreach (var target in targets)
                 {
-                    failedCount++;
-                    firstError ??= $"{target.Name} ({target.Id}): {error}";
+                    var (success, error) = invoker(target.Id, target.Name, target.StartTimeUtcTicks);
+                    if (!success)
+                    {
+                        failedCount++;
+                        firstError ??= $"{target.Name} ({target.Id}): {error}";
+                    }
                 }
             }
-
-            processHelper.InvalidateCache();
+            catch (Exception e)
+            {
+                var api = Context?.API;
+                api?.ShowMsgError(Localize.flowlauncher_plugin_processkiller_plugin_name(), e.Message);
+                api?.LogError(nameof(Main), $"Failed to kill process: {e}");
+                return false;
+            }
+            finally
+            {
+                processHelper.InvalidateCache();
+            }
 
             if (failedCount > 0)
             {
                 var message = failedCount == 1
                     ? firstError
                     : $"{firstError} (+{failedCount - 1})";
-                Context.API.ShowMsgError(Localize.flowlauncher_plugin_processkiller_plugin_name(), message);
+                Context?.API?.ShowMsgError(Localize.flowlauncher_plugin_processkiller_plugin_name(), message);
                 return false;
             }
 

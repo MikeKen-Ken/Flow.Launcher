@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json.Serialization;
+using System.Threading;
 using Flow.Launcher.Core.Plugin;
 using Flow.Launcher.History;
 using Flow.Launcher.Plugin;
@@ -10,15 +11,28 @@ namespace Flow.Launcher.Storage
 {
     public class History
     {
+        private readonly Lock _historyLock = new();
+        private List<LastOpenedHistoryResult> _lastOpenedHistoryItems = [];
+
         [JsonInclude]
 #pragma warning disable CS0618 // Type or member is obsolete
         public List<HistoryItem> Items { get; private set; } = [];
 #pragma warning restore CS0618 // Type or member is obsolete
 
         [JsonInclude]
-        public List<LastOpenedHistoryResult> LastOpenedHistoryItems { get; private set; } = [];
+        public List<LastOpenedHistoryResult> LastOpenedHistoryItems
+        {
+            get => Volatile.Read(ref _lastOpenedHistoryItems);
+            private set => Volatile.Write(ref _lastOpenedHistoryItems, value ?? []);
+        }
 
         private readonly int _maxHistory = 300;
+
+        /// <summary>
+        /// Returns a point-in-time snapshot of <see cref="LastOpenedHistoryItems"/> safe for concurrent enumeration.
+        /// </summary>
+        public IReadOnlyList<LastOpenedHistoryResult> GetLastOpenedHistoryItemsSnapshot() =>
+            Volatile.Read(ref _lastOpenedHistoryItems);
 
         /// <summary>
         /// Migrate legacy history data (stored in <see cref="Items"/>) into the new
@@ -28,25 +42,31 @@ namespace Flow.Launcher.Storage
         [Obsolete("For backwards compatibility. Remove after release v2.3.0")]
         public void PopulateHistoryFromLegacyHistory()
         {
-            if (Items.Count == 0) return;
-            // Migrate old history items to new LastOpenedHistoryItems
-            foreach (var item in Items)
+            lock (_historyLock)
             {
-                LastOpenedHistoryItems.Add(new LastOpenedHistoryResult
+                if (Items.Count == 0) return;
+
+                var updated = new List<LastOpenedHistoryResult>(_lastOpenedHistoryItems);
+                // Migrate old history items to new LastOpenedHistoryItems
+                foreach (var item in Items)
                 {
-                    Title = Localize.executeQuery(item.Query),
-                    OriginQuery = new Query { TrimmedQuery = item.Query },
-                    Query = item.Query,
-                    Action = _ =>
+                    updated.Add(new LastOpenedHistoryResult
                     {
-                        App.API.BackToQueryResults();
-                        App.API.ChangeQuery(item.Query);
-                        return false;
-                    },
-                    ExecutedDateTime = item.ExecutedDateTime
-                });
+                        Title = Localize.executeQuery(item.Query),
+                        OriginQuery = new Query { TrimmedQuery = item.Query },
+                        Query = item.Query,
+                        Action = _ =>
+                        {
+                            App.API.BackToQueryResults();
+                            App.API.ChangeQuery(item.Query);
+                            return false;
+                        },
+                        ExecutedDateTime = item.ExecutedDateTime
+                    });
+                }
+                Items = [];
+                Volatile.Write(ref _lastOpenedHistoryItems, updated);
             }
-            Items.Clear();
         }
 
         /// <summary>
@@ -63,11 +83,16 @@ namespace Flow.Launcher.Storage
             // Refresh their stored source without saving the presentation fields.
             if (result is LastOpenedHistoryResult { SourceHistoryItem: { } source })
             {
-                if (!LastOpenedHistoryItems.Contains(source))
-                    return false;
+                lock (_historyLock)
+                {
+                    if (!_lastOpenedHistoryItems.Contains(source))
+                        return false;
 
-                MarkMostRecent(source);
-                return true;
+                    var updatedSourceList = new List<LastOpenedHistoryResult>(_lastOpenedHistoryItems);
+                    MarkMostRecent(updatedSourceList, source);
+                    Volatile.Write(ref _lastOpenedHistoryItems, updatedSourceList);
+                    return true;
+                }
             }
 
             if (string.IsNullOrEmpty(result.OriginQuery.TrimmedQuery)) return false;
@@ -78,57 +103,64 @@ namespace Flow.Launcher.Storage
 
             var pluginMetadata = PluginManager.GetPluginForId(result.PluginID)?.Metadata;
 
-            // If the last item is the same as the current result, just update the timestamp and the icon path
-            if (LastOpenedHistoryItems.Count > 0 &&
-                TryGetLastOpenedHistoryResult(result, fromContextMenu, runAsAdministrator, out var existingHistoryItem))
+            lock (_historyLock)
             {
-                existingHistoryItem.Provenance = HistoryProvenance.Capture(result, pluginMetadata);
-                existingHistoryItem.Provenance.FromContextMenu = fromContextMenu;
-                existingHistoryItem.Provenance.RunAsAdministrator = runAsAdministrator;
+                var updated = new List<LastOpenedHistoryResult>(_lastOpenedHistoryItems);
 
-                if (existingHistoryItem.IcoPath != result.IcoPath)
-                    existingHistoryItem.IcoPath = result.IcoPath;
-
-                if (existingHistoryItem.Glyph?.Glyph != result.Glyph?.Glyph
-                    || existingHistoryItem.Glyph?.FontFamily != result.Glyph?.FontFamily)
-                    existingHistoryItem.SetGlyph(result.Glyph);
-
-                MarkMostRecent(existingHistoryItem);
-            }
-            else
-            {
-                // Maintain the max history limit before inserting a new entry
-                while (LastOpenedHistoryItems.Count >= _maxHistory)
+                // If the last item is the same as the current result, just update the timestamp and the icon path
+                if (updated.Count > 0 &&
+                    TryGetLastOpenedHistoryResult(updated, result, fromContextMenu, runAsAdministrator, out var existingHistoryItem))
                 {
-                    LastOpenedHistoryItems.RemoveAt(0);
+                    var provenance = HistoryProvenance.Capture(result, pluginMetadata);
+                    provenance.FromContextMenu = fromContextMenu;
+                    provenance.RunAsAdministrator = runAsAdministrator;
+                    existingHistoryItem.Provenance = provenance;
+
+                    if (existingHistoryItem.IcoPath != result.IcoPath)
+                        existingHistoryItem.IcoPath = result.IcoPath;
+
+                    if (existingHistoryItem.Glyph?.Glyph != result.Glyph?.Glyph
+                        || existingHistoryItem.Glyph?.FontFamily != result.Glyph?.FontFamily)
+                        existingHistoryItem.SetGlyph(result.Glyph);
+
+                    MarkMostRecent(updated, existingHistoryItem);
+                }
+                else
+                {
+                    // Maintain the max history limit before inserting a new entry
+                    while (updated.Count >= _maxHistory)
+                    {
+                        updated.RemoveAt(0);
+                    }
+
+                    var historyItem = new LastOpenedHistoryResult(result, pluginMetadata);
+                    historyItem.Provenance.FromContextMenu = fromContextMenu;
+                    historyItem.Provenance.RunAsAdministrator = runAsAdministrator;
+                    updated.Add(historyItem);
                 }
 
-                var historyItem = new LastOpenedHistoryResult(result, pluginMetadata);
-                historyItem.Provenance.FromContextMenu = fromContextMenu;
-                historyItem.Provenance.RunAsAdministrator = runAsAdministrator;
-                LastOpenedHistoryItems.Add(historyItem);
-            }
+                while (updated.Count > _maxHistory)
+                {
+                    updated.RemoveAt(0);
+                }
 
-            while (LastOpenedHistoryItems.Count > _maxHistory)
-            {
-                LastOpenedHistoryItems.RemoveAt(0);
+                Volatile.Write(ref _lastOpenedHistoryItems, updated);
+                return true;
             }
-
-            return true;
         }
 
         /// <summary>
         /// Marks a stored entry as just used and places it last, which is the most recent slot.
         /// </summary>
-        private void MarkMostRecent(LastOpenedHistoryResult historyItem)
+        private static void MarkMostRecent(List<LastOpenedHistoryResult> items, LastOpenedHistoryResult historyItem)
         {
             historyItem.ExecutedDateTime = DateTime.Now;
-            var index = LastOpenedHistoryItems.IndexOf(historyItem);
-            if (index < 0 || index == LastOpenedHistoryItems.Count - 1)
+            var index = items.IndexOf(historyItem);
+            if (index < 0 || index == items.Count - 1)
                 return;
 
-            LastOpenedHistoryItems.RemoveAt(index);
-            LastOpenedHistoryItems.Add(historyItem);
+            items.RemoveAt(index);
+            items.Add(historyItem);
         }
 
         /// <summary>
@@ -143,32 +175,48 @@ namespace Flow.Launcher.Storage
         public int Remove(LastOpenedHistoryResult historyItem, bool removeAllMatchingResults = false)
         {
             ArgumentNullException.ThrowIfNull(historyItem);
-            if (!removeAllMatchingResults)
-            {
-                return LastOpenedHistoryItems.Remove(historyItem) ? 1 : 0;
-            }
 
-            return LastOpenedHistoryItems.RemoveAll(item =>
-                item.Title == historyItem.Title
-                && item.SubTitle == historyItem.SubTitle
-                && item.PluginID == historyItem.PluginID
-                && item.RecordKey == historyItem.RecordKey
-                && (item.Provenance?.RunAsAdministrator == true) == (historyItem.Provenance?.RunAsAdministrator == true)
-                && (item.Provenance?.FromContextMenu == true) == (historyItem.Provenance?.FromContextMenu == true)
-                && string.Equals(item.Provenance?.ActionId ?? string.Empty, historyItem.Provenance?.ActionId ?? string.Empty, StringComparison.Ordinal));
+            lock (_historyLock)
+            {
+                var updated = new List<LastOpenedHistoryResult>(_lastOpenedHistoryItems);
+                int removed;
+                if (!removeAllMatchingResults)
+                {
+                    removed = updated.Remove(historyItem) ? 1 : 0;
+                }
+                else
+                {
+                    removed = updated.RemoveAll(item =>
+                        item.Title == historyItem.Title
+                        && item.SubTitle == historyItem.SubTitle
+                        && item.PluginID == historyItem.PluginID
+                        && item.RecordKey == historyItem.RecordKey
+                        && (item.Provenance?.RunAsAdministrator == true) == (historyItem.Provenance?.RunAsAdministrator == true)
+                        && (item.Provenance?.FromContextMenu == true) == (historyItem.Provenance?.FromContextMenu == true)
+                        && string.Equals(item.Provenance?.ActionId ?? string.Empty, historyItem.Provenance?.ActionId ?? string.Empty, StringComparison.Ordinal));
+                }
+
+                if (removed > 0)
+                {
+                    Volatile.Write(ref _lastOpenedHistoryItems, updated);
+                }
+
+                return removed;
+            }
         }
 
         /// <summary>
-        /// Attempts to find an existing <see cref="LastOpenedHistoryResult"/> in <see cref="LastOpenedHistoryItems"/>
+        /// Attempts to find an existing <see cref="LastOpenedHistoryResult"/> in <paramref name="items"/>
         /// that is considered equal to the supplied <paramref name="result"/>.
         /// </summary>
-        private bool TryGetLastOpenedHistoryResult(
+        private static bool TryGetLastOpenedHistoryResult(
+            List<LastOpenedHistoryResult> items,
             Result result,
             bool fromContextMenu,
             bool runAsAdministrator,
             out LastOpenedHistoryResult historyItem)
         {
-            historyItem = LastOpenedHistoryItems.FirstOrDefault(x => x.Matches(result, fromContextMenu, runAsAdministrator));
+            historyItem = items.FirstOrDefault(x => x.Matches(result, fromContextMenu, runAsAdministrator));
             return historyItem is not null;
         }
 
@@ -180,22 +228,27 @@ namespace Flow.Launcher.Storage
         /// <remarks> Call this after plugins are loaded/initialized.</remarks>
         public void UpdateIcoPathAbsolute()
         {
-            if (LastOpenedHistoryItems.Count == 0) return;
-
-            foreach (var item in LastOpenedHistoryItems)
+            lock (_historyLock)
             {
-                if (string.IsNullOrEmpty(item.PluginID)) continue;
+                var current = _lastOpenedHistoryItems;
+                if (current.Count == 0) return;
 
-                var pluginPair = PluginManager.GetPluginForId(item.PluginID);
-                if (pluginPair == null) continue;
-
-                item.PluginDirectory = pluginPair.Metadata.PluginDirectory;
-                item.Provenance ??= HistoryProvenance.FromLegacy(item.Query, pluginPair.Metadata);
-                if (string.IsNullOrEmpty(item.Provenance.PluginName))
+                foreach (var item in current)
                 {
-                    item.Provenance.PluginName = pluginPair.Metadata.Name;
+                    if (string.IsNullOrEmpty(item.PluginID)) continue;
+
+                    var pluginPair = PluginManager.GetPluginForId(item.PluginID);
+                    if (pluginPair == null) continue;
+
+                    item.PluginDirectory = pluginPair.Metadata.PluginDirectory;
+                    var provenance = item.Provenance ?? HistoryProvenance.FromLegacy(item.Query, pluginPair.Metadata);
+                    if (string.IsNullOrEmpty(provenance.PluginName))
+                    {
+                        provenance.PluginName = pluginPair.Metadata.Name;
+                    }
+                    provenance.PluginIconPath = pluginPair.Metadata.IcoPath;
+                    item.Provenance = provenance;
                 }
-                item.Provenance.PluginIconPath = pluginPair.Metadata.IcoPath;
             }
         }
     }

@@ -19,36 +19,67 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
     {
         public IDialogJumpExplorerWindow CheckExplorerWindow(IntPtr hwnd)
         {
-            IDialogJumpExplorerWindow explorerWindow = null;
+            var handle = new HWND(hwnd);
+            if (!IsExplorerWindowClass(handle))
+            {
+                return null;
+            }
 
             // Is it from Explorer?
-            var processName = Win32Helper.GetProcessNameFromHwnd(new(hwnd));
-            if (processName.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
+            var processName = Win32Helper.GetProcessNameFromHwnd(handle);
+            if (!processName.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase))
             {
-                EnumerateShellWindows((shellWindow) =>
-                {
-                    try
-                    {
-                        if (shellWindow is not IWebBrowser2 explorer) return true;
-
-                        if (explorer.HWND != hwnd) return true;
-
-                        explorerWindow = new WindowsExplorerWindow(hwnd);
-                        if (Marshal.IsComObject(shellWindow))
-                        {
-                            Marshal.ReleaseComObject(shellWindow);
-                        }
-                        return false;
-                    }
-                    catch
-                    {
-                        // Ignored
-                    }
-
-                    return true;
-                });
+                return null;
             }
-            return explorerWindow;
+
+            try
+            {
+                return DedicatedStaWorker.Instance.Invoke<IDialogJumpExplorerWindow>(() =>
+                {
+                    IDialogJumpExplorerWindow explorerWindow = null;
+                    EnumerateShellWindows((shellWindow) =>
+                    {
+                        try
+                        {
+                            if (shellWindow is not IWebBrowser2 explorer) return true;
+
+                            if (explorer.HWND != hwnd) return true;
+
+                            explorerWindow = new WindowsExplorerWindow(hwnd);
+                            return false;
+                        }
+                        catch
+                        {
+                            // Ignored
+                        }
+
+                        return true;
+                    });
+                    return explorerWindow;
+                }, TimeSpan.FromSeconds(2));
+            }
+            catch (TimeoutException)
+            {
+                return null;
+            }
+        }
+
+        private static unsafe bool IsExplorerWindowClass(HWND handle)
+        {
+            if (handle.IsNull) return false;
+
+            Span<char> buffer = stackalloc char[256];
+            int length;
+            fixed (char* pBuffer = buffer)
+            {
+                length = PInvoke.GetClassName(handle, pBuffer, buffer.Length);
+            }
+
+            if (length <= 0) return false;
+
+            ReadOnlySpan<char> className = buffer[..length];
+            return className.SequenceEqual("CabinetWClass") ||
+                   className.SequenceEqual("ExploreWClass");
         }
 
         internal static unsafe void EnumerateShellWindows(Func<object, bool> action)
@@ -75,21 +106,19 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 for (var i = 0; i < count; i++)
                 {
                     object item = null;
-                    var releaseItem = true;
                     try
                     {
                         item = shellWindows.Item(i);
                         if (item is null) continue;
 
-                        releaseItem = action(item);
-                        if (!releaseItem)
+                        if (!action(item))
                         {
                             return;
                         }
                     }
                     finally
                     {
-                        if (releaseItem && item is not null && Marshal.IsComObject(item))
+                        if (item is not null && Marshal.IsComObject(item))
                         {
                             Marshal.ReleaseComObject(item);
                         }
@@ -129,20 +158,13 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             var activeTabHandle = GetActiveTabHandle(new(Handle));
             if (activeTabHandle.IsNull) return null;
 
-            var window = GetExplorerByTabHandle(activeTabHandle);
-            if (window == null) return null;
-
             try
             {
-                var path = GetLocation(window);
-                return path;
+                return DedicatedStaWorker.Instance.Invoke(() => GetLocationByTabHandle(activeTabHandle), TimeSpan.FromSeconds(2));
             }
-            finally
+            catch (TimeoutException)
             {
-                if (Marshal.IsComObject(window))
-                {
-                    Marshal.ReleaseComObject(window);
-                }
+                return null;
             }
         }
 
@@ -162,48 +184,43 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             return activeTab;
         }
 
-        private static IWebBrowser2 GetExplorerByTabHandle(HWND tabHandle)
+        private static string GetLocationByTabHandle(HWND tabHandle)
         {
             if (tabHandle.IsNull) return null;
 
-            IWebBrowser2 window = null;
+            string path = null;
             WindowsExplorer.EnumerateShellWindows((shellWindow) =>
             {
                 try
                 {
-                    return DedicatedStaWorker.Instance.Invoke(() =>
+                    if (shellWindow is not IWebBrowser2 explorer) return true;
+
+                    if (explorer is not IServiceProvider sp) return true;
+
+                    sp.QueryService(ref _shellBrowserGuid, ref _shellBrowserGuid, out var shellBrowser);
+                    if (shellBrowser == null) return true;
+
+                    try
                     {
-                        if (shellWindow is not IWebBrowser2 explorer) return true;
+                        shellBrowser.GetWindow(out var hWnd); // Must execute in STA thread to get this hWnd
 
-                        if (explorer is not IServiceProvider sp) return true;
-
-                        sp.QueryService(ref _shellBrowserGuid, ref _shellBrowserGuid, out var shellBrowser);
-                        if (shellBrowser == null) return true;
-
-                        try
+                        if (hWnd == tabHandle)
                         {
-                            shellBrowser.GetWindow(out var hWnd); // Must execute in STA thread to get this hWnd
-
-                            if (hWnd == tabHandle)
-                            {
-                                window = explorer;
-                                return false;
-                            }
+                            path = GetLocation(explorer);
+                            return false;
                         }
-                        catch
+                    }
+                    catch
+                    {
+                        // Ignored
+                    }
+                    finally
+                    {
+                        if (Marshal.IsComObject(shellBrowser))
                         {
-                            // Ignored   
+                            Marshal.ReleaseComObject(shellBrowser);
                         }
-                        finally
-                        {
-                            if (Marshal.IsComObject(shellBrowser))
-                            {
-                                Marshal.ReleaseComObject(shellBrowser);
-                            }
-                        }
-
-                        return true;
-                    }, TimeSpan.FromSeconds(2));
+                    }
                 }
                 catch
                 {
@@ -213,7 +230,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
                 return true;
             });
 
-            return window;
+            return path;
         }
 
         private static string GetLocation(IWebBrowser2 window)
@@ -307,17 +324,25 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             var thread = new Thread(() =>
             {
                 threadId = Environment.CurrentManagedThreadId;
+                PInvoke.OleInitialize();
                 ready.Set();
-                foreach (var work in _queue.GetConsumingEnumerable())
+                try
                 {
-                    try
+                    foreach (var work in _queue.GetConsumingEnumerable())
                     {
-                        work();
+                        try
+                        {
+                            work();
+                        }
+                        catch
+                        {
+                            // Isolate unexpected work wrapper failures so the STA thread never terminates.
+                        }
                     }
-                    catch
-                    {
-                        // Isolate unexpected work wrapper failures so the STA thread never terminates.
-                    }
+                }
+                finally
+                {
+                    PInvoke.OleUninitialize();
                 }
             })
             {

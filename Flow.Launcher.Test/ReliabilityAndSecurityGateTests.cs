@@ -54,10 +54,8 @@ public partial class ReliabilityAndSecurityGateTests
 
     private static readonly Dictionary<string, int> LegacyBareProcessStartFileCounts = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["Flow.Launcher.Infrastructure/Win32Helper.cs"] = 1,
         ["Plugins/Flow.Launcher.Plugin.Explorer/Search/Everything/EverythingDownloadHelper.cs"] = 1,
         ["Plugins/Flow.Launcher.Plugin.Explorer/Search/Everything/EverythingSearchManager.cs"] = 1,
-        ["Plugins/Flow.Launcher.Plugin.Explorer/ViewModels/SettingsViewModel.cs"] = 1,
     };
 
     private const int ExpectedTotalStaticProcessStartCount = 23;

@@ -4,6 +4,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.VisualBasic.FileIO;
@@ -271,9 +273,17 @@ namespace Flow.Launcher.Plugin.Explorer
 
                                 _ = Task.Run(() =>
                                 {
-                                    Context.API.ShowMsg(Localize.plugin_explorer_deletefilefoldersuccess(),
-                                        Localize.plugin_explorer_deletefilefoldersuccess_detail(record.FullPath),
-                                        Constants.ExplorerIconImageFullPath);
+                                    try
+                                    {
+                                        Context?.API?.ShowMsg(
+                                            SafeLocalize(Localize.plugin_explorer_deletefilefoldersuccess, "Deleted successfully"),
+                                            SafeLocalize(() => Localize.plugin_explorer_deletefilefoldersuccess_detail(record.FullPath), record.FullPath),
+                                            Constants.ExplorerIconImageFullPath);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        LogSafe($"Fail to show delete notification for {record.FullPath}", ex);
+                                    }
                                 });
                             }
                             catch (Exception e)
@@ -318,9 +328,17 @@ namespace Flow.Launcher.Plugin.Explorer
 
                                 _ = Task.Run(() =>
                                 {
-                                    Context.API.ShowMsg(Localize.plugin_explorer_deletefilefoldersuccess(),
-                                        Localize.plugin_explorer_deletefilefoldersuccess_detail(record.FullPath),
-                                        Constants.ExplorerIconImageFullPath);
+                                    try
+                                    {
+                                        Context?.API?.ShowMsg(
+                                            SafeLocalize(Localize.plugin_explorer_deletefilefoldersuccess, "Deleted successfully"),
+                                            SafeLocalize(() => Localize.plugin_explorer_deletefilefoldersuccess_detail(record.FullPath), record.FullPath),
+                                            Constants.ExplorerIconImageFullPath);
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        LogSafe($"Fail to show delete notification for {record.FullPath}", ex);
+                                    }
                                 });
                             }
                             catch (Exception e)
@@ -382,15 +400,16 @@ namespace Flow.Launcher.Plugin.Explorer
                                 }
                                 catch (FileNotFoundException e)
                                 {
-                                    LogException($"Fail to run {record.FullPath} as different user", e);
-                                    Context.API.ShowMsgError(
-                                        Localize.plugin_explorer_plugin_name(),
-                                        Localize.plugin_explorer_file_not_found(e.Message));
+                                    ShowMsgErrorSafe(
+                                        SafeLocalize(Localize.plugin_explorer_plugin_name, "Explorer"),
+                                        SafeLocalize(() => Localize.plugin_explorer_file_not_found(e.Message), e.Message));
+                                    LogSafe($"Fail to run {record.FullPath} as different user", e);
                                 }
                                 catch (Exception e)
                                 {
-                                    LogException($"Fail to run {record.FullPath} as different user", e);
-                                    Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
+                                    ShowMsgErrorSafe(
+                                        SafeLocalize(() => Localize.plugin_explorer_fail_to_open(record.FullPath), $"Failed to open {record.FullPath}"));
+                                    LogSafe($"Fail to run {record.FullPath} as different user", e);
                                 }
                             });
 
@@ -443,19 +462,30 @@ namespace Flow.Launcher.Plugin.Explorer
                                     Kind = HistoryActionKind.Execute,
                                     ReplayMode = HistoryReplayMode.ShowQuery
                                 },
-                                Action = _ =>
+                                Action = context =>
                                 {
-                                    try
+                                    var fullPath = record.FullPath;
+                                    var commandId = menuItem.CommandId;
+                                    var verb = menuItem.Verb;
+                                    var label = menuItem.Label;
+                                    _ = StartSTATaskAsync(() =>
                                     {
-                                        ShellContextMenuDisplayHelper.ExecuteContextMenuItem(record.FullPath, menuItem.CommandId, menuItem.Verb);
-                                        return true;
-                                    }
-                                    catch (Exception e)
-                                    {
-                                        LogException($"Fail to execute context menu item '{menuItem.Label}' for {record.FullPath}", e);
-                                        Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
-                                        return false;
-                                    }
+                                        try
+                                        {
+                                            ShellContextMenuDisplayHelper.ExecuteContextMenuItem(fullPath, commandId, verb);
+                                        }
+                                        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                                        {
+                                            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                                        }
+                                        catch (Exception e)
+                                        {
+                                            ShowMsgErrorSafe(
+                                                SafeLocalize(() => Localize.plugin_explorer_fail_to_open(fullPath), $"Failed to open {fullPath}"));
+                                            LogSafe($"Fail to execute context menu item '{label}' for {fullPath}", e);
+                                        }
+                                    });
+                                    return true;
                                 }
                             });
                         }
@@ -509,8 +539,9 @@ namespace Flow.Launcher.Plugin.Explorer
                         }
                         catch (Exception e)
                         {
-                            LogException($"Fail to run {record.FullPath} as administrator", e);
-                            Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_run_as_administrator(record.FullPath));
+                            ShowMsgErrorSafe(
+                                SafeLocalize(() => Localize.plugin_explorer_fail_to_run_as_administrator(record.FullPath), $"Failed to run {record.FullPath} as administrator"));
+                            LogSafe($"Fail to run {record.FullPath} as administrator", e);
                         }
                     });
 
@@ -567,24 +598,33 @@ namespace Flow.Launcher.Plugin.Explorer
                     Kind = HistoryActionKind.Execute,
                     ReplayMode = HistoryReplayMode.Execute
                 },
-                Action = _ =>
+                Action = context =>
                 {
-                    try
+                    var fullPath = record.FullPath;
+                    _ = Task.Run(() =>
                     {
-                        _startProcess(new ProcessStartInfo()
+                        try
                         {
-                            FileName = editorPath,
-                            ArgumentList = { record.FullPath }
-                        });
-                        return true;
-                    }
-                    catch (Exception e)
-                    {
-                        var message = Localize.plugin_explorer_openwitheditor_error(record.FullPath, Path.GetFileNameWithoutExtension(editorPath), editorPath);
-                        LogException(message, e);
-                        Context.API.ShowMsgError(message);
-                        return false;
-                    }
+                            _startProcess(new ProcessStartInfo()
+                            {
+                                FileName = editorPath,
+                                ArgumentList = { fullPath }
+                            });
+                        }
+                        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                        {
+                            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                        }
+                        catch (Exception e)
+                        {
+                            var message = SafeLocalize(
+                                () => Localize.plugin_explorer_openwitheditor_error(fullPath, Path.GetFileNameWithoutExtension(editorPath), editorPath),
+                                $"Failed to open {fullPath} with {editorPath}");
+                            ShowMsgErrorSafe(message);
+                            LogSafe(message, e);
+                        }
+                    });
+                    return true;
                 },
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue70f"),
                 IcoPath = Constants.FileImagePath
@@ -607,23 +647,32 @@ namespace Flow.Launcher.Plugin.Explorer
                     Kind = HistoryActionKind.Execute,
                     ReplayMode = HistoryReplayMode.Execute
                 },
-                Action = _ =>
+                Action = context =>
                 {
-                    try
+                    var fullPath = record.FullPath;
+                    _ = Task.Run(() =>
                     {
-                        _startProcess(new ProcessStartInfo()
+                        try
                         {
-                            FileName = shellPath, WorkingDirectory = record.FullPath
-                        });
-                        return true;
-                    }
-                    catch (Exception e)
-                    {
-                        var message = Localize.plugin_explorer_openwithshell_error(record.FullPath, Path.GetFileNameWithoutExtension(shellPath), shellPath);
-                        LogException(message, e);
-                        Context.API.ShowMsgError(message);
-                        return false;
-                    }
+                            _startProcess(new ProcessStartInfo()
+                            {
+                                FileName = shellPath, WorkingDirectory = fullPath
+                            });
+                        }
+                        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                        {
+                            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                        }
+                        catch (Exception e)
+                        {
+                            var message = SafeLocalize(
+                                () => Localize.plugin_explorer_openwithshell_error(fullPath, Path.GetFileNameWithoutExtension(shellPath), shellPath),
+                                $"Failed to open {fullPath} with {shellPath}");
+                            ShowMsgErrorSafe(message);
+                            LogSafe(message, e);
+                        }
+                    });
+                    return true;
                 },
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue756"),
                 IcoPath = Constants.FolderImagePath
@@ -653,12 +702,20 @@ namespace Flow.Launcher.Plugin.Explorer
 
                     _ = Task.Run(() =>
                     {
-                        Context.API.ShowMsg(Localize.plugin_explorer_excludedfromindexsearch_msg(),
-                            Localize.plugin_explorer_path()+
-                            " " + record.FullPath, Constants.ExplorerIconImageFullPath);
+                        try
+                        {
+                            Context?.API?.ShowMsg(
+                                SafeLocalize(Localize.plugin_explorer_excludedfromindexsearch_msg, "Excluded from index search"),
+                                $"{SafeLocalize(Localize.plugin_explorer_path, "Path:")} {record.FullPath}",
+                                Constants.ExplorerIconImageFullPath);
 
-                        // so the new path can be persisted to storage and not wait till next ViewModel save.
-                        Context.API.SaveAppAllSettings();
+                            // so the new path can be persisted to storage and not wait till next ViewModel save.
+                            Context?.API?.SaveAppAllSettings();
+                        }
+                        catch (Exception e)
+                        {
+                            LogSafe($"Fail to save excluded index path {record.FullPath}", e);
+                        }
                     });
 
                     return false;
@@ -681,27 +738,35 @@ namespace Flow.Launcher.Plugin.Explorer
                     Kind = HistoryActionKind.Execute,
                     ReplayMode = HistoryReplayMode.Execute
                 },
-                Action = _ =>
+                Action = context =>
                 {
-                    try
+                    _ = Task.Run(() =>
                     {
-                        var psi = new ProcessStartInfo
+                        try
                         {
-                            FileName = "control.exe",
-                            UseShellExecute = true,
-                            Arguments = "srchadmin.dll"
-                        };
+                            var psi = new ProcessStartInfo
+                            {
+                                FileName = "control.exe",
+                                UseShellExecute = true,
+                                Arguments = "srchadmin.dll"
+                            };
 
-                        _startProcess(psi);
-                        return true;
-                    }
-                    catch (Exception e)
-                    {
-                        var message = Localize.plugin_explorer_openindexingoptions_errormsg();
-                        LogException(message, e);
-                        Context.API.ShowMsgError(message);
-                        return false;
-                    }
+                            _startProcess(psi);
+                        }
+                        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                        {
+                            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                        }
+                        catch (Exception e)
+                        {
+                            var message = SafeLocalize(
+                                Localize.plugin_explorer_openindexingoptions_errormsg,
+                                "Failed to open Windows Indexing Options");
+                            ShowMsgErrorSafe(message);
+                            LogSafe(message, e);
+                        }
+                    });
+                    return true;
                 },
                 IcoPath = Constants.IndexingOptionsIconImagePath,
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue773"),
@@ -754,19 +819,27 @@ namespace Flow.Launcher.Plugin.Explorer
                     Kind = HistoryActionKind.Execute,
                     ReplayMode = HistoryReplayMode.Execute
                 },
-                Action = _ =>
+                Action = context =>
                 {
-                    try
+                    var fullPath = record.FullPath;
+                    _ = Task.Run(() =>
                     {
-                        using var process = Process.Start("rundll32.exe", $"{Path.Combine(Environment.SystemDirectory, "shell32.dll")},OpenAs_RunDLL \"{record.FullPath}\"");
-                        return true;
-                    }
-                    catch (Exception e)
-                    {
-                        LogException($"Fail to open {record.FullPath} with OpenAs_RunDLL", e);
-                        Context.API.ShowMsgError(Localize.plugin_explorer_fail_to_open(record.FullPath));
-                        return false;
-                    }
+                        try
+                        {
+                            using var process = Process.Start("rundll32.exe", $"{Path.Combine(Environment.SystemDirectory, "shell32.dll")},OpenAs_RunDLL \"{fullPath}\"");
+                        }
+                        catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                        {
+                            // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                        }
+                        catch (Exception e)
+                        {
+                            ShowMsgErrorSafe(
+                                SafeLocalize(() => Localize.plugin_explorer_fail_to_open(fullPath), $"Failed to open {fullPath}"));
+                            LogSafe($"Fail to open {fullPath} with OpenAs_RunDLL", e);
+                        }
+                    });
+                    return true;
                 },
                 IcoPath = Constants.ShowContextMenuImagePath,
                 Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\ue7ac"),
@@ -803,6 +876,90 @@ namespace Flow.Launcher.Plugin.Explorer
 
             using var process = processStarter(startInfo);
             return process != null;
+        }
+
+        [DllImport("ole32.dll")]
+        private static extern int OleInitialize(IntPtr pvReserved);
+
+        [DllImport("ole32.dll")]
+        private static extern void OleUninitialize();
+
+        private Task StartSTATaskAsync(Action action)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                var oleHr = OleInitialize(IntPtr.Zero);
+                try
+                {
+                    action();
+                    tcs.TrySetResult();
+                }
+                catch (Exception e)
+                {
+                    LogSafe("Fail to execute background STA action", e);
+                    tcs.TrySetException(e);
+                }
+                finally
+                {
+                    if (oleHr >= 0)
+                    {
+                        OleUninitialize();
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Flow.Launcher.ExplorerContextMenuSTA",
+                Priority = ThreadPriority.Normal
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+
+            // Observe faults on the returned task so fire-and-forget STA execution never triggers UnobservedTaskException.
+            _ = tcs.Task.ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+
+            return tcs.Task;
+        }
+
+        private static string SafeLocalize(Func<string> localize, string fallback)
+        {
+            try
+            {
+                return (Main.Context?.API != null ? localize() : null) ?? fallback;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private void ShowMsgErrorSafe(string title, string subTitle = "")
+        {
+            try
+            {
+                Context?.API?.ShowMsgError(title, subTitle);
+            }
+            catch (Exception ex)
+            {
+                LogSafe($"Fail to display error notification '{title}'", ex);
+            }
+        }
+
+        private void LogSafe(string message, Exception e)
+        {
+            try
+            {
+                Context?.API?.LogError(ClassName, $"{message}: {e}");
+            }
+            catch
+            {
+                // Ignore logging errors in background handlers.
+            }
         }
 
         private void LogException(string message, Exception e)

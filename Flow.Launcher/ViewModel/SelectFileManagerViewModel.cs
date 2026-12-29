@@ -1,8 +1,10 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using CommunityToolkit.Mvvm.Input;
 using Flow.Launcher.Infrastructure.UserSettings;
@@ -15,6 +17,9 @@ public partial class SelectFileManagerViewModel : BaseModel
     private readonly Settings _settings;
 
     private int selectedCustomExplorerIndex;
+
+    internal static TimeSpan ValidationTimeout { get; set; } = TimeSpan.FromSeconds(2);
+    internal Func<string, string, MessageBoxResult> ConfirmInvalidPath { get; set; }
 
     public int SelectedCustomExplorerIndex
     {
@@ -33,7 +38,10 @@ public partial class SelectFileManagerViewModel : BaseModel
 
     public ObservableCollection<CustomExplorerViewModel> CustomExplorers { get; }
 
-    public CustomExplorerViewModel CustomExplorer => CustomExplorers[SelectedCustomExplorerIndex];
+    public CustomExplorerViewModel CustomExplorer =>
+        SelectedCustomExplorerIndex >= 0 && SelectedCustomExplorerIndex < CustomExplorers.Count
+            ? CustomExplorers[SelectedCustomExplorerIndex]
+            : null;
 
     public SelectFileManagerViewModel(Settings settings)
     {
@@ -44,58 +52,198 @@ public partial class SelectFileManagerViewModel : BaseModel
 
     public bool SaveSettings()
     {
-        // Check if the selected file manager path is valid
-        if (!IsFileManagerValid(CustomExplorer.Path))
+        var explorer = CustomExplorer;
+        if (explorer != null && !IsFileManagerValid(explorer.Path) && !ConfirmSaveWithInvalidPath(explorer.Name, explorer.Path))
         {
-            var result = App.API.ShowMsgBox(
-                Localize.fileManagerPathNotFound(CustomExplorer.Name, CustomExplorer.Path),
-                Localize.fileManagerPathError(),
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+            return false;
+        }
 
-            if (result == MessageBoxResult.No)
+        ApplySettings();
+        return true;
+    }
+
+    public async Task<bool> SaveSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        var explorer = CustomExplorer;
+        if (explorer != null)
+        {
+            var path = explorer.Path;
+            var name = explorer.Name;
+            bool isValid;
+            Task<bool> validationTask = null;
+
+            try
+            {
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(ValidationTimeout);
+                var token = timeoutCts.Token;
+                validationTask = Task.Run(() => IsFileManagerValid(path, token), token);
+                isValid = await validationTask.WaitAsync(token).ConfigureAwait(true);
+            }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                if (validationTask != null)
+                {
+                    _ = validationTask.ContinueWith(
+                        static t => { _ = t.Exception; },
+                        CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
+                }
+
+                isValid = false;
+            }
+
+            if (!isValid && !ConfirmSaveWithInvalidPath(name, path))
             {
                 return false;
             }
         }
 
-        _settings.CustomExplorerList = CustomExplorers.ToList();
-        _settings.CustomExplorerIndex = SelectedCustomExplorerIndex;
+        ApplySettings();
         return true;
     }
 
-    private static bool IsFileManagerValid(string path)
+    private bool ConfirmSaveWithInvalidPath(string name, string path)
     {
-        if (string.Equals(path, "explorer", StringComparison.OrdinalIgnoreCase))
-            return true;
+        var confirm = ConfirmInvalidPath ?? ((explorerName, explorerPath) =>
+            App.API?.ShowMsgBox(
+                Localize.fileManagerPathNotFound(explorerName, explorerPath),
+                Localize.fileManagerPathError(),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning) ?? MessageBoxResult.No);
 
-        if (Path.IsPathRooted(path))
-        {
-            return File.Exists(path);
-        }
+        return confirm(name, path) != MessageBoxResult.No;
+    }
+
+    private void ApplySettings()
+    {
+        _settings.CustomExplorerList = CustomExplorers.ToList();
+        _settings.CustomExplorerIndex = SelectedCustomExplorerIndex;
+    }
+
+    internal static bool IsFileManagerValid(string path) => IsFileManagerValid(path, CancellationToken.None);
+
+    internal static bool IsFileManagerValid(string path, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        var trimmedPath = path.Trim().Trim('"');
+        if (string.IsNullOrEmpty(trimmedPath))
+            return false;
+
+        if (string.Equals(trimmedPath, "explorer", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmedPath, "explorer.exe", StringComparison.OrdinalIgnoreCase))
+            return true;
 
         try
         {
-            var process = new Process
+            if (Path.IsPathRooted(trimmedPath))
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = "where",
-                    Arguments = path,
-                    RedirectStandardOutput = true,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                }
-            };
-            process.Start();
-            string output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
+                return File.Exists(trimmedPath);
+            }
 
-            return !string.IsNullOrEmpty(output);
+            if (trimmedPath.Contains(Path.DirectorySeparatorChar) || trimmedPath.Contains(Path.AltDirectorySeparatorChar))
+            {
+                return File.Exists(Path.GetFullPath(trimmedPath));
+            }
+
+            return ResolveExecutableInPath(trimmedPath, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
             return false;
+        }
+    }
+
+    private static bool ResolveExecutableInPath(string command, CancellationToken cancellationToken)
+    {
+        if (command.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return false;
+
+        var candidates = BuildExecutableCandidates(command);
+        foreach (var directory in EnumerateSearchDirectories())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach (var candidateName in candidates)
+            {
+                try
+                {
+                    var fullPath = Path.Combine(directory, candidateName);
+                    if (File.Exists(fullPath))
+                        return true;
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or UnauthorizedAccessException or IOException)
+                {
+                    // Skip malformed or inaccessible PATH entries
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static List<string> BuildExecutableCandidates(string command)
+    {
+        var pathExtRaw = Environment.GetEnvironmentVariable("PATHEXT");
+        var pathExts = string.IsNullOrWhiteSpace(pathExtRaw)
+            ? [".COM", ".EXE", ".BAT", ".CMD"]
+            : pathExtRaw.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+        var candidates = new List<string>(pathExts.Length + 1);
+        var hasExtension = Path.HasExtension(command);
+        if (hasExtension)
+        {
+            candidates.Add(command);
+        }
+
+        var hasExecutableExtension = hasExtension &&
+            pathExts.Any(ext => command.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
+
+        if (!hasExecutableExtension)
+        {
+            foreach (var ext in pathExts)
+            {
+                var normalizedExt = ext.StartsWith('.') ? ext : $".{ext}";
+                candidates.Add($"{command}{normalizedExt}");
+            }
+        }
+
+        if (!hasExtension)
+        {
+            candidates.Add(command);
+        }
+
+        return candidates;
+    }
+
+    private static IEnumerable<string> EnumerateSearchDirectories()
+    {
+        var currentDir = Environment.CurrentDirectory;
+        if (!string.IsNullOrWhiteSpace(currentDir))
+            yield return currentDir;
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (string.IsNullOrWhiteSpace(pathEnv))
+            yield break;
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!string.IsNullOrWhiteSpace(currentDir))
+            seen.Add(currentDir);
+
+        foreach (var entry in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var cleaned = entry.Trim('"');
+            if (!string.IsNullOrWhiteSpace(cleaned) && seen.Add(cleaned))
+            {
+                yield return cleaned;
+            }
         }
     }
 

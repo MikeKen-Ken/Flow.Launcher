@@ -1,11 +1,13 @@
 ﻿#nullable enable
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Forms;
@@ -507,7 +509,21 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                 Arguments = Constants.WindowsIndexingOptions
             };
 
-            Process.Start(psi);
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var _ = Process.Start(psi);
+                }
+                catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (Exception ex)
+                {
+                    Main.Context?.API?.LogError(nameof(SettingsViewModel), $"Failed to open Windows Indexing Options: {ex}");
+                }
+            });
         }
 
         [RelayCommand]
@@ -597,6 +613,17 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
 
         #region Everything FastSortWarning
 
+        private Visibility _fastSortWarningVisibility = Visibility.Collapsed;
+        private string _sortOptionWarningMessage = string.Empty;
+        private int _fastSortRefreshStarted;
+        private int _fastSortRefreshVersion;
+
+        private string _everythingVersionDisplay = string.Empty;
+        private int _versionRefreshStarted;
+        private int _versionRefreshVersion;
+        private readonly SemaphoreSlim _reloadApiLock = new(1, 1);
+        private int _reloadApiVersion;
+
         public List<EverythingSortOptionLocalized> AllEverythingSortOptions { get; } = EverythingSortOptionLocalized.GetValues();
 
         public EverythingSortOption SelectedEverythingSortOption
@@ -608,8 +635,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                     return;
                 Settings.SortOption = value;
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(FastSortWarningVisibility));
-                OnPropertyChanged(nameof(SortOptionWarningMessage));
+                RefreshFastSortWarning();
             }
         }
 
@@ -617,20 +643,8 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
         {
             get
             {
-                try
-                {
-                    return Settings.EverythingManagerInstance.IsFastSortOption(Settings.SortOption) ? Visibility.Collapsed : Visibility.Visible;
-                }
-                catch (IPCErrorException)
-                {
-                    // this error occurs if the Everything service is not running, in this instance show the warning and
-                    // update the message to let user know in the settings panel.
-                    return Visibility.Visible;
-                }
-                catch (Exception)
-                {
-                    return Visibility.Collapsed;
-                }
+                EnsureFastSortWarningRefreshStarted();
+                return _fastSortWarningVisibility;
             }
         }
 
@@ -638,27 +652,8 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
         {
             get
             {
-                try
-                {
-                    // this method is used to determine if Everything service is running because as at Everything v1.4.1
-                    // the sdk does not provide a dedicated interface to determine if it is running.
-                    return Settings.EverythingManagerInstance.IsFastSortOption(Settings.SortOption) ? string.Empty
-                        : Localize.flowlauncher_plugin_everything_nonfastsort_warning();
-                }
-                catch (IPCErrorException)
-                {
-                    return Settings.EnableEverything15Support
-                        ? Localize.flowlauncher_plugin_everything_15_sort_warning()
-                        : Localize.flowlauncher_plugin_everything_is_not_running();
-                }
-                catch (Exception ex) when (ex is DllNotFoundException || ex is EntryPointNotFoundException)
-                {
-                    return Localize.flowlauncher_plugin_everything_sdk_issue();
-                }
-                catch (Exception)
-                {
-                    return string.Empty;
-                }
+                EnsureFastSortWarningRefreshStarted();
+                return _sortOptionWarningMessage;
             }
         }
 
@@ -669,6 +664,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
             {
                 Settings.EverythingInstalledPath = value;
                 OnPropertyChanged();
+                RefreshEverythingVersion();
             }
         }
 
@@ -681,12 +677,9 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                     return;
 
                 Settings.EnableEverything15Support = value;
-                Settings.EverythingManagerInstance.ReloadApi();
-
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(FastSortWarningVisibility));
-                OnPropertyChanged(nameof(SortOptionWarningMessage));
                 OnPropertyChanged(nameof(Everything15RestartRequired));
+                ScheduleReloadApiAndRefresh();
             }
         }
 
@@ -703,36 +696,182 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
                     return;
 
                 Settings.Everything15InstanceName = instanceName;
+                OnPropertyChanged();
 
                 if (EnableEverything15Support)
                 {
-                    Settings.EverythingManagerInstance.ReloadApi();
-                    OnPropertyChanged(nameof(FastSortWarningVisibility));
-                    OnPropertyChanged(nameof(SortOptionWarningMessage));
                     OnPropertyChanged(nameof(Everything15RestartRequired));
+                    ScheduleReloadApiAndRefresh(debounce: true);
+                }
+            }
+        }
+
+        private void ScheduleReloadApiAndRefresh(bool debounce = false)
+        {
+            var version = Interlocked.Increment(ref _reloadApiVersion);
+            _ = Task.Run(async () =>
+            {
+                if (debounce)
+                {
+                    await Task.Delay(150).ConfigureAwait(false);
+                    if (Volatile.Read(ref _reloadApiVersion) != version)
+                        return;
                 }
 
-                OnPropertyChanged();
-            }
+                await _reloadApiLock.WaitAsync().ConfigureAwait(false);
+                var executed = false;
+                try
+                {
+                    if (Volatile.Read(ref _reloadApiVersion) != version)
+                        return;
+
+                    Settings.EverythingManagerInstance.ReloadApi();
+                    executed = true;
+                }
+                catch (Exception ex)
+                {
+                    try
+                    {
+                        Context?.API?.LogException(nameof(SettingsViewModel), "Failed to reload Everything API", ex);
+                    }
+                    catch
+                    {
+                        // Ignore logging errors in background reload tasks.
+                    }
+                }
+                finally
+                {
+                    _reloadApiLock.Release();
+                }
+
+                if (executed && Volatile.Read(ref _reloadApiVersion) == version)
+                {
+                    RefreshFastSortWarning();
+                }
+            });
         }
 
         public string EverythingVersionDisplay
         {
             get
             {
+                if (Interlocked.CompareExchange(ref _versionRefreshStarted, 1, 0) == 0)
+                {
+                    RefreshEverythingVersion();
+                }
+
+                return _everythingVersionDisplay;
+            }
+        }
+
+        private void EnsureFastSortWarningRefreshStarted()
+        {
+            if (Interlocked.CompareExchange(ref _fastSortRefreshStarted, 1, 0) == 0)
+            {
+                RefreshFastSortWarning();
+            }
+        }
+
+        private void RefreshFastSortWarning()
+        {
+            Interlocked.Exchange(ref _fastSortRefreshStarted, 1);
+            var version = Interlocked.Increment(ref _fastSortRefreshVersion);
+            var sortOption = Settings.SortOption;
+            var enable15 = Settings.EnableEverything15Support;
+
+            _ = Task.Run(() =>
+            {
+                Visibility visibility;
+                string message;
                 try
                 {
-                    var path = Settings.EverythingUpdateServiceInstance.GetInstalledBinaryPath();
-                    var version = EverythingUpdateService.GetInstalledVersion(path);
-                    return string.IsNullOrEmpty(version)
-                        ? Localize.flowlauncher_plugin_everything_not_found()
-                        : version;
+                    var isFastSort = Settings.EverythingManagerInstance.IsFastSortOption(sortOption);
+                    visibility = isFastSort ? Visibility.Collapsed : Visibility.Visible;
+                    message = isFastSort
+                        ? string.Empty
+                        : Localize.flowlauncher_plugin_everything_nonfastsort_warning();
+                }
+                catch (IPCErrorException)
+                {
+                    // this error occurs if the Everything service is not running, in this instance show the warning and
+                    // update the message to let user know in the settings panel.
+                    visibility = Visibility.Visible;
+                    message = enable15
+                        ? Localize.flowlauncher_plugin_everything_15_sort_warning()
+                        : Localize.flowlauncher_plugin_everything_is_not_running();
+                }
+                catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+                {
+                    visibility = Visibility.Collapsed;
+                    message = Localize.flowlauncher_plugin_everything_sdk_issue();
                 }
                 catch (Exception)
                 {
-                    return Localize.flowlauncher_plugin_everything_not_found();
+                    visibility = Visibility.Collapsed;
+                    message = string.Empty;
                 }
+
+                if (Volatile.Read(ref _fastSortRefreshVersion) != version)
+                    return;
+
+                var visibilityChanged = _fastSortWarningVisibility != visibility;
+                var messageChanged = !string.Equals(_sortOptionWarningMessage, message, StringComparison.Ordinal);
+
+                _fastSortWarningVisibility = visibility;
+                _sortOptionWarningMessage = message;
+
+                if (visibilityChanged)
+                    RaisePropertyChangedOnUi(nameof(FastSortWarningVisibility));
+                if (messageChanged)
+                    RaisePropertyChangedOnUi(nameof(SortOptionWarningMessage));
+            });
+        }
+
+        private void RefreshEverythingVersion()
+        {
+            Interlocked.Exchange(ref _versionRefreshStarted, 1);
+            var version = Interlocked.Increment(ref _versionRefreshVersion);
+
+            _ = Task.Run(() =>
+            {
+                string display;
+                try
+                {
+                    var path = Settings.EverythingUpdateServiceInstance.GetInstalledBinaryPath();
+                    var installedVersion = EverythingUpdateService.GetInstalledVersion(path);
+                    display = string.IsNullOrEmpty(installedVersion)
+                        ? Localize.flowlauncher_plugin_everything_not_found()
+                        : installedVersion;
+                }
+                catch (Exception)
+                {
+                    display = Localize.flowlauncher_plugin_everything_not_found();
+                }
+
+                if (Volatile.Read(ref _versionRefreshVersion) != version)
+                    return;
+
+                if (!string.Equals(_everythingVersionDisplay, display, StringComparison.Ordinal))
+                {
+                    _everythingVersionDisplay = display;
+                    RaisePropertyChangedOnUi(nameof(EverythingVersionDisplay));
+                }
+            });
+        }
+
+        private void RaisePropertyChangedOnUi(string propertyName)
+        {
+            var dispatcher = System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    _ = dispatcher.BeginInvoke(() => OnPropertyChanged(propertyName));
+                }
+                return;
             }
+
+            OnPropertyChanged(propertyName);
         }
 
         private string _everythingUpdateStatusMessage = string.Empty;
@@ -809,7 +948,7 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
             try
             {
                 var result = await Settings.EverythingUpdateServiceInstance.CheckForUpdateAsync();
-                OnPropertyChanged(nameof(EverythingVersionDisplay));
+                RefreshEverythingVersion();
                 if (!result.IsSuccess)
                 {
                     EverythingUpdateStatusMessage = result.ErrorMessage;
@@ -839,10 +978,9 @@ namespace Flow.Launcher.Plugin.Explorer.ViewModels
             {
                 var result = await Settings.EverythingUpdateServiceInstance.UpgradeAsync();
                 OnPropertyChanged(nameof(EverythingInstalledPath));
-                OnPropertyChanged(nameof(EverythingVersionDisplay));
                 OnPropertyChanged(nameof(EnableEverything15Support));
-                OnPropertyChanged(nameof(FastSortWarningVisibility));
-                OnPropertyChanged(nameof(SortOptionWarningMessage));
+                RefreshEverythingVersion();
+                RefreshFastSortWarning();
 
                 EverythingUpdateStatusMessage = result.Success
                     ? Localize.flowlauncher_plugin_everything_upgrade_success(result.InstalledVersion)

@@ -1,9 +1,11 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using Windows.Win32;
@@ -61,6 +63,44 @@ namespace Flow.Launcher.Plugin.Sys
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool SendNotifyMessage(
             IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("ole32.dll")]
+        private static extern int OleInitialize(IntPtr pvReserved);
+
+        [DllImport("ole32.dll")]
+        private static extern void OleUninitialize();
+
+        private static Task StartSTATaskAsync(Action action)
+        {
+            var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var thread = new Thread(() =>
+            {
+                var oleInitHr = OleInitialize(IntPtr.Zero);
+                try
+                {
+                    action();
+                    tcs.SetResult();
+                }
+                catch (Exception e)
+                {
+                    tcs.SetException(e);
+                }
+                finally
+                {
+                    if (oleInitHr >= 0)
+                    {
+                        OleUninitialize();
+                    }
+                }
+            })
+            {
+                IsBackground = true,
+                Name = "Flow.Launcher.SysEmptyRecycleBinSTA"
+            };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            return tcs.Task;
+        }
 
         private sealed class CommandTemplate
         {
@@ -385,21 +425,77 @@ namespace Flow.Launcher.Plugin.Sys
                 MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
-        private static bool TryStartProcess(string fileName, string arguments = null)
+        internal static Func<string, string, Process> ProcessStarter { get; set; } = DefaultStartProcess;
+
+        private static Process DefaultStartProcess(string fileName, string arguments)
+        {
+            if (string.IsNullOrEmpty(arguments))
+            {
+                return Process.Start(fileName);
+            }
+
+            return Process.Start(fileName, arguments);
+        }
+
+        private static string SafeLocalize(Func<string> localize, string fallback)
         {
             try
             {
-                using var _ = string.IsNullOrEmpty(arguments)
-                    ? Process.Start(fileName)
-                    : Process.Start(fileName, arguments);
-                return true;
+                return (Context?.API != null ? localize() : null) ?? fallback;
             }
-            catch (Exception e)
+            catch
             {
-                Context.API.LogException(ClassName, $"Failed to start process: {fileName} {arguments}", e);
-                Context.API.ShowMsgError(Localize.flowlauncher_plugin_sys_dlgtitle_error(), e.Message);
-                return false;
+                return fallback;
             }
+        }
+
+        private static void ShowMsgErrorSafe(string title, string subTitle = "")
+        {
+            try
+            {
+                Context?.API?.ShowMsgError(title, subTitle);
+            }
+            catch (Exception ex)
+            {
+                LogErrorSafe($"Failed to display error notification '{title}': {subTitle}", ex);
+            }
+        }
+
+        private static void LogErrorSafe(string message, Exception ex = null)
+        {
+            try
+            {
+                var detail = ex is null ? message : $"{message}: {ex}";
+                Context?.API?.LogError(ClassName, detail);
+            }
+            catch
+            {
+                // Ignore logging failures in fire-and-forget background tasks.
+            }
+        }
+
+        private static bool TryStartProcess(string fileName, string arguments = null)
+        {
+            var starter = ProcessStarter;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    using var _ = starter(fileName, arguments);
+                }
+                catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (Exception e)
+                {
+                    ShowMsgErrorSafe(
+                        SafeLocalize(Localize.flowlauncher_plugin_sys_dlgtitle_error, "Error"),
+                        e.Message);
+                    LogErrorSafe($"Failed to start process: {fileName} {arguments}. {e}");
+                }
+            });
+            return true;
         }
 
         private static bool ExecuteExitWindows(EXIT_WINDOWS_FLAGS flags, string shutdownFallbackArgs, bool requirePrivilege)
@@ -616,17 +712,38 @@ namespace Flow.Launcher.Plugin.Sys
                     HistoryReplay = HistoryReplayMode.ShowQuery,
                     Action = (_, _) =>
                     {
-                        // http://www.pinvoke.net/default.aspx/shell32/SHEmptyRecycleBin.html
-                        // FYI, couldn't find documentation for this but if the recycle bin is already empty, it will return -2147418113 (0x8000FFFF (E_UNEXPECTED))
-                        // 0 for nothing
-                        var result = PInvoke.SHEmptyRecycleBin(new(), string.Empty, 0);
-                        if (result != HRESULT.S_OK && result != HRESULT.E_UNEXPECTED)
+                        var task = StartSTATaskAsync(() =>
                         {
-                            Context.API.ShowMsgBox(
-                                Localize.flowlauncher_plugin_sys_dlgtext_empty_recycle_bin_failed(Environment.NewLine),
-                                Localize.flowlauncher_plugin_sys_dlgtitle_error(),
-                                MessageBoxButton.OK, MessageBoxImage.Error);
-                        }
+                            // http://www.pinvoke.net/default.aspx/shell32/SHEmptyRecycleBin.html
+                            // FYI, couldn't find documentation for this but if the recycle bin is already empty, it will return -2147418113 (0x8000FFFF (E_UNEXPECTED))
+                            // 0 for nothing
+                            var result = PInvoke.SHEmptyRecycleBin(new(), string.Empty, 0);
+                            if (result != HRESULT.S_OK && result != HRESULT.E_UNEXPECTED)
+                            {
+                                ShowMsgErrorSafe(
+                                    SafeLocalize(Localize.flowlauncher_plugin_sys_dlgtitle_error, "Error"),
+                                    SafeLocalize(
+                                        () => Localize.flowlauncher_plugin_sys_dlgtext_empty_recycle_bin_failed(Environment.NewLine),
+                                        "Failed to empty recycle bin"));
+                            }
+                        });
+
+                        _ = task.ContinueWith(
+                            t =>
+                            {
+                                var ex = t.Exception?.GetBaseException();
+                                if (ex != null)
+                                {
+                                    ShowMsgErrorSafe(
+                                        SafeLocalize(Localize.flowlauncher_plugin_sys_dlgtitle_error, "Error"),
+                                        ex.Message);
+                                    LogErrorSafe($"Failed to empty recycle bin: {ex}");
+                                }
+                            },
+                            CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                            TaskScheduler.Default);
+
                         return true;
                     }
                 },
@@ -720,11 +837,26 @@ namespace Flow.Launcher.Plugin.Sys
                     {
                         // Hide the window first then show msg after done because sometimes the reload could take a while, so not to make user think it's frozen. 
                         Context.API.HideMainWindow();
-                        _ = Context.API.ReloadAllPluginData().ContinueWith(_ =>
-                            Context.API.ShowMsg(
-                                Localize.flowlauncher_plugin_sys_dlgtitle_success(),
-                                Localize.flowlauncher_plugin_sys_dlgtext_all_applicableplugins_reloaded()),
-                            TaskScheduler.Current);
+                        _ = Context.API.ReloadAllPluginData().ContinueWith(t =>
+                        {
+                            if (t.IsFaulted)
+                            {
+                                var ex = t.Exception?.GetBaseException();
+                                LogErrorSafe($"Failed to reload plugin data: {ex}");
+                                return;
+                            }
+
+                            try
+                            {
+                                Context?.API?.ShowMsg(
+                                    SafeLocalize(Localize.flowlauncher_plugin_sys_dlgtitle_success, "Success"),
+                                    SafeLocalize(Localize.flowlauncher_plugin_sys_dlgtext_all_applicableplugins_reloaded, "Reloaded plugin data"));
+                            }
+                            catch (Exception ex)
+                            {
+                                LogErrorSafe($"Failed to show reload plugin data notification: {ex}");
+                            }
+                        }, TaskScheduler.Current);
                         return true;
                     }
                 },
@@ -837,12 +969,12 @@ namespace Flow.Launcher.Plugin.Sys
 
         public string GetTranslatedPluginTitle()
         {
-            return Localize.flowlauncher_plugin_sys_plugin_name();
+            return SafeLocalize(Localize.flowlauncher_plugin_sys_plugin_name, "System Commands");
         }
 
         public string GetTranslatedPluginDescription()
         {
-            return Localize.flowlauncher_plugin_sys_plugin_description();
+            return SafeLocalize(Localize.flowlauncher_plugin_sys_plugin_description, "Provide system related commands");
         }
 
         public void OnCultureInfoChanged(CultureInfo _)

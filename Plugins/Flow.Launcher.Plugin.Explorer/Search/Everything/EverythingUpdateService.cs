@@ -320,7 +320,7 @@ public sealed class EverythingUpdateService : IDisposable
                 try
                 {
                     lockAcquired = await _operationLock.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
-                    if (lockAcquired)
+                    if (lockAcquired && Volatile.Read(ref _disposed) == 0)
                     {
                         _settings.LastEverythingUpdateCheckUtc = DateTime.UtcNow;
                         Main.Context?.API?.SaveSettingJsonStorage<Settings>();
@@ -346,6 +346,9 @@ public sealed class EverythingUpdateService : IDisposable
                 }
             }
 
+            if (Volatile.Read(ref _disposed) != 0)
+                return new EverythingUpdateCheckResult(false, false, installedPath, installedVersion, string.Empty, packageId, "Disposed");
+
             var isUpdateAvailable = !string.IsNullOrEmpty(installedVersion)
                 && CompareVersions(availableVersion, installedVersion) > 0;
 
@@ -366,7 +369,7 @@ public sealed class EverythingUpdateService : IDisposable
         }
         catch (Exception ex)
         {
-            Main.Context?.API?.LogException(nameof(EverythingUpdateService), "Failed to check Everything updates via winget", ex);
+            LogErrorSafe("Failed to check Everything updates via winget", ex);
             return new EverythingUpdateCheckResult(false, false, installedPath, installedVersion, string.Empty, packageId, ex.Message);
         }
     }
@@ -447,6 +450,12 @@ public sealed class EverythingUpdateService : IDisposable
                     newPath = currentPath;
                 }
 
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    upgradedSuccessfully = true;
+                    return new EverythingUpgradeResult(false, newPath, GetInstalledVersion(newPath), "Disposed");
+                }
+
                 if (!string.IsNullOrEmpty(newPath))
                 {
                     pathToStart = newPath;
@@ -474,7 +483,7 @@ public sealed class EverythingUpdateService : IDisposable
             }
             finally
             {
-                if (!upgradedSuccessfully && wasInteractiveRunning && !string.IsNullOrEmpty(pathToStart))
+                if (!upgradedSuccessfully && wasInteractiveRunning && !string.IsNullOrEmpty(pathToStart) && Volatile.Read(ref _disposed) == 0)
                 {
                     await WaitForProcessExitAsync(pathToStart, TimeSpan.FromSeconds(3), CancellationToken.None).ConfigureAwait(false);
                     TryStartEverything(pathToStart);
@@ -491,7 +500,7 @@ public sealed class EverythingUpdateService : IDisposable
         }
         catch (Exception ex)
         {
-            Main.Context?.API?.LogException(nameof(EverythingUpdateService), "Failed to upgrade Everything via winget", ex);
+            LogErrorSafe("Failed to upgrade Everything via winget", ex);
             return new EverythingUpgradeResult(false, GetInstalledBinaryPath(), string.Empty, ex.Message);
         }
         finally
@@ -524,27 +533,33 @@ public sealed class EverythingUpdateService : IDisposable
 
                 do
                 {
+                    if (Volatile.Read(ref _disposed) != 0)
+                        break;
+
                     if (_settings.EverythingEnabled && _settings.AutoCheckEverythingUpdates)
                     {
                         var interval = TimeSpan.FromHours(Math.Clamp(_settings.EverythingUpdateCheckIntervalHours, 1, 720));
                         if (DateTime.UtcNow - _settings.LastEverythingUpdateCheckUtc >= interval)
                         {
                             var check = await CheckForUpdateAsync(token: token).ConfigureAwait(false);
+                            if (Volatile.Read(ref _disposed) != 0)
+                                break;
+
                             if (check.IsSuccess && check.IsUpdateAvailable)
                             {
                                 if (_settings.AutoUpgradeEverything)
                                 {
                                     var upgrade = await UpgradeAsync(check.PackageId, token).ConfigureAwait(false);
-                                    if (upgrade.Success)
+                                    if (upgrade.Success && Volatile.Read(ref _disposed) == 0)
                                     {
-                                        context.API.ShowMsg(
+                                        context?.API?.ShowMsg(
                                             Localize.flowlauncher_plugin_everything_upgrade_title(),
                                             Localize.flowlauncher_plugin_everything_upgrade_success(upgrade.InstalledVersion));
                                     }
                                 }
                                 else
                                 {
-                                    context.API.ShowMsg(
+                                    context?.API?.ShowMsg(
                                         Localize.flowlauncher_plugin_everything_upgrade_title(),
                                         Localize.flowlauncher_plugin_everything_update_available(check.AvailableVersion));
                                 }
@@ -552,17 +567,33 @@ public sealed class EverythingUpdateService : IDisposable
                         }
                     }
                 }
-                while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
+                while (Volatile.Read(ref _disposed) == 0 && await timer.WaitForNextTickAsync(token).ConfigureAwait(false));
             }
             catch (OperationCanceledException)
             {
                 // expected on plugin unload
             }
+            catch (ObjectDisposedException)
+            {
+                // expected on plugin unload
+            }
             catch (Exception ex)
             {
-                context.API.LogException(nameof(EverythingUpdateService), "Periodic Everything update check failed", ex);
+                LogErrorSafe("Periodic Everything update check failed", ex, context?.API);
             }
         }, token);
+    }
+
+    private static void LogErrorSafe(string message, Exception ex, IPublicAPI? api = null)
+    {
+        try
+        {
+            (api ?? Main.Context?.API)?.LogError(nameof(EverythingUpdateService), $"{message}: {ex}");
+        }
+        catch
+        {
+            // Ignore logging errors in background handlers.
+        }
     }
 
     internal static bool TryParseWingetVersion(string output, out string version)

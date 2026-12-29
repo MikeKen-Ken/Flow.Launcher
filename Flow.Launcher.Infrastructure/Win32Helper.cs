@@ -12,6 +12,7 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Markup;
 using System.Windows.Media;
+using Flow.Launcher.Infrastructure.Logger;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin.SharedModels;
 using Microsoft.Win32;
@@ -617,7 +618,7 @@ namespace Flow.Launcher.Infrastructure
         private const uint KeyboardLayoutLoWord = 0xFFFF;
 
         // Store the previous keyboard layout
-        private static HKL _previousLayout;
+        private static nint _previousLayout;
 
         /// <summary>
         /// Switches the keyboard layout to English if available.
@@ -652,7 +653,7 @@ namespace Flow.Launcher.Infrastructure
             }
 
             // Backup current keyboard layout
-            if (backupPrevious) _previousLayout = currentLayout;
+            if (backupPrevious) Interlocked.Exchange(ref _previousLayout, (nint)currentLayout.Value);
 
             // Switch to English layout
             PInvoke.ActivateKeyboardLayout(enHKL, 0);
@@ -664,19 +665,20 @@ namespace Flow.Launcher.Infrastructure
         /// </summary>
         public unsafe static void RestorePreviousKeyboardLayout()
         {
-            if (_previousLayout == HKL.Null) return;
+            if (Volatile.Read(ref _previousLayout) == 0) return;
 
             var hwnd = PInvoke.GetForegroundWindow();
             if (hwnd == HWND.Null) return;
+
+            var previousLayout = Interlocked.Exchange(ref _previousLayout, 0);
+            if (previousLayout == 0) return;
 
             PInvoke.PostMessage(
                 hwnd,
                 PInvoke.WM_INPUTLANGCHANGEREQUEST,
                 PInvoke.INPUTLANGCHANGE_FORWARD,
-                new LPARAM((nint)_previousLayout.Value)
+                new LPARAM(previousLayout)
             );
-
-            _previousLayout = HKL.Null;
         }
 
         /// <summary>
@@ -851,14 +853,21 @@ namespace Flow.Launcher.Infrastructure
 
         public static void OpenImeSettings()
         {
-            try
+            _ = Task.Run(() =>
             {
-                Process.Start(new ProcessStartInfo("ms-settings:regionlanguage") { UseShellExecute = true });
-            }
-            catch (System.Exception)
-            {
-                // Ignored
-            }
+                try
+                {
+                    using var _ = Process.Start(new ProcessStartInfo("ms-settings:regionlanguage") { UseShellExecute = true });
+                }
+                catch (Win32Exception e) when (e.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (System.Exception ex)
+                {
+                    Log.Error(nameof(Win32Helper), $"Failed to open IME settings: {ex}");
+                }
+            });
         }
 
         #endregion
@@ -986,8 +995,8 @@ namespace Flow.Launcher.Infrastructure
             if (process != HWND.Null)
             {
                 using var safeHandle = new SafeProcessHandle((nint)process.Value, true);
-                uint capacity = 2000;
-                Span<char> buffer = new char[capacity];
+                uint capacity = 1024;
+                Span<char> buffer = stackalloc char[(int)capacity];
                 if (!PInvoke.QueryFullProcessImageName(safeHandle, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, buffer, ref capacity))
                 {
                     return string.Empty;

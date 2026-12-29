@@ -24,6 +24,7 @@ namespace Flow.Launcher.Plugin.Shell
 
         internal Func<string, HashSet<string>, CancellationToken, List<string>> AutocompleteCollector { get; set; } = CollectFilesystemAutocomplete;
         internal TimeSpan AutocompleteTimeout { get; set; } = FilesystemAutocompleteTimeout;
+        internal Func<ProcessStartInfo, Process> DefaultProcessStarter { get; set; } = Process.Start;
 
         internal static PluginInitContext Context { get; private set; }
 
@@ -209,7 +210,7 @@ namespace Flow.Launcher.Plugin.Shell
                     !c.SpecialKeyState.AltPressed &&
                     !c.SpecialKeyState.WinPressed;
 
-                return Execute(Process.Start, PrepareProcessStartInfo(command, runAsAdministrator));
+                return ExecuteCommand(DefaultProcessStarter ?? Process.Start, command, runAsAdministrator);
             },
             CopyText = command
         };
@@ -305,7 +306,7 @@ namespace Flow.Launcher.Plugin.Shell
                                 !c.SpecialKeyState.AltPressed &&
                                 !c.SpecialKeyState.WinPressed;
 
-                            return Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
+                            return ExecuteCommand(DefaultProcessStarter ?? Process.Start, m.Key, runAsAdministrator);
                         },
                         CopyText = m.Key
                     };
@@ -336,7 +337,7 @@ namespace Flow.Launcher.Plugin.Shell
                         !c.SpecialKeyState.AltPressed &&
                         !c.SpecialKeyState.WinPressed;
 
-                    return Execute(Process.Start, PrepareProcessStartInfo(cmd, runAsAdministrator));
+                    return ExecuteCommand(DefaultProcessStarter ?? Process.Start, cmd, runAsAdministrator);
                 },
                 CopyText = cmd
             };
@@ -362,7 +363,7 @@ namespace Flow.Launcher.Plugin.Shell
                             !c.SpecialKeyState.AltPressed &&
                             !c.SpecialKeyState.WinPressed;
 
-                        return Execute(Process.Start, PrepareProcessStartInfo(m.Key, runAsAdministrator));
+                        return ExecuteCommand(DefaultProcessStarter ?? Process.Start, m.Key, runAsAdministrator);
                     },
                     CopyText = m.Key
                 });
@@ -384,22 +385,49 @@ namespace Flow.Launcher.Plugin.Shell
             };
         }
 
-        private ProcessStartInfo PrepareProcessStartInfo(string command, bool runAsAdministrator = false)
+        private bool ExecuteCommand(Func<ProcessStartInfo, Process> startProcess, string command, bool runAsAdministrator = false)
         {
-            var runAsAdmin = runAsAdministrator || _settings.RunAsAdministrator;
-            var closePrompt = Localize.flowlauncher_plugin_cmd_press_any_key_to_close();
-            var info = CreateProcessStartInfo(
-                command,
-                _settings.Shell,
-                _settings.LeaveShellOpen,
-                _settings.CloseShellAfterPress,
-                _settings.UseWindowsTerminal,
-                runAsAdmin,
-                closePrompt,
-                _settings.CustomTemplateShellConfig);
+            if (_settings.Shell == Shell.RunCommand && string.IsNullOrWhiteSpace(command))
+            {
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(Localize.flowlauncher_plugin_cmd_error_no_exe_path_set, "No executable path set"));
+                return false;
+            }
+
+            if (_settings.Shell == Shell.CustomTemplate &&
+                string.IsNullOrWhiteSpace(_settings.CustomTemplateShellConfig?.ExecutablePath))
+            {
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(Localize.flowlauncher_plugin_cmd_error_no_exe_path_set, "No executable path set"));
+                return false;
+            }
 
             _settings.AddCmdHistory(command);
-            return info;
+
+            var shell = _settings.Shell;
+            var leaveShellOpen = _settings.LeaveShellOpen;
+            var closeShellAfterPress = _settings.CloseShellAfterPress;
+            var useWindowsTerminal = _settings.UseWindowsTerminal;
+            var runAsAdmin = runAsAdministrator || _settings.RunAsAdministrator;
+            var closePrompt = SafeLocalize(Localize.flowlauncher_plugin_cmd_press_any_key_to_close, "Press any key to close...");
+            var customTemplateConfig = _settings.CustomTemplateShellConfig;
+
+            _ = Task.Run(() => ExecuteCore(
+                startProcess,
+                () => CreateProcessStartInfo(
+                    command,
+                    shell,
+                    leaveShellOpen,
+                    closeShellAfterPress,
+                    useWindowsTerminal,
+                    runAsAdmin,
+                    closePrompt,
+                    customTemplateConfig),
+                command));
+
+            return true;
         }
 
         internal static ProcessStartInfo CreateProcessStartInfo(
@@ -655,46 +683,114 @@ namespace Flow.Launcher.Plugin.Shell
         {
             if (string.IsNullOrEmpty(info.FileName))
             {
-                Context.API.ShowMsgError(GetTranslatedPluginTitle(),
-                    Localize.flowlauncher_plugin_cmd_error_no_exe_path_set());
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(Localize.flowlauncher_plugin_cmd_error_no_exe_path_set, "No executable path set"));
                 return false;
             }
 
+            _ = Task.Run(() => ExecuteCore(startProcess, () => info, info.FileName));
+            return true;
+        }
+
+        private void ExecuteCore(
+            Func<ProcessStartInfo, Process> startProcess,
+            Func<ProcessStartInfo> createStartInfo,
+            string commandLabel)
+        {
+            ProcessStartInfo info = null;
             try
             {
+                info = createStartInfo();
+                if (string.IsNullOrEmpty(info.FileName))
+                {
+                    ShowMsgErrorSafe(
+                        GetTranslatedPluginTitleSafe(),
+                        SafeLocalize(Localize.flowlauncher_plugin_cmd_error_no_exe_path_set, "No executable path set"));
+                    return;
+                }
+
                 using var _ = startProcess(info);
-                return true;
             }
             catch (FileNotFoundException e)
             {
-                Context.API.ShowMsgError(GetTranslatedPluginTitle(),
-                    Localize.flowlauncher_plugin_cmd_command_not_found(e.Message));
-                return false;
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(() => Localize.flowlauncher_plugin_cmd_command_not_found(e.Message), $"Command not found: {e.Message}"));
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
                 // UAC prompt was cancelled by the user (ERROR_CANCELLED).
-                return false;
             }
             catch (Win32Exception e)
             {
-                Context.API.ShowMsgError(GetTranslatedPluginTitle(),
-                    Localize.flowlauncher_plugin_cmd_error_running_command(e.Message));
-                return false;
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(() => Localize.flowlauncher_plugin_cmd_error_running_command(e.Message), $"Error running command: {e.Message}"));
             }
             catch (Exception e)
             {
                 // ArgumentList and Arguments are mutually exclusive (https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.processstartinfo.argumentlist?view=net-10.0#remarks).
-                var arguments = info.ArgumentList.Count > 0
-                    ? string.Join(" ", info.ArgumentList)
-                    : info.Arguments;
-                Context.API.LogException(ClassName, $"Error executing command: {info.FileName} {arguments}", e);
-                return false;
+                var fileName = info?.FileName ?? commandLabel;
+                var arguments = info == null
+                    ? string.Empty
+                    : info.ArgumentList.Count > 0
+                        ? string.Join(" ", info.ArgumentList)
+                        : info.Arguments;
+                ShowMsgErrorSafe(
+                    GetTranslatedPluginTitleSafe(),
+                    SafeLocalize(() => Localize.flowlauncher_plugin_cmd_error_running_command(e.Message), $"Error running command: {e.Message}"));
+                LogErrorSafe($"Error executing command: {fileName} {arguments}. {e}");
+            }
+        }
+
+        private static string SafeLocalize(Func<string> localize, string fallback)
+        {
+            try
+            {
+                return (Context?.API != null ? localize() : null) ?? fallback;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private string GetTranslatedPluginTitleSafe() =>
+            SafeLocalize(GetTranslatedPluginTitle, "Shell");
+
+        private void ShowMsgErrorSafe(string title, string subTitle = "")
+        {
+            try
+            {
+                (_context?.API ?? Context?.API)?.ShowMsgError(title, subTitle);
+            }
+            catch (Exception ex)
+            {
+                LogErrorSafe($"Failed to display error notification '{title}': {subTitle}", ex);
+            }
+        }
+
+        private void LogErrorSafe(string message, Exception ex = null)
+        {
+            try
+            {
+                var detail = ex is null ? message : $"{message}: {ex}";
+                (_context?.API ?? Context?.API)?.LogError(ClassName, detail);
+            }
+            catch
+            {
+                // Ignore logging failures in fire-and-forget background tasks.
             }
         }
 
         private static bool ExistInPath(string filename)
         {
+            if (string.IsNullOrWhiteSpace(filename))
+            {
+                return false;
+            }
+
             if (File.Exists(filename))
             {
                 return true;
@@ -813,25 +909,44 @@ namespace Flow.Launcher.Plugin.Shell
 
         private static void OnWinRPressed()
         {
-            Context.API.ShowMainWindow();
+            Context?.API?.ShowMainWindow();
             // show the main window and set focus to the query box
             _ = Task.Run(async () =>
             {
-                var actionKeyword = Context.CurrentPluginMetadata.ActionKeywords?.FirstOrDefault();
-                if (!string.IsNullOrEmpty(actionKeyword) && actionKeyword != Plugin.Query.GlobalPluginWildcardSign)
+                try
                 {
-                    Context.API.ChangeQuery($"{actionKeyword}{Plugin.Query.TermSeparator}");
-                }
-                else
-                {
-                    Context.API.ChangeQuery(string.Empty);
-                }
+                    var context = Context;
+                    var api = context?.API;
+                    if (api == null)
+                        return;
 
-                // Win+R is a system-reserved shortcut, and though the plugin intercepts the keyboard event and
-                // shows the main window, Windows continues to process the Win key and briefly reclaims focus.
-                // So we need to wait until the keyboard event processing is completed and then set focus
-                await Task.Delay(50);
-                Context.API.FocusQueryTextBox();
+                    var actionKeyword = context.CurrentPluginMetadata?.ActionKeywords?.FirstOrDefault();
+                    if (!string.IsNullOrEmpty(actionKeyword) && actionKeyword != Plugin.Query.GlobalPluginWildcardSign)
+                    {
+                        api.ChangeQuery($"{actionKeyword}{Plugin.Query.TermSeparator}");
+                    }
+                    else
+                    {
+                        api.ChangeQuery(string.Empty);
+                    }
+
+                    // Win+R is a system-reserved shortcut, and though the plugin intercepts the keyboard event and
+                    // shows the main window, Windows continues to process the Win key and briefly reclaims focus.
+                    // So we need to wait until the keyboard event processing is completed and then set focus
+                    await Task.Delay(50).ConfigureAwait(false);
+                    Context?.API?.FocusQueryTextBox();
+                }
+                catch (Exception ex)
+                {
+                    try
+                    {
+                        Context?.API?.LogError(ClassName, $"Failed to handle Win+R focus: {ex}");
+                    }
+                    catch
+                    {
+                        // Ignore logging failures in fire-and-forget background tasks.
+                    }
+                }
             });
         }
 
@@ -842,12 +957,12 @@ namespace Flow.Launcher.Plugin.Shell
 
         public string GetTranslatedPluginTitle()
         {
-            return Localize.flowlauncher_plugin_cmd_plugin_name();
+            return SafeLocalize(Localize.flowlauncher_plugin_cmd_plugin_name, "Shell");
         }
 
         public string GetTranslatedPluginDescription()
         {
-            return Localize.flowlauncher_plugin_cmd_plugin_description();
+            return SafeLocalize(Localize.flowlauncher_plugin_cmd_plugin_description, "Execute system commands");
         }
 
         public List<Result> LoadContextMenus(Result selectedResult)
@@ -866,9 +981,7 @@ namespace Flow.Launcher.Plugin.Shell
                     },
                     Action = c =>
                     {
-                        var info = PrepareProcessStartInfo(selectedResult.Title);
-                        _ = Task.Run(() => Execute(ShellCommand.RunAsDifferentUser, info));
-                        return true;
+                        return ExecuteCommand(ShellCommand.RunAsDifferentUser, selectedResult.Title);
                     },
                     IcoPath = "Images/user.png",
                     Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe7ee")
@@ -885,7 +998,7 @@ namespace Flow.Launcher.Plugin.Shell
                     },
                     Action = c =>
                     {
-                        return Execute(Process.Start, PrepareProcessStartInfo(selectedResult.Title, true));
+                        return ExecuteCommand(DefaultProcessStarter ?? Process.Start, selectedResult.Title, true);
                     },
                     IcoPath = "Images/admin.png",
                     Glyph = new GlyphInfo(FontFamily: "/Resources/#Segoe Fluent Icons", Glyph: "\xe7ef")

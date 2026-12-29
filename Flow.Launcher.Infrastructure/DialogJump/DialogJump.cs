@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Threading;
@@ -96,7 +97,10 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
         private static readonly SemaphoreSlim _foregroundChangeLock = new(1, 1);
         private static readonly SemaphoreSlim _navigationLock = new(1, 1);
+        private static readonly TimeSpan DispatcherHookTimeout = TimeSpan.FromSeconds(1);
         private static CancellationTokenSource _disposeCts = new();
+        private static long _foregroundEventVersion;
+        private static long _hookStateVersion;
 
         private static bool _initialized = false;
         private static volatile bool _enabled = false;
@@ -157,66 +161,36 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
         public static void SetupDialogJump(bool enabled)
         {
-            if (enabled == _enabled) return;
-
             if (enabled)
             {
-                // Check if there are explorer windows and get the topmost one
-                try
+                var version = Interlocked.Increment(ref _hookStateVersion);
+                RunOnHookDispatcherSync(() => EnableWinEvents(version), DispatcherHookTimeout);
+
+                if (_enabled)
                 {
-                    if (RefreshLastExplorer())
+                    // Check if there are explorer windows and get the topmost one off the UI thread
+                    _ = Task.Run(() =>
                     {
-                        Log.Debug(ClassName, $"Explorer window found");
-                    }
-                }
-                catch (System.Exception)
-                {
-                    // Ignored
-                }
-
-                lock (_winEventHookLock)
-                {
-                    if (_enabled) return;
-
-                    // Unhook any leftover events before installing global hooks
-                    UnhookWinEventsLocked();
-
-                    // Only keep foreground + dialog-end hooks active globally;
-                    // location/destroy/hide hooks are attached on-demand when a file dialog is active.
-                    _foregroundChangeHook = PInvoke.SetWinEventHook(
-                        PInvoke.EVENT_SYSTEM_FOREGROUND,
-                        PInvoke.EVENT_SYSTEM_FOREGROUND,
-                        PInvoke.GetModuleHandle((PCWSTR)null),
-                        _fgProc,
-                        0,
-                        0,
-                        PInvoke.WINEVENT_OUTOFCONTEXT);
-                    _dialogEndChangeHook = PInvoke.SetWinEventHook(
-                        PInvoke.EVENT_SYSTEM_DIALOGEND,
-                        PInvoke.EVENT_SYSTEM_DIALOGEND,
-                        PInvoke.GetModuleHandle((PCWSTR)null),
-                        _dialogEndProc,
-                        0,
-                        0,
-                        PInvoke.WINEVENT_OUTOFCONTEXT);
-
-                    if (_foregroundChangeHook.IsNull || _dialogEndChangeHook.IsNull)
-                    {
-                        UnhookWinEventsLocked();
-                        Log.Error(ClassName, "Failed to enable DialogJump");
-                        return;
-                    }
-
-                    _enabled = true;
+                        try
+                        {
+                            if (_enabled && RefreshLastExplorer(requireEnabled: true))
+                            {
+                                Log.Debug(ClassName, $"Explorer window found");
+                            }
+                        }
+                        catch (System.Exception)
+                        {
+                            // Ignored
+                        }
+                    });
                 }
             }
             else
             {
-                lock (_winEventHookLock)
-                {
-                    _enabled = false;
-                    UnhookWinEventsLocked();
-                }
+                _enabled = false;
+                var version = Interlocked.Increment(ref _hookStateVersion);
+                RunOnHookDispatcherSync(() => UnhookWinEvents(version), DispatcherHookTimeout);
+                UnhookMoveSizeHook();
 
                 // Remove explorer windows
                 lock (_lastExplorerLock)
@@ -260,7 +234,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 }
 
                 // Stop drag move timer
-                _dragMoveTimer?.Stop();
+                StopDragMoveTimer();
 
                 // Reset Dialog Jump window
                 if (dialogWindowExists)
@@ -270,15 +244,21 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
         }
 
-        private static bool RefreshLastExplorer()
+        private static bool RefreshLastExplorer(bool requireEnabled = false)
         {
             var found = false;
 
             lock (_lastExplorerLock)
             {
+                if (requireEnabled && !_enabled)
+                    return false;
+
                 // Enum windows from the top to the bottom
                 PInvoke.EnumWindows((hWnd, _) =>
                 {
+                    if (requireEnabled && !_enabled)
+                        return false;
+
                     foreach (var explorer in _dialogJumpExplorers.Keys)
                     {
                         if (PublicApi.Instance.PluginModified(explorer.Metadata.ID) || // Plugin is modified
@@ -287,6 +267,12 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                         var explorerWindow = explorer.Plugin.CheckExplorerWindow(hWnd);
                         if (explorerWindow != null)
                         {
+                            if (requireEnabled && !_enabled)
+                            {
+                                explorerWindow.Dispose();
+                                return false;
+                            }
+
                             if (_dialogJumpExplorers.TryGetValue(explorer, out var oldExplorerWindow) &&
                                 !ReferenceEquals(oldExplorerWindow, explorerWindow))
                             {
@@ -352,7 +338,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 }
                 if (dialogWindow != null && ShowDialogJumpWindowAsync != null)
                 {
-                    await ShowDialogJumpWindowAsync.Invoke(dialogWindow.Handle);
+                    await ShowDialogJumpWindowAsync.Invoke(dialogWindow.Handle).ConfigureAwait(false);
                 }
 
                 // Hook move size event if Dialog Jump window is under dialog & dialog window changed
@@ -371,38 +357,62 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
                         if (dialogWindowHandle == HWND.Null) return;
 
-                        lock (_moveSizeHookLock)
-                        {
-                            if (!_moveSizeHook.IsNull)
-                            {
-                                PInvoke.UnhookWinEvent(_moveSizeHook);
-                                _moveSizeHook = HWINEVENTHOOK.Null;
-                            }
-
-                            // Call _moveProc when the window is moved or resized
-                            SetMoveProc(dialogWindowHandle);
-                        }
+                        // Call _moveProc when the window is moved or resized (marshals to UI thread & locks internally)
+                        await SetMoveProcAsync(dialogWindowHandle).ConfigureAwait(false);
                     }
                 }
             }
 
-            static unsafe void SetMoveProc(HWND handle)
+            static unsafe Task SetMoveProcAsync(HWND handle)
             {
-                uint processId;
-                var threadId = PInvoke.GetWindowThreadProcessId(handle, &processId);
-                _moveSizeHook = PInvoke.SetWinEventHook(
-                    PInvoke.EVENT_SYSTEM_MOVESIZESTART,
-                    PInvoke.EVENT_SYSTEM_MOVESIZEEND,
-                    PInvoke.GetModuleHandle((PCWSTR)null),
-                    _moveProc,
-                    processId,
-                    threadId,
-                    PInvoke.WINEVENT_OUTOFCONTEXT);
+                void InstallHook()
+                {
+                    lock (_moveSizeHookLock)
+                    {
+                        bool isActiveDialog;
+                        lock (_dialogWindowLock)
+                        {
+                            isActiveDialog = _dialogWindow != null && _dialogWindow.Handle == handle;
+                        }
+
+                        if (!_enabled || !isActiveDialog)
+                            return;
+
+                        if (!_moveSizeHook.IsNull)
+                        {
+                            PInvoke.UnhookWinEvent(_moveSizeHook);
+                            _moveSizeHook = HWINEVENTHOOK.Null;
+                        }
+
+                        uint processId;
+                        var threadId = PInvoke.GetWindowThreadProcessId(handle, &processId);
+                        _moveSizeHook = PInvoke.SetWinEventHook(
+                            PInvoke.EVENT_SYSTEM_MOVESIZESTART,
+                            PInvoke.EVENT_SYSTEM_MOVESIZEEND,
+                            PInvoke.GetModuleHandle((PCWSTR)null),
+                            _moveProc,
+                            processId,
+                            threadId,
+                            PInvoke.WINEVENT_OUTOFCONTEXT);
+                    }
+                }
+
+                return RunOnUiDispatcherAsync(InstallHook, DispatcherHookTimeout);
             }
         }
 
         private static void InvokeUpdateDialogJumpWindow()
         {
+            var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+
+                _ = dispatcher.BeginInvoke(() => UpdateDialogJumpWindow?.Invoke());
+                return;
+            }
+
             UpdateDialogJumpWindow?.Invoke();
         }
 
@@ -416,20 +426,8 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             // Detach per-dialog tracking hooks when no file dialog is active
             UnhookDialogTrackingHooks();
 
-            // Reset Dialog Jump window
-            ResetDialogJumpWindow?.Invoke();
-
-            // Stop drag move timer
-            _dragMoveTimer?.Stop();
-
             // Unhook move size event
             UnhookMoveSizeHook();
-        }
-
-        private static void EnsureDialogTrackingHooks()
-        {
-            if (!_enabled)
-                return;
 
             var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
             if (dispatcher != null && !dispatcher.CheckAccess())
@@ -437,18 +435,40 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
                     return;
 
-                dispatcher.Invoke(EnsureDialogTrackingHooksCore);
+                _ = dispatcher.BeginInvoke(() =>
+                {
+                    ResetDialogJumpWindow?.Invoke();
+                    _dragMoveTimer?.Stop();
+                });
                 return;
             }
 
-            EnsureDialogTrackingHooksCore();
+            // Reset Dialog Jump window
+            ResetDialogJumpWindow?.Invoke();
+
+            // Stop drag move timer
+            _dragMoveTimer?.Stop();
+        }
+
+        private static async Task EnsureDialogTrackingHooksAsync()
+        {
+            if (!_enabled)
+                return;
+
+            await RunOnUiDispatcherAsync(EnsureDialogTrackingHooksCore, DispatcherHookTimeout).ConfigureAwait(false);
         }
 
         private static void EnsureDialogTrackingHooksCore()
         {
             lock (_winEventHookLock)
             {
-                if (!_enabled)
+                bool hasActiveDialog;
+                lock (_dialogWindowLock)
+                {
+                    hasActiveDialog = _dialogWindow != null;
+                }
+
+                if (!_enabled || !hasActiveDialog)
                     return;
 
                 if (_locationChangeHook.IsNull)
@@ -489,28 +509,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
         }
 
+        private static Task UnhookDialogTrackingHooksAsync()
+        {
+            return RunOnUiDispatcherAsync(UnhookDialogTrackingHooksCore, DispatcherHookTimeout);
+        }
+
         private static void UnhookDialogTrackingHooks()
         {
-            var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
-            if (dispatcher != null && !dispatcher.CheckAccess())
-            {
-                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
-                    return;
-
-                try
-                {
-                    dispatcher.Invoke(UnhookDialogTrackingHooksCore);
-                }
-                catch (OperationCanceledException)
-                {
-                }
-                catch (InvalidOperationException)
-                {
-                }
-                return;
-            }
-
-            UnhookDialogTrackingHooksCore();
+            RunOnHookDispatcherSync(UnhookDialogTrackingHooksCore, DispatcherHookTimeout);
         }
 
         private static void UnhookDialogTrackingHooksCore()
@@ -540,10 +546,64 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
         }
 
+        private static void EnableWinEvents(long expectedVersion)
+        {
+            lock (_winEventHookLock)
+            {
+                if (_enabled || Volatile.Read(ref _hookStateVersion) != expectedVersion)
+                    return;
+
+                // Unhook any leftover events before installing global hooks
+                UnhookWinEventsLocked();
+
+                // Only keep foreground + dialog-end hooks active globally;
+                // location/destroy/hide hooks are attached on-demand when a file dialog is active.
+                _foregroundChangeHook = PInvoke.SetWinEventHook(
+                    PInvoke.EVENT_SYSTEM_FOREGROUND,
+                    PInvoke.EVENT_SYSTEM_FOREGROUND,
+                    PInvoke.GetModuleHandle((PCWSTR)null),
+                    _fgProc,
+                    0,
+                    0,
+                    PInvoke.WINEVENT_OUTOFCONTEXT);
+                _dialogEndChangeHook = PInvoke.SetWinEventHook(
+                    PInvoke.EVENT_SYSTEM_DIALOGEND,
+                    PInvoke.EVENT_SYSTEM_DIALOGEND,
+                    PInvoke.GetModuleHandle((PCWSTR)null),
+                    _dialogEndProc,
+                    0,
+                    0,
+                    PInvoke.WINEVENT_OUTOFCONTEXT);
+
+                if (_foregroundChangeHook.IsNull || _dialogEndChangeHook.IsNull)
+                {
+                    UnhookWinEventsLocked();
+                    Log.Error(ClassName, "Failed to enable DialogJump");
+                    return;
+                }
+
+                _enabled = true;
+            }
+        }
+
         private static void UnhookWinEvents()
         {
             lock (_winEventHookLock)
             {
+                if (_enabled)
+                    return;
+
+                UnhookWinEventsLocked();
+            }
+        }
+
+        private static void UnhookWinEvents(long expectedVersion)
+        {
+            lock (_winEventHookLock)
+            {
+                if (_enabled || Volatile.Read(ref _hookStateVersion) != expectedVersion)
+                    return;
+
                 UnhookWinEventsLocked();
             }
         }
@@ -565,18 +625,161 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
         private static void UnhookMoveSizeHook()
         {
-            lock (_moveSizeHookLock)
+            static void UnhookCore()
             {
-                if (!_moveSizeHook.IsNull)
+                lock (_moveSizeHookLock)
                 {
-                    PInvoke.UnhookWinEvent(_moveSizeHook);
-                    _moveSizeHook = HWINEVENTHOOK.Null;
+                    if (!_moveSizeHook.IsNull)
+                    {
+                        PInvoke.UnhookWinEvent(_moveSizeHook);
+                        _moveSizeHook = HWINEVENTHOOK.Null;
+                    }
                 }
             }
+
+            RunOnHookDispatcherSync(UnhookCore, DispatcherHookTimeout);
+        }
+
+        private static async Task RunOnUiDispatcherAsync(Action action, TimeSpan timeout)
+        {
+            var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher == null || dispatcher.CheckAccess())
+            {
+                action();
+                return;
+            }
+
+            if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                return;
+
+            try
+            {
+                await dispatcher.InvokeAsync(action).Task.WaitAsync(timeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        }
+
+        private static void RunOnHookDispatcherSync(Action action, TimeSpan timeout)
+        {
+            var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher == null || dispatcher.CheckAccess() ||
+                dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+            {
+                action();
+                return;
+            }
+
+            var claimed = 0;
+            DispatcherOperation operation = null;
+            try
+            {
+                operation = dispatcher.InvokeAsync(() =>
+                {
+                    if (Interlocked.Exchange(ref claimed, 1) == 0)
+                        action();
+                });
+
+                if (!operation.Task.Wait(timeout))
+                {
+                    try
+                    {
+                        operation.Abort();
+                    }
+                    catch
+                    {
+                    }
+
+                    if (Interlocked.Exchange(ref claimed, 1) == 0)
+                        action();
+                }
+            }
+            catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is OperationCanceledException or InvalidOperationException))
+            {
+                try
+                {
+                    operation?.Abort();
+                }
+                catch
+                {
+                }
+
+                if (Interlocked.Exchange(ref claimed, 1) == 0)
+                    action();
+            }
+            catch (OperationCanceledException)
+            {
+                try
+                {
+                    operation?.Abort();
+                }
+                catch
+                {
+                }
+
+                if (Interlocked.Exchange(ref claimed, 1) == 0)
+                    action();
+            }
+            catch (InvalidOperationException)
+            {
+                try
+                {
+                    operation?.Abort();
+                }
+                catch
+                {
+                }
+
+                if (Interlocked.Exchange(ref claimed, 1) == 0)
+                    action();
+            }
+        }
+
+        private static void StopDragMoveTimer()
+        {
+            var timer = _dragMoveTimer;
+            if (timer == null)
+                return;
+
+            var dispatcher = timer.Dispatcher;
+            if (dispatcher == null || dispatcher.CheckAccess())
+            {
+                timer.Stop();
+            }
+            else if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+            {
+                _ = dispatcher.BeginInvoke(() => timer.Stop());
+            }
+        }
+
+        private static void LogBackgroundException(string message, System.Exception ex, [System.Runtime.CompilerServices.CallerMemberName] string methodName = "")
+        {
+            Log.Error(ClassName, $"{message}: {ex}", methodName);
         }
 
         private static void InvokeHideDialogJumpWindow()
         {
+            var dispatcher = _dragMoveTimer?.Dispatcher ?? System.Windows.Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+
+                _ = dispatcher.BeginInvoke(() =>
+                {
+                    HideDialogJumpWindow?.Invoke();
+                    _dragMoveTimer?.Stop();
+                });
+                return;
+            }
+
             // Hide Dialog Jump window
             HideDialogJumpWindow?.Invoke();
 
@@ -594,11 +797,11 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             {
                 try
                 {
-                    await NavigateDialogPathAsync(PInvoke.GetForegroundWindow());
+                    await NavigateDialogPathAsync(PInvoke.GetForegroundWindow()).ConfigureAwait(false);
                 }
                 catch (System.Exception ex)
                 {
-                    Log.Exception(ClassName, "Failed to navigate dialog path", ex);
+                    LogBackgroundException("Failed to navigate dialog path", ex);
                 }
             });
         }
@@ -607,8 +810,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
         #region Windows Events
 
-        [System.Diagnostics.CodeAnalysis.SuppressMessage("Usage", "VSTHRD100:Avoid async void methods", Justification = "<Pending>")]
-        private static async void ForegroundChangeCallback(
+        private static void ForegroundChangeCallback(
             HWINEVENTHOOK hWinEventHook,
             uint eventType,
             HWND hwnd,
@@ -618,11 +820,31 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             uint dwmsEventTime
         )
         {
-            if (hwnd.IsNull) return;
+            if (hwnd.IsNull || !_enabled) return;
+
+            var version = Interlocked.Increment(ref _foregroundEventVersion);
+            try
+            {
+                _ = Task.Run(() => HandleForegroundChangeAsync(hwnd, version));
+            }
+            catch (System.Exception ex)
+            {
+                LogBackgroundException("Failed to invoke ForegroundChangeCallback", ex);
+            }
+        }
+
+        private static async Task HandleForegroundChangeAsync(HWND hwnd, long version)
+        {
+            if (Volatile.Read(ref _foregroundEventVersion) != version || !_enabled)
+                return;
+
+            var isDialogWindow = false;
+            var dialogWindowChanged = false;
+            var shouldAutoNavigate = false;
 
             try
             {
-                await _foregroundChangeLock.WaitAsync();
+                await _foregroundChangeLock.WaitAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
@@ -631,9 +853,9 @@ namespace Flow.Launcher.Infrastructure.DialogJump
 
             try
             {
+                if (Volatile.Read(ref _foregroundEventVersion) != version || !_enabled)
+                    return;
                 // Check if it is a file dialog window
-                var isDialogWindow = false;
-                var dialogWindowChanged = false;
                 foreach (var dialog in _dialogJumpDialogs.Keys)
                 {
                     if (PublicApi.Instance.PluginModified(dialog.Metadata.ID) || // Plugin is modified
@@ -671,16 +893,6 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                     if (!_enabled)
                         return;
 
-                    EnsureDialogTrackingHooks();
-
-                    if (!_enabled)
-                    {
-                        UnhookDialogTrackingHooks();
-                        return;
-                    }
-
-                    Log.Debug(ClassName, $"Dialog Window: {hwnd}");
-                    // Navigate to path
                     if (_settings.AutoDialogJump)
                     {
                         // Check if we have already switched for this dialog
@@ -689,35 +901,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                         {
                             alreadySwitched = _autoSwitchedDialogs.Contains(hwnd);
                         }
-
-                        // Just show Dialog Jump window
-                        if (alreadySwitched)
-                        {
-                            await InvokeShowDialogJumpWindowAsync(dialogWindowChanged);
-                        }
-                        // Show Dialog Jump window after navigating the path
-                        else
-                        {
-                            if (!await Task.Run(async () =>
-                            {
-                                try
-                                {
-                                    return await NavigateDialogPathAsync(hwnd, true);
-                                }
-                                catch (System.Exception ex)
-                                {
-                                    Log.Exception(ClassName, "Failed to navigate dialog path", ex);
-                                    return false;
-                                }
-                            }))
-                            {
-                                await InvokeShowDialogJumpWindowAsync(dialogWindowChanged);
-                            }
-                        }
-                    }
-                    else
-                    {
-                        await InvokeShowDialogJumpWindowAsync(dialogWindowChanged);
+                        shouldAutoNavigate = !alreadySwitched;
                     }
                 }
                 // Dialog jump window
@@ -748,6 +932,9 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                     {
                         lock (_lastExplorerLock)
                         {
+                            if (!_enabled || Volatile.Read(ref _foregroundEventVersion) != version)
+                                return;
+
                             foreach (var explorer in _dialogJumpExplorers.Keys)
                             {
                                 if (PublicApi.Instance.PluginModified(explorer.Metadata.ID) || // Plugin is modified
@@ -756,6 +943,12 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                                 var explorerWindow = explorer.Plugin.CheckExplorerWindow(hwnd);
                                 if (explorerWindow != null)
                                 {
+                                    if (!_enabled)
+                                    {
+                                        explorerWindow.Dispose();
+                                        return;
+                                    }
+
                                     Log.Debug(ClassName, $"Explorer window: {hwnd}");
                                     if (_dialogJumpExplorers.TryGetValue(explorer, out var oldExplorerWindow) &&
                                         !ReferenceEquals(oldExplorerWindow, explorerWindow))
@@ -771,13 +964,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                     }
                     catch (System.Exception ex)
                     {
-                        Log.Exception(ClassName, "An error occurred while checking foreground explorer windows", ex);
+                        LogBackgroundException("An error occurred while checking foreground explorer windows", ex);
                     }
                 }
             }
             catch (System.Exception ex)
             {
-                Log.Exception(ClassName, "Failed to invoke ForegroundChangeCallback", ex);
+                LogBackgroundException("Failed to invoke ForegroundChangeCallback", ex);
+                return;
             }
             finally
             {
@@ -789,6 +983,53 @@ namespace Flow.Launcher.Infrastructure.DialogJump
                 {
                     // Ignored during shutdown
                 }
+            }
+
+            if (!isDialogWindow || !_enabled)
+                return;
+
+            try
+            {
+                await EnsureDialogTrackingHooksAsync().ConfigureAwait(false);
+
+                if (!_enabled)
+                {
+                    await UnhookDialogTrackingHooksAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                lock (_dialogWindowLock)
+                {
+                    if (_dialogWindow == null || _dialogWindow.Handle != hwnd)
+                        return;
+                }
+
+                Log.Debug(ClassName, $"Dialog Window: {hwnd}");
+                if (shouldAutoNavigate)
+                {
+                    var navigated = false;
+                    try
+                    {
+                        navigated = await NavigateDialogPathAsync(hwnd, true).ConfigureAwait(false);
+                    }
+                    catch (System.Exception ex)
+                    {
+                        LogBackgroundException("Failed to navigate dialog path", ex);
+                    }
+
+                    if (!navigated && _enabled)
+                    {
+                        await InvokeShowDialogJumpWindowAsync(dialogWindowChanged).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    await InvokeShowDialogJumpWindowAsync(dialogWindowChanged).ConfigureAwait(false);
+                }
+            }
+            catch (System.Exception ex)
+            {
+                LogBackgroundException("Failed to handle foreground dialog window", ex);
             }
         }
 
@@ -1040,7 +1281,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
             catch (System.Exception e)
             {
-                Log.Exception(ClassName, "Failed to check path", e);
+                LogBackgroundException("Failed to check path", e);
                 return false;
             }
         }
@@ -1212,7 +1453,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             }
             catch (System.Exception e)
             {
-                Log.Exception(ClassName, "Failed to jump to path", e);
+                LogBackgroundException("Failed to jump to path", e);
                 return false;
             }
             finally
@@ -1266,11 +1507,9 @@ namespace Flow.Launcher.Infrastructure.DialogJump
         public static void Dispose()
         {
             // Reset flags & cancel pending waits
-            lock (_winEventHookLock)
-            {
-                _enabled = false;
-                UnhookWinEventsLocked();
-            }
+            _enabled = false;
+            Interlocked.Increment(ref _hookStateVersion);
+            RunOnHookDispatcherSync(UnhookWinEvents, DispatcherHookTimeout);
             _initialized = false;
 
             try
@@ -1312,7 +1551,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump
             _navigationLock.Dispose();
 
             // Stop drag move timer
-            _dragMoveTimer?.Stop();
+            StopDragMoveTimer();
             _dragMoveTimer = null;
         }
 

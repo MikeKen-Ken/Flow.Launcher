@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Flow.Launcher.Core.Plugin;
@@ -16,6 +17,7 @@ namespace Flow.Launcher.Helper;
 
 public static class ResultHelper
 {
+    internal static TimeSpan QueryTimeout { get; set; } = TimeSpan.FromSeconds(5);
     public static Task<Result?> PopulateResultsAsync(LastOpenedHistoryResult item)
     {
         return PopulateResultsAsync(item, matchAction: true);
@@ -74,13 +76,15 @@ public static class ResultHelper
             return null;
 
         List<Result> menus;
+        var loadTask = loadContextMenusAsync(source);
         try
         {
-            menus = await loadContextMenusAsync(source).ConfigureAwait(false);
+            menus = await loadTask.WaitAsync(QueryTimeout).ConfigureAwait(false);
         }
         catch (Exception e)
         {
-            App.API?.LogException(nameof(ResultHelper), "Failed to reload a context menu from history", e);
+            ObserveFaults(loadTask);
+            LogSafeException("Failed to reload a context menu from history", e);
             return null;
         }
 
@@ -147,7 +151,7 @@ public static class ResultHelper
         }
         catch (Exception e)
         {
-            App.API?.LogException(nameof(ResultHelper), $"Failed to query results for {pluginMetadata.Name}", e);
+            LogSafeException($"Failed to query results for {pluginMetadata.Name}", e);
             return null;
         }
     }
@@ -158,7 +162,28 @@ public static class ResultHelper
         bool matchAction,
         Func<Query, CancellationToken, Task<List<Result>?>> queryPluginAsync)
     {
-        var freshResults = await queryPluginAsync(query, CancellationToken.None).ConfigureAwait(false);
+        using var timeoutCts = new CancellationTokenSource(QueryTimeout);
+        var queryTask = queryPluginAsync(query, timeoutCts.Token);
+        List<Result>? freshResults;
+        try
+        {
+            freshResults = await queryTask.WaitAsync(QueryTimeout).ConfigureAwait(false);
+        }
+        catch
+        {
+            try
+            {
+                timeoutCts.Cancel();
+            }
+            catch
+            {
+                // Ignore cancellation callback failures; queryTask fault observation still runs below.
+            }
+
+            ObserveFaults(queryTask);
+            throw;
+        }
+
         var candidates = freshResults?.AsEnumerable() ?? Enumerable.Empty<Result>();
         if (matchAction)
             candidates = candidates.Where(r => HistoryReplay.IsSemanticMatch(item, r));
@@ -257,8 +282,8 @@ public static class ResultHelper
         var queryText = plugin == null
             ? item.Query
             : HistoryReplay.BuildQueryText(item, plugin.Metadata);
-        App.API.BackToQueryResults();
-        App.API.ChangeQuery(queryText);
+        App.API?.BackToQueryResults();
+        App.API?.ChangeQuery(queryText);
     }
 
     /// <summary>
@@ -286,8 +311,8 @@ public static class ResultHelper
             }
         }
 
-        App.API.BackToQueryResults();
-        App.API.ChangeQuery(queryText);
+        App.API?.BackToQueryResults();
+        App.API?.ChangeQuery(queryText);
         return true;
     }
 
@@ -297,9 +322,12 @@ public static class ResultHelper
         if (plugin == null) return null;
         var query = QueryBuilder.Build(trimmedQuery, trimmedQuery, PluginManager.GetNonGlobalPlugins());
         if (query == null) return null;
+
+        using var timeoutCts = new CancellationTokenSource(QueryTimeout);
+        var queryTask = PluginManager.QueryForPluginAsync(plugin, query, timeoutCts.Token);
         try
         {
-            var freshResults = await PluginManager.QueryForPluginAsync(plugin, query, CancellationToken.None);
+            var freshResults = await queryTask.WaitAsync(QueryTimeout).ConfigureAwait(false);
             // Try to match by record key first if it is valid, otherwise fall back to title + subtitle match
             if (string.IsNullOrEmpty(recordKey))
             {
@@ -311,10 +339,47 @@ public static class ResultHelper
                     freshResults?.FirstOrDefault(r => r.Title == title && r.SubTitle == subTitle);
             }
         }
-        catch (System.Exception e)
+        catch (Exception e)
         {
-            App.API.LogException(nameof(ResultHelper), $"Failed to query results for {plugin.Metadata.Name}", e);
+            try
+            {
+                timeoutCts.Cancel();
+            }
+            catch
+            {
+                // Ignore cancellation callback failures; queryTask fault observation still runs below.
+            }
+
+            ObserveFaults(queryTask);
+            LogSafeException($"Failed to query results for {plugin.Metadata.Name}", e);
             return null;
         }
+    }
+
+    private static void ObserveFaults(Task? task)
+    {
+        if (task == null)
+            return;
+
+        if (task.IsFaulted)
+        {
+            _ = task.Exception;
+            return;
+        }
+
+        _ = task.ContinueWith(
+            static t => { _ = t.Exception; },
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+    }
+
+    private static void LogSafeException(string message, Exception e, [CallerMemberName] string methodName = "")
+    {
+#if DEBUG
+        App.API?.LogError(nameof(ResultHelper), $"{message}: {e}", methodName);
+#else
+        App.API?.LogException(nameof(ResultHelper), message, e, methodName);
+#endif
     }
 }

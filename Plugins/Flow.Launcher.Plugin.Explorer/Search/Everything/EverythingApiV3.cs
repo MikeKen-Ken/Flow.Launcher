@@ -12,12 +12,22 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
     public class EverythingApiV3 : IEverythingApi, IDisposable
     {
         private const int BufferSize = 4096;
+        private static readonly TimeSpan SearchSemaphoreTimeout = TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan RunCountSemaphoreTimeout = TimeSpan.FromMilliseconds(100);
+        private static readonly TimeSpan FolderSizeSemaphoreTimeout = TimeSpan.FromMilliseconds(50);
+        private static readonly TimeSpan FastSortSemaphoreTimeout = TimeSpan.FromMilliseconds(250);
+        private static readonly TimeSpan DisposeWaitTimeout = TimeSpan.FromMilliseconds(250);
+
         private readonly SemaphoreSlim _semaphore = new(1, 1);
         private readonly StringBuilder _buffer = new(BufferSize);
 
         private readonly string _instanceName;
         private IntPtr _client;
+        private int _disposeStarted;
         private int _disposed;
+
+        internal Action<IntPtr> DestroyClientAction { get; set; } =
+            static client => _ = Everything3ApiDllImport.Everything3_DestroyClient(client);
 
         public EverythingApiV3(string instanceName)
         {
@@ -66,14 +76,18 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             if (Volatile.Read(ref _disposed) != 0)
                 return;
 
+            bool entered;
             try
             {
-                await _semaphore.WaitAsync(token);
+                entered = await _semaphore.WaitAsync(SearchSemaphoreTimeout, token);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
                 return;
             }
+
+            if (!entered)
+                return;
 
             try
             {
@@ -87,41 +101,56 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                ReleaseSemaphoreSafe();
+                ExitSemaphoreSafe();
             }
         }
 
         private async IAsyncEnumerable<SearchResult> SearchCoreAsync(EverythingSearchOption option, [EnumeratorCancellation] CancellationToken token)
         {
-            if (Volatile.Read(ref _disposed) != 0)
+            if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
                 yield break;
 
             var query = EverythingHelper.PrepareQuery(option);
             var preparedOption = query.Option;
 
+            bool entered;
             try
             {
-                await _semaphore.WaitAsync(token);
+                entered = await _semaphore.WaitAsync(SearchSemaphoreTimeout, token);
             }
             catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
             {
                 yield break;
             }
 
+            if (!entered)
+                yield break;
+
+            List<SearchResult> results = null;
             try
             {
-                if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
-                    yield break;
+                if (Volatile.Read(ref _disposed) == 0 && !token.IsCancellationRequested)
+                {
+                    if (!EverythingClientConnected())
+                        throw new IPCErrorException();
 
-                if (!EverythingClientConnected())
-                    throw new IPCErrorException();
-
-                await foreach (var result in SearchWithEverything3Async(preparedOption, query, token))
-                    yield return result;
+                    results = SearchWithEverything3(preparedOption, query, token);
+                }
             }
             finally
             {
-                ReleaseSemaphoreSafe();
+                ExitSemaphoreSafe();
+            }
+
+            if (results == null || token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+                yield break;
+
+            foreach (var result in results)
+            {
+                if (token.IsCancellationRequested || Volatile.Read(ref _disposed) != 0)
+                    yield break;
+
+                yield return result;
             }
         }
 
@@ -133,7 +162,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             bool entered;
             try
             {
-                entered = await _semaphore.WaitAsync(TimeSpan.FromSeconds(1));
+                entered = await _semaphore.WaitAsync(RunCountSemaphoreTimeout);
             }
             catch (ObjectDisposedException)
             {
@@ -167,7 +196,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                ReleaseSemaphoreSafe();
+                ExitSemaphoreSafe();
             }
         }
 
@@ -180,7 +209,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             bool entered;
             try
             {
-                entered = _semaphore.Wait(TimeSpan.FromMilliseconds(50));
+                entered = _semaphore.Wait(FolderSizeSemaphoreTimeout);
             }
             catch (ObjectDisposedException)
             {
@@ -208,7 +237,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                ReleaseSemaphoreSafe();
+                ExitSemaphoreSafe();
             }
         }
 
@@ -220,7 +249,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             bool entered;
             try
             {
-                entered = _semaphore.Wait(TimeSpan.FromSeconds(1));
+                entered = _semaphore.Wait(FastSortSemaphoreTimeout);
             }
             catch (ObjectDisposedException)
             {
@@ -253,16 +282,16 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             }
             finally
             {
-                ReleaseSemaphoreSafe();
+                ExitSemaphoreSafe();
             }
 
             return false;
         }
 
-        private async IAsyncEnumerable<SearchResult> SearchWithEverything3Async(
+        private List<SearchResult> SearchWithEverything3(
             EverythingSearchOption option,
             EverythingHelper.PreparedQuery query,
-            [EnumeratorCancellation] CancellationToken token)
+            CancellationToken token)
         {
             IntPtr searchState = IntPtr.Zero;
             IntPtr resultList = IntPtr.Zero;
@@ -271,13 +300,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
             try
             {
-                if (token.IsCancellationRequested)
-                    yield break;
+                if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
+                    return null;
+
                 searchState = Everything3ApiDllImport.Everything3_CreateSearchState();
                 if (searchState == IntPtr.Zero)
                 {
                     CheckAndThrowExceptionOnErrorFromEverything3();
-                    yield break;
+                    return null;
                 }
 
                 CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_SetSearchRegex),
@@ -324,30 +354,36 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                     CheckEverything3Call(nameof(Everything3ApiDllImport.Everything3_AddSearchPropertyRequest),
                         Everything3ApiDllImport.Everything3_AddSearchPropertyRequest(searchState, EVERYTHING3_PROPERTY_ID_RUN_COUNT));
                 }
-                if (token.IsCancellationRequested)
-                    yield break;
+                if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
+                    return null;
+
                 resultList = Everything3ApiDllImport.Everything3_Search(_client, searchState);
                 if (resultList == IntPtr.Zero)
                 {
                     CheckAndThrowExceptionOnErrorFromEverything3();
-                    yield break;
+                    return null;
                 }
 
                 var resultCount = Everything3ApiDllImport.Everything3_GetResultListViewportCount(resultList);
-                for (nuint idx = 0; idx < resultCount; ++idx)
+                var cappedCount = option.MaxCount > 0
+                    ? Math.Min(resultCount, (nuint)option.MaxCount)
+                    : resultCount;
+                var initialCapacity = (int)Math.Min(cappedCount, (nuint)1024);
+                var results = new List<SearchResult>(initialCapacity);
+
+                for (nuint idx = 0; idx < cappedCount; ++idx)
                 {
-                    if (token.IsCancellationRequested)
-                    {
-                        yield break;
-                    }
+                    if (Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
+                        break;
 
                     if (!TryCreateSearchResult(resultList, idx, includeRunCount, out var result))
                         continue;
 
-                    yield return result;
+                    results.Add(result);
                 }
 
                 completed = true;
+                return results;
             }
             finally
             {
@@ -357,8 +393,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                 if (searchState != IntPtr.Zero)
                     _ = Everything3ApiDllImport.Everything3_DestroySearchState(searchState);
 
-                // Keep the connection on success or cancellation (frequent while typing); only drop it on failure.
-                if (!completed && !token.IsCancellationRequested)
+                // Keep the connection on success or cancellation (frequent while typing); only drop it on failure or disposal.
+                if (Volatile.Read(ref _disposed) != 0 || (!completed && !token.IsCancellationRequested))
                     DestroyEverythingClient(_client);
             }
         }
@@ -457,8 +493,18 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
             if (client == IntPtr.Zero || client != _client)
                 return;
 
-            _ = Everything3ApiDllImport.Everything3_DestroyClient(_client);
             _client = IntPtr.Zero;
+            DestroyClientAction(client);
+        }
+
+        private void ExitSemaphoreSafe()
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                DestroyEverythingClient(_client);
+            }
+
+            ReleaseSemaphoreSafe();
         }
 
         private void ReleaseSemaphoreSafe()
@@ -478,24 +524,36 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
         /// </summary>
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
                 return;
 
+            Interlocked.Exchange(ref _disposed, 1);
+
+            bool acquired;
             try
             {
-                _semaphore.Wait();
-                try
-                {
-                    DestroyEverythingClient(_client);
-                }
-                finally
-                {
-                    _semaphore.Release();
-                }
+                acquired = _semaphore.Wait(DisposeWaitTimeout);
             }
             catch (ObjectDisposedException)
             {
-                // Already disposed
+                return;
+            }
+
+            if (!acquired)
+            {
+                // A background worker is still inside native code holding _semaphore.
+                // Leave _client destruction and _semaphore release to the worker's finally block
+                // so we never trigger a native use-after-free or block the UI thread.
+                return;
+            }
+
+            try
+            {
+                DestroyEverythingClient(_client);
+            }
+            finally
+            {
+                ReleaseSemaphoreSafe();
             }
 
             _semaphore.Dispose();

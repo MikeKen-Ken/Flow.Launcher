@@ -397,6 +397,10 @@ namespace Flow.Launcher.Plugin.SharedCommands
                     using var _ = Process.Start(psi);
                 }
             }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                // ERROR_CANCELLED: the user dismissed the UAC prompt, so do not show an error dialog.
+            }
             catch (Exception)
             {
 #if DEBUG
@@ -430,6 +434,10 @@ namespace Flow.Launcher.Plugin.SharedCommands
                 {
                     using var _ = Process.Start(psi);
                 }
+            }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                // ERROR_CANCELLED: the user dismissed the UAC prompt, so do not show an error dialog.
             }
             catch (Exception)
             {

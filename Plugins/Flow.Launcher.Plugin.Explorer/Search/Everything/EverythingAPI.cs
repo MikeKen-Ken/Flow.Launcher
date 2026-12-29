@@ -14,6 +14,9 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
     public class LegacyEverythingApi : IEverythingApi
     {
         private const int BufferSize = 4096;
+        private static readonly TimeSpan SearchSemaphoreTimeout = TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan FastSortSemaphoreTimeout = TimeSpan.FromMilliseconds(250);
+        private static readonly TimeSpan RunCountSemaphoreTimeout = TimeSpan.FromMilliseconds(100);
         private static readonly SemaphoreSlim _semaphore = new(1, 1);
         // cached buffer to remove redundant allocations.
         private static readonly StringBuilder buffer = new(BufferSize);
@@ -26,7 +29,7 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
         /// </summary>
         public bool IsFastSortOption(EverythingSortOption sortOption)
         {
-            if (!_semaphore.Wait(TimeSpan.FromSeconds(1)))
+            if (!_semaphore.Wait(FastSortSemaphoreTimeout))
                 return false;
 
             try
@@ -57,11 +60,17 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         public async Task CheckAvailableAsync(CancellationToken token = default)
         {
+            bool entered;
             try
             {
-                await _semaphore.WaitAsync(token);
+                entered = await _semaphore.WaitAsync(SearchSemaphoreTimeout, token);
             }
             catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            if (!entered)
             {
                 return;
             }
@@ -80,71 +89,89 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         private async IAsyncEnumerable<SearchResult> SearchCoreAsync(EverythingSearchOption option, [EnumeratorCancellation] CancellationToken token)
         {
+            if (token.IsCancellationRequested)
+                yield break;
+
             var query = EverythingHelper.PrepareQuery(option);
             var preparedOption = query.Option;
 
+            bool entered;
             try
             {
-                await _semaphore.WaitAsync(token);
+                entered = await _semaphore.WaitAsync(SearchSemaphoreTimeout, token);
             }
             catch (OperationCanceledException)
             {
                 yield break;
             }
 
+            if (!entered)
+            {
+                yield break;
+            }
+
+            List<SearchResult> results = null;
             try
             {
-                if (token.IsCancellationRequested)
-                    yield break;
-
-                EverythingApiDllImport.Everything_SetRegex(preparedOption.UseRegex);
-                EverythingApiDllImport.Everything_SetMatchCase(preparedOption.MatchCase);
-                EverythingApiDllImport.Everything_SetMatchWholeWord(preparedOption.MatchWholeWord);
-                EverythingApiDllImport.Everything_SetSearchW(query.SearchText);
-                EverythingApiDllImport.Everything_SetOffset(preparedOption.Offset);
-                EverythingApiDllImport.Everything_SetMax(preparedOption.MaxCount);
-
-                EverythingApiDllImport.Everything_SetSort(preparedOption.SortOption);
-                EverythingApiDllImport.Everything_SetMatchPath(preparedOption.IsFullPathSearch);
-
-                if (preparedOption.SortOption == EverythingSortOption.RUN_COUNT_DESCENDING ||
-                    preparedOption.SortOption == EverythingSortOption.RUN_COUNT_ASCENDING)
+                if (!token.IsCancellationRequested)
                 {
-                    EverythingApiDllImport.Everything_SetRequestFlags(EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME | EVERYTHING_REQUEST_RUN_COUNT);
-                }
-                else
-                {
-                    EverythingApiDllImport.Everything_SetRequestFlags(EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME);
-                }
+                    EverythingApiDllImport.Everything_SetRegex(preparedOption.UseRegex);
+                    EverythingApiDllImport.Everything_SetMatchCase(preparedOption.MatchCase);
+                    EverythingApiDllImport.Everything_SetMatchWholeWord(preparedOption.MatchWholeWord);
+                    EverythingApiDllImport.Everything_SetSearchW(query.SearchText);
+                    EverythingApiDllImport.Everything_SetOffset(preparedOption.Offset);
+                    EverythingApiDllImport.Everything_SetMax(preparedOption.MaxCount);
 
-                if (token.IsCancellationRequested) yield break;
+                    EverythingApiDllImport.Everything_SetSort(preparedOption.SortOption);
+                    EverythingApiDllImport.Everything_SetMatchPath(preparedOption.IsFullPathSearch);
 
-                if (!EverythingApiDllImport.Everything_QueryW(true))
-                {
-                    CheckAndThrowExceptionOnError();
-                    yield break;
-                }
-
-                for (var idx = 0; idx < EverythingApiDllImport.Everything_GetNumResults(); ++idx)
-                {
-                    if (token.IsCancellationRequested)
-                        yield break;
-
-                    buffer.Clear();
-                    EverythingApiDllImport.Everything_GetResultFullPathNameW(idx, buffer, BufferSize);
-
-                    var highlightedPtr = EverythingApiDllImport.Everything_GetResultHighlightedFileName((uint)idx);
-                    var highlightedFileName = highlightedPtr != IntPtr.Zero ? Marshal.PtrToStringUni(highlightedPtr) : null;
-
-                    yield return new SearchResult
+                    if (preparedOption.SortOption == EverythingSortOption.RUN_COUNT_DESCENDING ||
+                        preparedOption.SortOption == EverythingSortOption.RUN_COUNT_ASCENDING)
                     {
-                        FullPath = buffer.ToString(),
-                        Type = EverythingApiDllImport.Everything_IsFolderResult(idx) ? ResultType.Folder :
-                            EverythingApiDllImport.Everything_IsFileResult(idx) ? ResultType.File :
-                            ResultType.Volume,
-                        Score = Convert.ToInt32(EverythingApiDllImport.Everything_GetResultRunCount((uint)idx)),
-                        HighlightData = EverythingHelper.EverythingHighlightStringToHighlightList(highlightedFileName)
-                    };
+                        EverythingApiDllImport.Everything_SetRequestFlags(EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME | EVERYTHING_REQUEST_RUN_COUNT);
+                    }
+                    else
+                    {
+                        EverythingApiDllImport.Everything_SetRequestFlags(EVERYTHING_REQUEST_FULL_PATH_AND_FILE_NAME);
+                    }
+
+                    if (!token.IsCancellationRequested)
+                    {
+                        if (!EverythingApiDllImport.Everything_QueryW(true))
+                        {
+                            CheckAndThrowExceptionOnError();
+                        }
+                        else
+                        {
+                            var numResults = EverythingApiDllImport.Everything_GetNumResults();
+                            var count = preparedOption.MaxCount > 0
+                                ? Math.Min(numResults, preparedOption.MaxCount)
+                                : numResults;
+                            results = new List<SearchResult>(Math.Clamp(count, 0, 1024));
+
+                            for (var idx = 0; idx < count; ++idx)
+                            {
+                                if (token.IsCancellationRequested)
+                                    break;
+
+                                buffer.Clear();
+                                EverythingApiDllImport.Everything_GetResultFullPathNameW(idx, buffer, BufferSize);
+
+                                var highlightedPtr = EverythingApiDllImport.Everything_GetResultHighlightedFileName((uint)idx);
+                                var highlightedFileName = highlightedPtr != IntPtr.Zero ? Marshal.PtrToStringUni(highlightedPtr) : null;
+
+                                results.Add(new SearchResult
+                                {
+                                    FullPath = buffer.ToString(),
+                                    Type = EverythingApiDllImport.Everything_IsFolderResult(idx) ? ResultType.Folder :
+                                        EverythingApiDllImport.Everything_IsFileResult(idx) ? ResultType.File :
+                                        ResultType.Volume,
+                                    Score = Convert.ToInt32(EverythingApiDllImport.Everything_GetResultRunCount((uint)idx)),
+                                    HighlightData = EverythingHelper.EverythingHighlightStringToHighlightList(highlightedFileName)
+                                });
+                            }
+                        }
+                    }
                 }
             }
             finally
@@ -157,6 +184,17 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
                 EverythingApiDllImport.Everything_Reset();
                 _semaphore.Release();
+            }
+
+            if (results == null || token.IsCancellationRequested)
+                yield break;
+
+            foreach (var result in results)
+            {
+                if (token.IsCancellationRequested)
+                    yield break;
+
+                yield return result;
             }
         }
 
@@ -187,8 +225,8 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
 
         public async Task IncrementRunCounterAsync(string fileOrFolder)
         {
-            var _entered = await _semaphore.WaitAsync(TimeSpan.FromSeconds(1));
-            if (!_entered)
+            var entered = await _semaphore.WaitAsync(RunCountSemaphoreTimeout);
+            if (!entered)
             {
                 // If we can't acquire the semaphore within the timeout, we skip incrementing the run count to avoid blocking.
                 return;

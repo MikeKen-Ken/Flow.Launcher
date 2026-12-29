@@ -198,7 +198,7 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 TitleHighlightData = matchResult.MatchData,
                 ContextData = this,
                 TitleToolTip = $"{title}\n{ExecutablePath}",
-                Action = c =>
+                AsyncAction = async c =>
                 {
                     // Ctrl + Enter to open containing folder
                     bool openFolder = c.SpecialKeyState.ToModifierKeys() == ModifierKeys.Control;
@@ -212,8 +212,8 @@ namespace Flow.Launcher.Plugin.Program.Programs
                     bool runAsAdmin = c.SpecialKeyState.ToModifierKeys() == (ModifierKeys.Control | ModifierKeys.Shift);
 
                     // The program may have been removed since it was indexed.
-                    // Keep the window as is instead of hiding and resetting it for a launch that cannot succeed.
-                    if (!Main.EnsureProgramExists(FullPath))
+                    // Check off the UI thread so slow/unavailable storage never freezes the launcher.
+                    if (!await Task.Run(() => Main.EnsureProgramExists(FullPath)).ConfigureAwait(false))
                     {
                         return false;
                     }
@@ -250,9 +250,9 @@ namespace Flow.Launcher.Plugin.Program.Programs
                         Kind = HistoryActionKind.Execute,
                         ReplayMode = HistoryReplayMode.Execute
                     },
-                    Action = c =>
+                    AsyncAction = async c =>
                     {
-                        if (!Main.EnsureProgramExists(FullPath))
+                        if (!await Task.Run(() => Main.EnsureProgramExists(FullPath)).ConfigureAwait(false))
                         {
                             return false;
                         }
@@ -279,9 +279,9 @@ namespace Flow.Launcher.Plugin.Program.Programs
                         Kind = HistoryActionKind.Execute,
                         ReplayMode = HistoryReplayMode.Execute
                     },
-                    Action = c =>
+                    AsyncAction = async c =>
                     {
-                        if (!Main.EnsureProgramExists(FullPath))
+                        if (!await Task.Run(() => Main.EnsureProgramExists(FullPath)).ConfigureAwait(false))
                         {
                             return false;
                         }

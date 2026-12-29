@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Flow.Launcher.Infrastructure.Logger;
 using Flow.Launcher.Plugin;
@@ -43,14 +44,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         private static unsafe string GetClassName(HWND handle)
         {
-            fixed (char* buf = new char[256])
+            Span<char> buf = stackalloc char[256];
+            int length;
+            fixed (char* pBuf = buf)
             {
-                return PInvoke.GetClassName(handle, buf, 256) switch
-                {
-                    0 => string.Empty,
-                    _ => new string(buf),
-                };
+                length = PInvoke.GetClassName(handle, pBuf, buf.Length);
             }
+
+            return length > 0 ? buf[..length].ToString() : string.Empty;
         }
 
         private static DialogType GetFileDialogType(HWND handle)
@@ -107,6 +108,19 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
         #region Private Fields
 
         private static readonly string ClassName = nameof(WindowsDialogTab);
+
+        private const uint SMTO_ABORTIFHUNG = 0x0002;
+        private const uint SendMessageTimeoutMs = 1000;
+
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern nint SendMessageTimeout(
+            nint hWnd,
+            uint Msg,
+            nuint wParam,
+            nint lParam,
+            uint fuFlags,
+            uint uTimeout,
+            out nuint lpdwResult);
 
         private static readonly InputSimulator _inputSimulator = new();
 
@@ -348,14 +362,25 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
         private static unsafe string GetWindowText(HWND handle)
         {
             const int capacity = 1000;
-            int length;
+            nuint result;
             Span<char> buffer = stackalloc char[capacity];
             fixed (char* pBuffer = buffer)
             {
-                // If the control has no title bar or text, or if the control handle is invalid, the return value is zero.
-                length = (int)PInvoke.SendMessage(handle, PInvoke.WM_GETTEXT, (nuint)capacity, (nint)pBuffer);
+                // If the control has no title bar or text, the control handle is invalid, or the target hangs/times out, return empty.
+                if (SendMessageTimeout(
+                    (nint)handle.Value,
+                    PInvoke.WM_GETTEXT,
+                    (nuint)capacity,
+                    (nint)pBuffer,
+                    SMTO_ABORTIFHUNG,
+                    SendMessageTimeoutMs,
+                    out result) == 0)
+                {
+                    return string.Empty;
+                }
             }
 
+            var length = (int)result;
             if (length <= 0) return string.Empty;
 
             return buffer[..Math.Min(length, capacity - 1)].ToString();
@@ -363,9 +388,21 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         private static unsafe nint SetWindowText(HWND handle, string text)
         {
-            fixed (char* textPtr = text + '\0')
+            fixed (char* textPtr = (text ?? string.Empty) + '\0')
             {
-                return PInvoke.SendMessage(handle, PInvoke.WM_SETTEXT, 0, (nint)textPtr).Value;
+                if (SendMessageTimeout(
+                    (nint)handle.Value,
+                    PInvoke.WM_SETTEXT,
+                    0,
+                    (nint)textPtr,
+                    SMTO_ABORTIFHUNG,
+                    SendMessageTimeoutMs,
+                    out var result) == 0)
+                {
+                    return 0;
+                }
+
+                return (nint)result;
             }
         }
 
@@ -373,7 +410,7 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
 
         #region Legacy Jump Folder
 
-        private bool JumpFolderWithFileEditor(string path, bool resetFocus)
+        private unsafe bool JumpFolderWithFileEditor(string path, bool resetFocus)
         {
             // For Save / Save As dialog, the default value in file editor is not null and it can cause strange behaviors.
             if (resetFocus && _dialogType == DialogType.SaveOrSaveAs) return false;
@@ -382,7 +419,14 @@ namespace Flow.Launcher.Infrastructure.DialogJump.Models
             SetWindowText(_fileEditor, path);
 
             if (_openButton.IsNull && !GetOpenButton()) return false;
-            PInvoke.SendMessage(_openButton, PInvoke.BM_CLICK, 0, 0);
+            SendMessageTimeout(
+                (nint)_openButton.Value,
+                PInvoke.BM_CLICK,
+                0,
+                0,
+                SMTO_ABORTIFHUNG,
+                SendMessageTimeoutMs,
+                out _);
 
             return true;
         }

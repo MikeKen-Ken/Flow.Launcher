@@ -441,7 +441,7 @@ namespace Flow.Launcher.Plugin.Program.Programs
                 Score = matchResult.Score,
                 TitleHighlightData = matchResult.MatchData,
                 ContextData = this,
-                Action = e =>
+                AsyncAction = async e =>
                 {
                     // Ctrl + Enter to open containing folder
                     bool openFolder = e.SpecialKeyState.ToModifierKeys() == ModifierKeys.Control;
@@ -457,13 +457,13 @@ namespace Flow.Launcher.Plugin.Program.Programs
                     bool shouldRunElevated = elevated && CanRunElevated;
 
                     // The app may have been uninstalled since it was indexed.
-                    // Keep the window as is instead of hiding and resetting it for a launch that cannot succeed.
-                    if (!Main.EnsureProgramExists(Location, isDirectory: true))
+                    // Check off the UI thread so slow/unavailable storage never freezes the launcher.
+                    if (!await Task.Run(() => Main.EnsureProgramExists(Location, isDirectory: true)).ConfigureAwait(false))
                     {
                         return false;
                     }
 
-                    _ = Task.Run(() => Launch(shouldRunElevated)).ConfigureAwait(false);
+                    _ = Task.Run(() => Launch(shouldRunElevated));
                     if (elevated && !shouldRunElevated)
                     {
                         var title = api.GetTranslation("flowlauncher_plugin_program_disable_dlgtitle_error");
@@ -517,14 +517,14 @@ namespace Flow.Launcher.Plugin.Program.Programs
                         Kind = HistoryActionKind.Execute,
                         ReplayMode = HistoryReplayMode.Execute
                     },
-                    Action = c =>
+                    AsyncAction = async c =>
                     {
-                        if (!Main.EnsureProgramExists(Location, isDirectory: true))
+                        if (!await Task.Run(() => Main.EnsureProgramExists(Location, isDirectory: true)).ConfigureAwait(false))
                         {
                             return false;
                         }
 
-                        _ = Task.Run(() => Launch(true)).ConfigureAwait(false);
+                        _ = Task.Run(() => Launch(true));
                         return true;
                     },
                     IcoPath = "Images/cmd.png",

@@ -442,6 +442,16 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         public void ReQuery()
         {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    _ = dispatcher.BeginInvoke(ReQuery);
+                }
+                return;
+            }
+
             if (QueryResultsSelected())
             {
                 // When we are re-querying, we should not delay the query
@@ -451,6 +461,16 @@ namespace Flow.Launcher.ViewModel
 
         public void ReQuery(bool reselect)
         {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    _ = dispatcher.BeginInvoke(() => ReQuery(reselect));
+                }
+                return;
+            }
+
             BackToQueryResults();
             // When we are re-querying, we should not delay the query
             _ = QueryResultsAsync(false, isReQuery: true, reSelect: reselect);
@@ -459,13 +479,14 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         public void ReverseHistory()
         {
-            var historyItems = _history.LastOpenedHistoryItems;
+            var historyItems = _history.GetLastOpenedHistoryItemsSnapshot();
             if (historyItems.Count > 0)
             {
-                ChangeQueryText(historyItems[^lastHistoryIndex].Query);
-                if (lastHistoryIndex < historyItems.Count)
+                var index = Math.Clamp(lastHistoryIndex, 1, historyItems.Count);
+                ChangeQueryText(historyItems[^index].Query);
+                if (index < historyItems.Count)
                 {
-                    lastHistoryIndex++;
+                    lastHistoryIndex = index + 1;
                 }
             }
         }
@@ -473,13 +494,14 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         public void ForwardHistory()
         {
-            var historyItems = _history.LastOpenedHistoryItems;
+            var historyItems = _history.GetLastOpenedHistoryItemsSnapshot();
             if (historyItems.Count > 0)
             {
-                ChangeQueryText(historyItems[^lastHistoryIndex].Query);
-                if (lastHistoryIndex > 1)
+                var index = Math.Clamp(lastHistoryIndex, 1, historyItems.Count);
+                ChangeQueryText(historyItems[^index].Query);
+                if (index > 1)
                 {
-                    lastHistoryIndex--;
+                    lastHistoryIndex = index - 1;
                 }
             }
         }
@@ -721,7 +743,7 @@ namespace Flow.Launcher.ViewModel
                 hideWindow = await result.ExecuteAsync(new ActionContext
                 {
                     SpecialKeyState = specialKeyState
-                }).ConfigureAwait(false);
+                });
             }
 
             // Only hide for query results (not Dialog Jump left-click mode)
@@ -805,7 +827,7 @@ namespace Flow.Launcher.ViewModel
         [RelayCommand]
         private void SelectPrevItem()
         {
-            var historyItems = _history.LastOpenedHistoryItems;
+            var historyItems = _history.GetLastOpenedHistoryItemsSnapshot();
             if (QueryResultsSelected() // Results selected
                 && string.IsNullOrEmpty(QueryText) // No input
                 && Results.Visibility != Visibility.Visible // No items in result list, e.g. when home page is off and no query text is entered, therefore the view is collapsed.
@@ -847,6 +869,16 @@ namespace Flow.Launcher.ViewModel
 
         public void BackToQueryResults()
         {
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (!dispatcher.HasShutdownStarted && !dispatcher.HasShutdownFinished)
+                {
+                    _ = dispatcher.BeginInvoke(BackToQueryResults);
+                }
+                return;
+            }
+
             if (!QueryResultsSelected())
             {
                 SelectedResults = Results;
@@ -1795,7 +1827,7 @@ namespace Flow.Launcher.ViewModel
             var query = QueryText.ToLower().Trim();
             History.Clear();
 
-            var results = GetHistoryItems(_history.LastOpenedHistoryItems);
+            var results = GetHistoryItems(_history.GetLastOpenedHistoryItemsSnapshot());
 
             if (!string.IsNullOrEmpty(query))
             {
@@ -2314,7 +2346,7 @@ namespace Flow.Launcher.ViewModel
             {
                 // Select last history results
                 var results = GetHistoryItems(
-                    _history.LastOpenedHistoryItems,
+                    _history.GetLastOpenedHistoryItemsSnapshot(),
                     Settings.MaxHistoryResultsToShowForHomePage,
                     Settings.HistorySortOrderForHomePage);
 
@@ -2730,7 +2762,7 @@ namespace Flow.Launcher.ViewModel
                     }
                     catch (Exception e)
                     {
-                        App.API.LogException(ClassName, "Failed to focus on dialog window", e);
+                        App.API?.LogError(ClassName, $"Failed to focus on dialog window: {e}");
                     }
                 });
             }
@@ -2833,39 +2865,56 @@ namespace Flow.Launcher.ViewModel
             // When application is exiting, we should not show the main window
             if (!BypassLoadingOrExitingCheck && App.LoadingOrExiting) return;
 
+            var dispatcher = Application.Current?.Dispatcher;
+            if (dispatcher != null && !dispatcher.CheckAccess())
+            {
+                if (dispatcher.HasShutdownStarted || dispatcher.HasShutdownFinished)
+                    return;
+
+                try
+                {
+                    dispatcher.Invoke(Show, DispatcherPriority.Render);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Dispatcher is shutting down
+                }
+                catch (InvalidOperationException)
+                {
+                    // Dispatcher is unavailable during shutdown
+                }
+                return;
+            }
+
             var transitioningFromHidden = !_isWindowVisibleForIme;
             _isWindowVisibleForIme = true;
 
             Interlocked.Increment(ref _visibilityVersion);
 
             // When application is exiting, the Application.Current will be null
-            Application.Current?.Dispatcher.Invoke(() =>
+            if (Application.Current?.MainWindow is MainWindow mainWindow)
             {
-                // When application is exiting, the Application.Current will be null
-                if (Application.Current?.MainWindow is MainWindow mainWindow)
+                // 📌 Remove DWM Cloak (Make the window visible normally)
+                Win32Helper.DWMSetCloakForWindow(mainWindow, false);
+
+                // Set clock and search icon opacity
+                var opacity = (Settings.UseAnimation && !_isDialogJump) ? 0.0 : 1.0;
+                ClockPanelOpacity = opacity;
+                SearchIconOpacity = opacity;
+
+                // Set clock and search icon visibility
+                ClockPanelVisibility = string.IsNullOrEmpty(QueryText) ? Visibility.Visible : Visibility.Collapsed;
+                if (PluginIconSource != null)
                 {
-                    // 📌 Remove DWM Cloak (Make the window visible normally)
-                    Win32Helper.DWMSetCloakForWindow(mainWindow, false);
-
-                    // Set clock and search icon opacity
-                    var opacity = (Settings.UseAnimation && !_isDialogJump) ? 0.0 : 1.0;
-                    ClockPanelOpacity = opacity;
-                    SearchIconOpacity = opacity;
-
-                    // Set clock and search icon visibility
-                    ClockPanelVisibility = string.IsNullOrEmpty(QueryText) ? Visibility.Visible : Visibility.Collapsed;
-                    if (PluginIconSource != null)
-                    {
-                        SearchIconOpacity = 0.0;
-                    }
-                    else
-                    {
-                        SearchIconVisibility = Visibility.Visible;
-                    }
+                    SearchIconOpacity = 0.0;
                 }
-            }, DispatcherPriority.Render);
+                else
+                {
+                    SearchIconVisibility = Visibility.Visible;
+                }
+            }
 
-            // Switch keyboard layout only when transitioning from hidden to shown,
+            // Switch keyboard layout on the UI Dispatcher thread only when transitioning from hidden to shown,
             // before MainWindowVisibilityStatus triggers Focus() and schedules consumption.
             if (transitioningFromHidden && StartWithEnglishMode)
             {
@@ -2908,7 +2957,7 @@ namespace Flow.Launcher.ViewModel
             }
             catch (Exception e)
             {
-                App.API?.LogException(ClassName, "Failed to hide main window", e);
+                App.API?.LogError(ClassName, $"Failed to hide main window: {e}");
             }
         }
 
@@ -3034,17 +3083,16 @@ namespace Flow.Launcher.ViewModel
                 return;
             }
 
-            CancellationTokenSource cts;
+            CancellationToken token;
             lock (_historySaveLock)
             {
                 _historyDirty = true;
                 _historySaveCts?.Cancel();
                 _historySaveCts?.Dispose();
-                cts = new CancellationTokenSource();
+                var cts = new CancellationTokenSource();
                 _historySaveCts = cts;
+                token = cts.Token;
             }
-
-            var token = cts.Token;
             _ = Task.Run(async () =>
             {
                 try
@@ -3072,7 +3120,7 @@ namespace Flow.Launcher.ViewModel
                 }
                 catch (Exception e)
                 {
-                    App.API?.LogException(ClassName, "Failed to save history asynchronously", e);
+                    App.API?.LogError(ClassName, $"Failed to save history asynchronously: {e}");
                 }
             }, CancellationToken.None);
         }

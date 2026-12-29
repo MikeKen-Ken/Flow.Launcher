@@ -259,10 +259,14 @@ namespace Flow.Launcher.Plugin.Explorer.Search.Everything
                 Process.Start(installedPath, "-startup");
                 return true;
             }
+            catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223)
+            {
+                return false;
+            }
             catch (Exception e)
             {
-                Main.Context.API.ShowMsgError(Localize.flowlauncher_plugin_everything_install_issue());
-                Main.Context.API.LogException(nameof(EverythingSearchManager), "Failed to install Everything", e);
+                Main.Context?.API?.ShowMsgError(Localize.flowlauncher_plugin_everything_install_issue());
+                Main.Context?.API?.LogError(nameof(EverythingSearchManager), $"Failed to install Everything: {e}");
                 return false;
             }
         }

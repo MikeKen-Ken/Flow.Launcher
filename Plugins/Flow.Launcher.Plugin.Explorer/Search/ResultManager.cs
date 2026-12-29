@@ -437,10 +437,54 @@ namespace Flow.Launcher.Plugin.Explorer.Search
             return MediaExtensionSet.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension);
         }
 
+        internal static Action<string, string, bool> OpenFileInvoker { get; set; } = OpenFileCore;
+
         internal static void OpenFile(string filePath, string workingDir = "", bool asAdmin = false)
         {
             IncrementEverythingRunCounterIfNeeded(filePath);
-            FilesFolders.OpenFile(filePath, workingDir, asAdmin, (string str) => Context.API.ShowMsgBox(str));
+            var invoker = OpenFileInvoker;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    invoker(filePath, workingDir, asAdmin);
+                }
+                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                {
+                    // ERROR_CANCELLED: the user dismissed the UAC prompt.
+                }
+                catch (Exception ex)
+                {
+                    var title = SafeLocalize(Localize.plugin_explorer_openfile_error, "Failed to open file");
+                    ShowMsgErrorSafe(title, ex.Message);
+                    LogErrorSafe($"Failed to open file {filePath}", ex);
+                }
+            });
+        }
+
+        private static void OpenFileCore(string filePath, string workingDir, bool asAdmin)
+        {
+            if (!FilesFolders.FileExists(filePath))
+            {
+                var notFoundMessage = SafeLocalize(
+                    () => Localize.plugin_explorer_file_not_found(filePath),
+                    $"File not found: {filePath}");
+                var errorTitle = SafeLocalize(Localize.plugin_explorer_openfile_error, "Failed to open file");
+                ShowMsgErrorSafe(errorTitle, notFoundMessage);
+                LogErrorSafe($"Failed to open missing file {filePath}");
+                return;
+            }
+
+            FilesFolders.OpenFile(
+                filePath,
+                workingDir,
+                asAdmin,
+                str =>
+                {
+                    var errorTitle = SafeLocalize(Localize.plugin_explorer_openfile_error, "Failed to open file");
+                    ShowMsgErrorSafe(errorTitle, str);
+                    return System.Windows.MessageBoxResult.OK;
+                });
         }
 
         private static void OpenFolder(string folderPath, string fileNameOrFilePath = null)
@@ -451,8 +495,57 @@ namespace Flow.Launcher.Plugin.Explorer.Search
 
         private static void IncrementEverythingRunCounterIfNeeded(string fileOrFolder)
         {
-            if (Settings.EverythingEnabled && Settings.EverythingEnableRunCount)
-                _ = Task.Run(() => Settings.EverythingManagerInstance.IncrementRunCounterAsync(fileOrFolder));
+            if (Settings is { EverythingEnabled: true, EverythingEnableRunCount: true })
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Settings.EverythingManagerInstance.IncrementRunCounterAsync(fileOrFolder).ConfigureAwait(false);
+                    }
+                    catch (Exception ex)
+                    {
+                        LogErrorSafe($"Failed to increment Everything run count for {fileOrFolder}", ex);
+                    }
+                });
+            }
+        }
+
+        private static string SafeLocalize(Func<string> localize, string fallback)
+        {
+            try
+            {
+                return (Main.Context?.API != null ? localize() : null) ?? fallback;
+            }
+            catch
+            {
+                return fallback;
+            }
+        }
+
+        private static void ShowMsgErrorSafe(string title, string subTitle = "")
+        {
+            try
+            {
+                Context?.API?.ShowMsgError(title, subTitle);
+            }
+            catch (Exception ex)
+            {
+                LogErrorSafe($"Failed to display error notification '{title}': {subTitle}", ex);
+            }
+        }
+
+        private static void LogErrorSafe(string message, Exception ex = null)
+        {
+            try
+            {
+                var detail = ex is null ? message : $"{message}: {ex}";
+                Context?.API?.LogError(ClassName, detail);
+            }
+            catch
+            {
+                // Ignore logging failures in fire-and-forget background tasks.
+            }
         }
 
         private const int MaxTooltipCacheEntries = 512;
