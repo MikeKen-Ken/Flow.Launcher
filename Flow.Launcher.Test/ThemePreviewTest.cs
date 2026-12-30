@@ -2,16 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
 using Flow.Launcher.Core.Resource;
+using Flow.Launcher.Helper;
+using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin;
+using iNKORE.UI.WPF.Modern;
 using Moq;
 using NUnit.Framework;
 
@@ -249,5 +254,234 @@ public class ThemePreviewTest
             if (!portableDirectoryExisted)
                 Directory.Delete(DataLocation.PortableDataPath, true);
         }
+    }
+
+    [Test]
+    public void ThemeColorSchemeHelper_ResolveApplicationTheme_RespectsExplicitAndSystemSchemes()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.Light, () => true), Is.EqualTo(ApplicationTheme.Light));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.Light, () => false), Is.EqualTo(ApplicationTheme.Light));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme("light", () => true), Is.EqualTo(ApplicationTheme.Light));
+
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.Dark, () => false), Is.EqualTo(ApplicationTheme.Dark));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.Dark, () => true), Is.EqualTo(ApplicationTheme.Dark));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme("dark", () => false), Is.EqualTo(ApplicationTheme.Dark));
+
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.System, () => true), Is.EqualTo(ApplicationTheme.Dark));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(Constant.System, () => false), Is.EqualTo(ApplicationTheme.Light));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(string.Empty, () => true), Is.EqualTo(ApplicationTheme.Dark));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(string.Empty, () => false), Is.EqualTo(ApplicationTheme.Light));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(null, () => true), Is.EqualTo(ApplicationTheme.Dark));
+            Assert.That(ThemeColorSchemeHelper.ResolveApplicationTheme(null, () => false), Is.EqualTo(ApplicationTheme.Light));
+        });
+    }
+
+    [Test]
+    public void MainWindow_IsImmersiveColorSetChange_RecognizesThemeBroadcast()
+    {
+        var exactPtr = Marshal.StringToHGlobalUni("ImmersiveColorSet");
+        var lowerPtr = Marshal.StringToHGlobalUni("immersivecolorset");
+        var otherPtr = Marshal.StringToHGlobalUni("Environment");
+        try
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(MainWindow.IsImmersiveColorSetChange(IntPtr.Zero), Is.True);
+                Assert.That(MainWindow.IsImmersiveColorSetChange(exactPtr), Is.True);
+                Assert.That(MainWindow.IsImmersiveColorSetChange(lowerPtr), Is.True);
+                Assert.That(MainWindow.IsImmersiveColorSetChange(otherPtr), Is.False);
+            });
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(exactPtr);
+            Marshal.FreeHGlobal(lowerPtr);
+            Marshal.FreeHGlobal(otherPtr);
+        }
+    }
+
+    [Test]
+    public async Task Win11Light_SystemDarkAndLightSwitch_UpdatesThemeResourcesAndSelectedBackgroundAsync()
+    {
+        var application = await GetApplicationAsync();
+#pragma warning disable VSTHRD001
+        await application.Dispatcher.InvokeAsync(async () =>
+        {
+            var savedResources = application.Resources;
+            var savedWindow = application.MainWindow;
+            var savedShutdownMode = application.ShutdownMode;
+            var savedAppTheme = ThemeManager.Current.ApplicationTheme;
+            var currentField = typeof(ThemeResources).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic);
+            var savedThemeResourcesCurrent = currentField?.GetValue(null);
+            var portableDirectoryExisted = Directory.Exists(DataLocation.PortableDataPath);
+            Window window = null;
+
+            try
+            {
+                // Isolate from any prior test's ThemeResources singleton in the same process.
+                currentField?.SetValue(null, null);
+                application.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Directory.CreateDirectory(DataLocation.PortableDataPath);
+
+                var repoRoot = FindRepoRootFromTestDir();
+                var lightPath = Path.Combine(repoRoot, "Flow.Launcher", "Resources", "Light.xaml");
+                var darkPath = Path.Combine(repoRoot, "Flow.Launcher", "Resources", "Dark.xaml");
+                var themesDir = Path.Combine(Constant.ProgramDirectory, "Themes");
+                var basePath = Path.Combine(themesDir, "Base.xaml");
+                var win11LightPath = Path.Combine(themesDir, "Win11Light.xaml");
+
+                var lightUri = System.Security.SecurityElement.Escape(new Uri(lightPath, UriKind.Absolute).AbsoluteUri);
+                var darkUri = System.Security.SecurityElement.Escape(new Uri(darkPath, UriKind.Absolute).AbsoluteUri);
+                var themeResourcesHost = (ResourceDictionary)XamlReader.Parse($"""
+                    <ResourceDictionary
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:ui="http://schemas.inkore.net/lib/ui/wpf/modern">
+                        <ResourceDictionary.MergedDictionaries>
+                            <ui:ThemeResources>
+                                <ui:ThemeResources.ThemeDictionaries>
+                                    <ResourceDictionary x:Key="Light" ui:ThemeDictionary.Key="Light">
+                                        <ResourceDictionary.MergedDictionaries>
+                                            <ResourceDictionary Source="{lightUri}" />
+                                        </ResourceDictionary.MergedDictionaries>
+                                    </ResourceDictionary>
+                                    <ResourceDictionary x:Key="Dark" ui:ThemeDictionary.Key="Dark">
+                                        <ResourceDictionary.MergedDictionaries>
+                                            <ResourceDictionary Source="{darkUri}" />
+                                        </ResourceDictionary.MergedDictionaries>
+                                    </ResourceDictionary>
+                                </ui:ThemeResources.ThemeDictionaries>
+                            </ui:ThemeResources>
+                        </ResourceDictionary.MergedDictionaries>
+                    </ResourceDictionary>
+                    """);
+
+                // Simulate App.xaml startup defaulting to Light before preloading Win11Light.xaml
+                ThemeManager.Current.ApplicationTheme = ApplicationTheme.Light;
+
+                var root = new ResourceDictionary();
+                application.Resources = root;
+                root.MergedDictionaries.Add(themeResourcesHost);
+                root.MergedDictionaries.Add(new iNKORE.UI.WPF.Modern.Controls.XamlControlsResources());
+                if (application.TryFindResource("SystemAccentColorLight1Brush") == null)
+                {
+                    root["SystemAccentColorLight1Brush"] = new SolidColorBrush(Color.FromRgb(0x00, 0x78, 0xD4));
+                }
+                if (application.TryFindResource("ContentControlThemeFontFamily") == null)
+                {
+                    root["ContentControlThemeFontFamily"] = new FontFamily("Segoe UI");
+                }
+
+                var preloadedWin11 = LoadWin11LightDictionary(win11LightPath, basePath);
+                root.MergedDictionaries.Add(preloadedWin11);
+
+                window = new Window
+                {
+                    Left = -10000,
+                    Top = -10000,
+                    Width = 400,
+                    Height = 100,
+                    ShowInTaskbar = false,
+                    WindowStyle = WindowStyle.None
+                };
+                application.MainWindow = window;
+                window.Show();
+
+                var settings = new Settings
+                {
+                    Theme = "Win11Light",
+                    ColorScheme = Constant.System,
+                    BackdropType = BackdropTypes.None,
+                    UseDropShadowEffect = false
+                };
+                var theme = new Theme(Mock.Of<IPublicAPI>(), settings);
+
+                // Switch to System Dark
+                ThemeColorSchemeHelper.Apply(Constant.System, () => true);
+                Assert.That(theme.ChangeTheme("Win11Light"), Is.True);
+                application.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(ThemeManager.Current.ActualApplicationTheme, Is.EqualTo(ApplicationTheme.Dark));
+                    Assert.That(GetResourceColor(application, "Color05B"), Is.EqualTo(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)));
+                    Assert.That(GetResourceColor(application, "TextPrimaryBrush"), Is.EqualTo(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)));
+                    Assert.That(GetResourceColor(application, "HistoryCommandForeground"), Is.EqualTo(Color.FromArgb(0xFF, 0x8C, 0xCB, 0xFF)));
+                    Assert.That(GetResourceColor(application, "ItemTitleSelectedForeground"), Is.EqualTo(Color.FromArgb(0xFF, 0xFF, 0xFF, 0xFF)));
+                    Assert.That(GetResourceColor(application, "ItemSelectedBackgroundColor"), Is.EqualTo(Color.FromArgb(0xCC, 0x38, 0x3A, 0x40)));
+                });
+
+                // Switch to System Light
+                ThemeColorSchemeHelper.Apply(Constant.System, () => false);
+                await theme.RefreshFrameAsync();
+                application.Dispatcher.Invoke(static () => { }, DispatcherPriority.ContextIdle);
+
+                Assert.Multiple(() =>
+                {
+                    Assert.That(ThemeManager.Current.ActualApplicationTheme, Is.EqualTo(ApplicationTheme.Light));
+                    Assert.That(GetResourceColor(application, "Color05B"), Is.EqualTo(Color.FromArgb(0xFF, 0x1B, 0x1B, 0x1B)));
+                    Assert.That(GetResourceColor(application, "ItemTitleSelectedForeground"), Is.EqualTo(Color.FromArgb(0xFF, 0x1B, 0x1B, 0x1B)));
+                    Assert.That(GetResourceColor(application, "ItemSelectedBackgroundColor"), Is.EqualTo(Color.FromArgb(0xDC, 0xE4, 0xE7, 0xEC)));
+                });
+            }
+            finally
+            {
+                window?.Close();
+                if (currentField?.GetValue(null) != null)
+                {
+                    ThemeManager.Current.ApplicationTheme = savedAppTheme;
+                }
+                currentField?.SetValue(null, savedThemeResourcesCurrent);
+                application.Resources = savedResources;
+                application.MainWindow = savedWindow;
+                application.ShutdownMode = savedShutdownMode;
+                if (!portableDirectoryExisted && Directory.Exists(DataLocation.PortableDataPath))
+                {
+                    try { Directory.Delete(DataLocation.PortableDataPath, true); } catch { }
+                }
+            }
+        }).Task.Unwrap();
+#pragma warning restore VSTHRD001
+    }
+
+    private static Color GetResourceColor(Application app, string key)
+    {
+        var resource = app.TryFindResource(key);
+        Assert.That(resource, Is.InstanceOf<SolidColorBrush>(), $"Expected resource '{key}' to be a SolidColorBrush, got {resource?.GetType().FullName ?? "<null>"}.");
+        return ((SolidColorBrush)resource).Color;
+    }
+
+    private static ResourceDictionary LoadWin11LightDictionary(string win11LightPath, string basePath)
+    {
+        try
+        {
+            return new ResourceDictionary { Source = new Uri("pack://application:,,,/Themes/Win11Light.xaml", UriKind.Absolute) };
+        }
+        catch
+        {
+            var baseUri = new Uri(basePath, UriKind.Absolute).AbsoluteUri;
+            var xaml = File.ReadAllText(win11LightPath)
+                .Replace("pack://application:,,,/Themes/Base.xaml", baseUri, StringComparison.Ordinal);
+            var dict = (ResourceDictionary)XamlReader.Parse(xaml);
+            typeof(ResourceDictionary)
+                .GetField("_source", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(dict, new Uri("pack://application:,,,/Themes/Win11Light.xaml", UriKind.Absolute));
+            return dict;
+        }
+    }
+
+    private static string FindRepoRootFromTestDir()
+    {
+        var dir = new DirectoryInfo(TestContext.CurrentContext.TestDirectory);
+        while (dir != null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Flow.Launcher.sln")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate Flow.Launcher.sln from test directory.");
     }
 }

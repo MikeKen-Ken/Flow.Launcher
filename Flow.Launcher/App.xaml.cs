@@ -237,6 +237,7 @@ namespace Flow.Launcher
 
                 // Enable Win32 dark mode if the system is in dark mode before creating all windows
                 Win32Helper.EnableWin32DarkMode(_settings.ColorScheme);
+                ThemeColorSchemeHelper.Apply(_settings.ColorScheme);
 
                 // Initialize language before portable clean up since it needs translations
                 await _internationalization.InitializeLanguageAsync();

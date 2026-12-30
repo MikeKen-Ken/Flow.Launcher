@@ -131,14 +131,8 @@ public partial class SettingsPaneThemeViewModel : BaseModel, IDisposable
         get => Settings.ColorScheme;
         set
         {
-            ThemeManager.Current.ApplicationTheme = value switch
-            {
-                Constant.Light => ApplicationTheme.Light,
-                Constant.Dark => ApplicationTheme.Dark,
-                Constant.System => null,
-                _ => ThemeManager.Current.ApplicationTheme
-            };
             Settings.ColorScheme = value;
+            ThemeColorSchemeHelper.Apply(value);
             _ = _theme.RefreshFrameAsync();
             Win32Helper.EnableWin32DarkMode(value);
         }

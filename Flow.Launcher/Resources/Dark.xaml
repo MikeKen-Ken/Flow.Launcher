@@ -24,6 +24,7 @@
     <SolidColorBrush x:Key="HistoryExecuteForeground" Color="#8CCBFF" />
     <SolidColorBrush x:Key="HistoryCommandForeground" Color="#8CCBFF" />
     <Color x:Key="ItemSelectedBackgroundColorBrush">#CC383A40</Color>
+    <SolidColorBrush x:Key="ItemSelectedBackgroundColor" Color="#CC383A40" />
 
     <SolidColorBrush x:Key="BasicSystemAccentColor" Color="{m:DynamicColor SystemAccentColorLight1}" />
 

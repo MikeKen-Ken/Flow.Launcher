@@ -1050,6 +1050,22 @@ namespace Flow.Launcher.Infrastructure
         [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
         private static extern int SetPreferredAppMode(int appMode);
 
+        public static bool IsSystemDarkTheme()
+        {
+            try
+            {
+                var value = Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "AppsUseLightTheme",
+                    1);
+                return value is int lightTheme && lightTheme == 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public static void EnableWin32DarkMode(string colorScheme)
         {
             try

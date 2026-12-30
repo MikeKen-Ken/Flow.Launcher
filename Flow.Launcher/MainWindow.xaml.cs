@@ -225,14 +225,7 @@ namespace Flow.Launcher
             InitializeNotifyIcon();
 
             // Initialize color scheme
-            if (_settings.ColorScheme == Constant.Light)
-            {
-                ThemeManager.Current.ApplicationTheme = ApplicationTheme.Light;
-            }
-            else if (_settings.ColorScheme == Constant.Dark)
-            {
-                ThemeManager.Current.ApplicationTheme = ApplicationTheme.Dark;
-            }
+            ThemeColorSchemeHelper.Apply(_settings.ColorScheme);
 
             // Initialize the markdown preview code-highlight theme from settings, resolving "Auto"
             // against the colour scheme just applied above.

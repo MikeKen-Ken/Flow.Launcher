@@ -1,9 +1,11 @@
 using System;
 using System.Media;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using Flow.Launcher.Helper;
 using Flow.Launcher.Infrastructure;
 using iNKORE.UI.WPF.Modern.Controls;
 using MouseButtons = System.Windows.Forms.MouseButtons;
@@ -17,11 +19,34 @@ namespace Flow.Launcher
 
         private const int WM_IME_ENDCOMPOSITION = 0x010E;
         private const int WM_INPUTLANGCHANGE = 0x0051;
+        private const int WM_SETTINGCHANGE = 0x001A;
+
+        internal static bool IsImmersiveColorSetChange(IntPtr lParam)
+        {
+            if (lParam == IntPtr.Zero)
+            {
+                return true;
+            }
+
+            var changedArea = Marshal.PtrToStringUni(lParam);
+            return string.Equals(changedArea, "ImmersiveColorSet", StringComparison.OrdinalIgnoreCase);
+        }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) 
         {
             switch (msg)
             {
+                case WM_SETTINGCHANGE:
+                    if (string.Equals(_settings.ColorScheme, Constant.System, StringComparison.OrdinalIgnoreCase)
+                        && IsImmersiveColorSetChange(lParam))
+                    {
+                        Win32Helper.EnableWin32DarkMode(_settings.ColorScheme);
+                        if (ThemeColorSchemeHelper.Apply(_settings.ColorScheme))
+                        {
+                            _ = _theme.RefreshFrameAsync();
+                        }
+                    }
+                    break;
                 case WM_IME_ENDCOMPOSITION:
                 case WM_INPUTLANGCHANGE:
                     OnImeCompositionEndedFromWndProc();

@@ -17,7 +17,6 @@ using Flow.Launcher.Infrastructure;
 using Flow.Launcher.Infrastructure.UserSettings;
 using Flow.Launcher.Plugin;
 using Flow.Launcher.Plugin.SharedModels;
-using Microsoft.Win32;
 
 namespace Flow.Launcher.Core.Resource
 {
@@ -1146,10 +1145,7 @@ namespace Flow.Launcher.Core.Resource
                 }
                 else
                 {
-                    // Check system dark mode setting (read AppsUseLightTheme value)
-                    var themeValue = Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) is int lightTheme ? lightTheme : 1;
-                    var isSystemDark = themeValue == 0;
-                    useDarkMode = isSystemDark;  // Auto (based on system setting)
+                    useDarkMode = Win32Helper.IsSystemDarkTheme();  // Auto (based on system setting)
                 }
             }
 
